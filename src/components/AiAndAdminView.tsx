@@ -1,0 +1,2001 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Bot,
+  CheckCircle2,
+  DatabaseBackup,
+  Download,
+  Edit3,
+  Eye,
+  FileSpreadsheet,
+  FlaskConical,
+  History,
+  KeyRound,
+  Play,
+  Plus,
+  Printer,
+  RotateCcw,
+  Search,
+  Settings2,
+  Shield,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  Users,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  AppearanceConfig,
+  apiFetch,
+  exportReportPdfPrint,
+  exportToCsv,
+  exportToExcel,
+  formatDateTimeID,
+  getJakartaCurrentMonthYm,
+  getJakartaTodayYmd,
+  getSessionToken,
+} from '../lib/api.ts';
+import PaginationBar from './PaginationBar.tsx';
+
+interface AiAndAdminViewProps {
+  initialSubTab?: 'ai' | 'users' | 'audit' | 'qa';
+  userPermissions: Record<string, boolean>;
+  userRole: string;
+  currentUserId?: number;
+  appearance?: AppearanceConfig;
+  onNavigate?: (
+    tab: string,
+    ctx?: { subTab?: string; statusFilter?: string; reportType?: string; search?: string },
+  ) => void;
+}
+
+const ANALYSIS_PRESETS = [
+  'Analisis Keuangan Menyeluruh & Laba/Rugi Bulanan',
+  'Deteksi Selisih Tripay, Transaksi Ganda & Belum Cocok',
+  'Analisis Efisiensi Metode Pembayaran & Biaya Gateway',
+  'Analisis Kelompok Pelanggan & Rekomendasi Pengendalian Biaya',
+];
+
+const PERMISSION_LABELS: Record<string, { label: string; group: string }> = {
+  view_dashboard: { label: 'Lihat Dashboard Utama', group: 'Utama' },
+  manage_customers: { label: 'Kelola Pelanggan & Kelompok', group: 'Utama' },
+  manage_invoices: { label: 'Upload & Kelola Tagihan', group: 'Utama' },
+  manage_tripay: { label: 'Konfigurasi & Sync API Tripay', group: 'Pembayaran & Tripay' },
+  reconcile_payments: { label: 'Rekonsiliasi & Settlement Tripay', group: 'Pembayaran & Tripay' },
+  record_manual_cash: { label: 'Catat Pembayaran Tunai', group: 'Pembayaran & Tripay' },
+  record_manual_bank: { label: 'Catat Transfer Bank Manual', group: 'Pembayaran & Tripay' },
+  verify_manual_payments: { label: 'Verifikasi Pembayaran Manual', group: 'Pembayaran & Tripay' },
+  manage_payment_methods: { label: 'Kelola Metode & COA Pembayaran', group: 'Pembayaran & Tripay' },
+  manage_expenses: { label: 'Kelola Pengeluaran, Hutang & Aset', group: 'Akuntansi & Biaya' },
+  manage_coa: { label: 'Kelola COA & Tutup Buku', group: 'Akuntansi & Biaya' },
+  create_manual_journal: { label: 'Buat & Koreksi Jurnal Umum', group: 'Akuntansi & Biaya' },
+  view_reports: { label: 'Lihat & Export Laporan Keuangan', group: 'Akuntansi & Biaya' },
+  view_ai: { label: 'Lihat Riwayat Analisis AI', group: 'Analisis & Tata Kelola' },
+  run_ai: { label: 'Jalankan & Hapus Analisis AI', group: 'Analisis & Tata Kelola' },
+  manage_ai_config: { label: 'Atur Provider & Model AI', group: 'Analisis & Tata Kelola' },
+  manage_users: { label: 'Kelola Pengguna & Hak Akses', group: 'Analisis & Tata Kelola' },
+  view_audit_logs: { label: 'Lihat & Export Audit Trail', group: 'Analisis & Tata Kelola' },
+  manage_backups: { label: 'Buat, Hapus & Restore Backup', group: 'Analisis & Tata Kelola' },
+  manage_appearance: { label: 'Ubah Tampilan & Branding', group: 'Analisis & Tata Kelola' },
+};
+
+function renderInlineBold(text: string): React.ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-slate-900">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={idx} className="px-1 py-0.5 rounded bg-slate-100 font-mono text-[11px] text-slate-800">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function FormattedAiMarkdown({ text }: { text: string }) {
+  const lines = String(text || '').split('\n');
+  return (
+    <div className="space-y-1.5 text-xs text-slate-700 leading-relaxed">
+      {lines.map((raw, i) => {
+        const line = raw.trimEnd();
+        if (!line.trim()) return <div key={i} className="h-1" />;
+        if (line.startsWith('### ')) {
+          return (
+            <h4 key={i} className="text-xs font-bold text-slate-900 pt-2">
+              {renderInlineBold(line.slice(4))}
+            </h4>
+          );
+        }
+        if (line.startsWith('## ')) {
+          return (
+            <h3 key={i} className="text-sm font-bold text-slate-900 pt-2 border-b border-slate-100 pb-1">
+              {renderInlineBold(line.slice(3))}
+            </h3>
+          );
+        }
+        if (line.startsWith('# ')) {
+          return (
+            <h3 key={i} className="text-sm font-bold text-slate-900 pt-2">
+              {renderInlineBold(line.slice(2))}
+            </h3>
+          );
+        }
+        if (/^[-*•]\s+/.test(line.trim())) {
+          return (
+            <div key={i} className="flex items-start gap-2 pl-2">
+              <span className="text-slate-400 mt-0.5">•</span>
+              <span className="flex-1">{renderInlineBold(line.trim().replace(/^[-*•]\s+/, ''))}</span>
+            </div>
+          );
+        }
+        const numMatch = line.trim().match(/^(\d+\.)\s+(.*)$/);
+        if (numMatch) {
+          return (
+            <div key={i} className="flex items-start gap-2 pl-2">
+              <span className="font-semibold text-slate-700 shrink-0">{numMatch[1]}</span>
+              <span className="flex-1">{renderInlineBold(numMatch[2])}</span>
+            </div>
+          );
+        }
+        return <p key={i}>{renderInlineBold(line)}</p>;
+      })}
+    </div>
+  );
+}
+
+export default function AiAndAdminView({
+  initialSubTab = 'ai',
+  userPermissions,
+  userRole,
+  currentUserId,
+  appearance,
+  onNavigate,
+}: AiAndAdminViewProps) {
+  const [subTab, setSubTab] = useState<'ai' | 'users' | 'audit' | 'qa'>(initialSubTab);
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  const canViewAi = userRole === 'SUPERADMIN' || userPermissions.view_ai;
+  const canRunAi = userRole === 'SUPERADMIN' || userPermissions.run_ai;
+  const canManageAi = userRole === 'SUPERADMIN' || userPermissions.manage_ai_config;
+  const canManageUsers = userRole === 'SUPERADMIN' || userPermissions.manage_users;
+  const canViewAudit = userRole === 'SUPERADMIN' || userPermissions.view_audit_logs;
+  const canManageBackups = userRole === 'SUPERADMIN' || userPermissions.manage_backups;
+  const isSuper = userRole === 'SUPERADMIN';
+
+  // AI state
+  const [aiConfig, setAiConfig] = useState<any>(null);
+  const [aiAnalyses, setAiAnalyses] = useState<any[]>([]);
+  const [aiProvider, setAiProvider] = useState<'GEMINI' | 'OPENAI'>('GEMINI');
+  const [aiModel, setAiModel] = useState('gemini-4-hydrogen');
+  const [aiEnabled, setAiEnabled] = useState(true);
+  const [aiMaxTokens, setAiMaxTokens] = useState(2000);
+  const [openaiKeyInput, setOpenaiKeyInput] = useState('');
+  const [showAiConfigModal, setShowAiConfigModal] = useState(false);
+  const [analysisType, setAnalysisType] = useState(ANALYSIS_PRESETS[0]);
+  const [analysisPeriod, setAnalysisPeriod] = useState(() => getJakartaCurrentMonthYm());
+  const [customQuestion, setCustomQuestion] = useState('');
+  const [aiRunning, setAiRunning] = useState(false);
+  const [aiSearch, setAiSearch] = useState('');
+  const [aiPage, setAiPage] = useState(1);
+  const [aiPageSize, setAiPageSize] = useState(5);
+
+  // Users state
+  const [users, setUsers] = useState<any[]>([]);
+  const [roleDefaults, setRoleDefaults] = useState<any>({});
+  const [userSearch, setUserSearch] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('ALL');
+  const [showUserModal, setShowUserModal] = useState(false);
+  const [userForm, setUserForm] = useState({
+    username: '',
+    email: '',
+    full_name: '',
+    password: '',
+    role: 'ADMIN_KEUANGAN',
+  });
+  const [editingUser, setEditingUser] = useState<any>(null);
+  const [editUserForm, setEditUserForm] = useState({
+    full_name: '',
+    email: '',
+    role: 'ADMIN_KEUANGAN',
+    password: '',
+  });
+  const [permModalUser, setPermModalUser] = useState<any>(null);
+  const [permDraft, setPermDraft] = useState<Record<string, boolean>>({});
+  const [confirmDeactivateUser, setConfirmDeactivateUser] = useState<any>(null);
+  const [showOwnPwModal, setShowOwnPwModal] = useState(false);
+  const [ownPwForm, setOwnPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+
+  // Audit & Backups
+  const [auditTab, setAuditTab] = useState<'logs' | 'backups'>(canViewAudit ? 'logs' : 'backups');
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditUserFilter, setAuditUserFilter] = useState('ALL');
+  const [auditActionFilter, setAuditActionFilter] = useState('ALL');
+  const [auditEntityFilter, setAuditEntityFilter] = useState('ALL');
+  const [auditStartDate, setAuditStartDate] = useState('');
+  const [auditEndDate, setAuditEndDate] = useState('');
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPageSize, setAuditPageSize] = useState(() => Number(appearance?.feature_prefs?.default_page_size || 25));
+  const [auditDetailItem, setAuditDetailItem] = useState<any>(null);
+
+  const [backups, setBackups] = useState<any[]>([]);
+  const [backupPage, setBackupPage] = useState(1);
+  const [backupPageSize, setBackupPageSize] = useState(10);
+  const [restoreTarget, setRestoreTarget] = useState<{ filename?: string; fileBase64?: string; label: string } | null>(
+    null,
+  );
+  const [deleteBackupTarget, setDeleteBackupTarget] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
+
+  // QA Runner
+  const [qaResult, setQaResult] = useState<any>(null);
+  const [qaLoading, setQaLoading] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setShowAiConfigModal(false);
+      setShowUserModal(false);
+      setEditingUser(null);
+      setPermModalUser(null);
+      setConfirmDeactivateUser(null);
+      setShowOwnPwModal(false);
+      setAuditDetailItem(null);
+      setRestoreTarget(null);
+      setDeleteBackupTarget(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const loadData = async () => {
+    try {
+      if (canViewAi) {
+        const [cfg, hist] = await Promise.all([apiFetch('/api/ai/config'), apiFetch('/api/ai/analyses')]);
+        setAiConfig(cfg);
+        setAiProvider(cfg.provider);
+        setAiModel(cfg.model);
+        setAiEnabled(cfg.enabled);
+        setAiMaxTokens(cfg.maxTokens);
+        setAiAnalyses(hist);
+      }
+      if (canManageUsers) {
+        const [uRes, rRes] = await Promise.all([apiFetch('/api/users'), apiFetch('/api/users/role-defaults')]);
+        setUsers(uRes);
+        setRoleDefaults(rRes);
+      }
+      if (canViewAudit) {
+        const params = new URLSearchParams();
+        if (auditStartDate) params.set('startDate', auditStartDate);
+        if (auditEndDate) params.set('endDate', auditEndDate);
+        const aRes = await apiFetch(`/api/audit-logs${params.toString() ? `?${params.toString()}` : ''}`);
+        setAuditLogs(aRes);
+      }
+      if (canManageBackups) {
+        const bRes = await apiFetch('/api/backups');
+        setBackups(bRes);
+      }
+      if (isSuper) {
+        try {
+          const latestQa = await apiFetch('/api/qa/latest');
+          if (latestQa) setQaResult(latestQa);
+        } catch {
+          // ignore
+        }
+      }
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [auditStartDate, auditEndDate]);
+
+  const handleSaveAiConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await apiFetch('/api/ai/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          enabled: aiEnabled,
+          provider: aiProvider,
+          model: aiModel,
+          maxTokens: Number(aiMaxTokens),
+          openaiApiKey: openaiKeyInput || undefined,
+        }),
+      });
+      setAiConfig(res.config);
+      setOpenaiKeyInput('');
+      setShowAiConfigModal(false);
+      setFeedback({ type: 'ok', text: 'Pengaturan Integrasi AI berhasil disimpan.' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleRunAi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAiRunning(true);
+    setFeedback(null);
+    try {
+      await apiFetch('/api/ai/analyze', {
+        method: 'POST',
+        body: JSON.stringify({
+          analysisType,
+          periodMonth: analysisPeriod,
+          customQuestion,
+        }),
+      });
+      setCustomQuestion('');
+      setAiPage(1);
+      setFeedback({ type: 'ok', text: 'Analisis AI selesai dan tersimpan dengan referensi data sumber.' });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setAiRunning(false);
+    }
+  };
+
+  const handleDeleteAiAnalysis = async (id: number) => {
+    try {
+      await apiFetch(`/api/ai/analyses/${id}`, { method: 'DELETE' });
+      setFeedback({ type: 'ok', text: `Riwayat analisis AI #${id} dihapus.` });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/users', {
+        method: 'POST',
+        body: JSON.stringify(userForm),
+      });
+      setShowUserModal(false);
+      setUserForm({ username: '', email: '', full_name: '', password: '', role: 'ADMIN_KEUANGAN' });
+      setFeedback({ type: 'ok', text: 'Pengguna baru berhasil ditambahkan.' });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleSaveEditUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    try {
+      await apiFetch(`/api/users/${editingUser.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          full_name: editUserForm.full_name,
+          email: editUserForm.email,
+          role: editUserForm.role,
+          password: editUserForm.password.trim() ? editUserForm.password.trim() : undefined,
+        }),
+      });
+      setEditingUser(null);
+      setFeedback({ type: 'ok', text: `Profil pengguna @${editingUser.username} berhasil diperbarui.` });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleSavePermissions = async () => {
+    if (!permModalUser) return;
+    try {
+      await apiFetch(`/api/users/${permModalUser.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ permissions: permDraft }),
+      });
+      setPermModalUser(null);
+      setFeedback({ type: 'ok', text: `Hak akses untuk @${permModalUser.username} berhasil diperbarui.` });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleToggleUserActive = async (u: any) => {
+    try {
+      await apiFetch(`/api/users/${u.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_active: !u.is_active }),
+      });
+      setConfirmDeactivateUser(null);
+      setFeedback({
+        type: 'ok',
+        text: `Akun @${u.username} berhasil ${u.is_active ? 'dinonaktifkan' : 'diaktifkan'}.`,
+      });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleChangeOwnPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (ownPwForm.newPassword !== ownPwForm.confirmPassword) {
+      setFeedback({ type: 'err', text: 'Konfirmasi kata sandi baru tidak cocok.' });
+      return;
+    }
+    try {
+      const res = await apiFetch<{ message: string }>('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          currentPassword: ownPwForm.currentPassword,
+          newPassword: ownPwForm.newPassword,
+        }),
+      });
+      setShowOwnPwModal(false);
+      setOwnPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setFeedback({ type: 'ok', text: res.message || 'Kata sandi Anda berhasil diubah.' });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleCreateBackup = async () => {
+    try {
+      await apiFetch('/api/backups', { method: 'POST' });
+      setFeedback({ type: 'ok', text: 'Backup database relasional berhasil dibuat.' });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleDownloadBackup = async (filename: string) => {
+    try {
+      const token = getSessionToken();
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch(`/api/backups/download/${encodeURIComponent(filename)}`, {
+        credentials: 'include',
+        headers,
+      });
+      if (!res.ok) throw new Error('Gagal mengunduh file backup.');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleUploadBackupForRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      const fileBase64 = btoa(binary);
+      setRestoreTarget({ fileBase64, label: `File upload "${file.name}" (${Math.round(file.size / 1024)} KB)` });
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!restoreTarget) return;
+    setRestoring(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; safetyBackup?: string; message?: string }>('/api/backups/restore', {
+        method: 'POST',
+        body: JSON.stringify({
+          filename: restoreTarget.filename,
+          fileBase64: restoreTarget.fileBase64,
+        }),
+      });
+      setRestoreTarget(null);
+      setFeedback({
+        type: 'ok',
+        text:
+          res.message ||
+          `Database berhasil dipulihkan!${res.safetyBackup ? ` Cadangan pengaman disimpan sebagai ${res.safetyBackup}.` : ''}`,
+      });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleConfirmDeleteBackup = async () => {
+    if (!deleteBackupTarget) return;
+    try {
+      await apiFetch(`/api/backups/${encodeURIComponent(deleteBackupTarget)}`, { method: 'DELETE' });
+      setFeedback({ type: 'ok', text: `Snapshot backup ${deleteBackupTarget} berhasil dihapus.` });
+      setDeleteBackupTarget(null);
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleRunQa = async () => {
+    setQaLoading(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch('/api/qa/run', { method: 'POST' });
+      setQaResult(res);
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setQaLoading(false);
+    }
+  };
+
+  // Derived filtered AI analyses
+  const filteredAiAnalyses = useMemo(() => {
+    const q = aiSearch.trim().toLowerCase();
+    if (!q) return aiAnalyses;
+    return aiAnalyses.filter(
+      (a) =>
+        String(a.analysis_type || '').toLowerCase().includes(q) ||
+        String(a.result_markdown || '').toLowerCase().includes(q) ||
+        String(a.prompt_summary || '').toLowerCase().includes(q),
+    );
+  }, [aiAnalyses, aiSearch]);
+  const pagedAiAnalyses = useMemo(
+    () => filteredAiAnalyses.slice((aiPage - 1) * aiPageSize, aiPage * aiPageSize),
+    [filteredAiAnalyses, aiPage, aiPageSize],
+  );
+
+  // Derived filtered users
+  const filteredUsers = useMemo(() => {
+    const q = userSearch.trim().toLowerCase();
+    return users.filter((u) => {
+      if (userRoleFilter !== 'ALL' && u.role !== userRoleFilter) return false;
+      if (!q) return true;
+      return (
+        String(u.full_name || '').toLowerCase().includes(q) ||
+        String(u.username || '').toLowerCase().includes(q) ||
+        String(u.email || '').toLowerCase().includes(q)
+      );
+    });
+  }, [users, userSearch, userRoleFilter]);
+
+  // Derived Audit options + filtered rows
+  const auditFilterOptions = useMemo(() => {
+    const usersSet = new Set<string>();
+    const actionsSet = new Set<string>();
+    const entitiesSet = new Set<string>();
+    for (const a of auditLogs) {
+      if (a.username) usersSet.add(a.username);
+      if (a.action) actionsSet.add(a.action);
+      if (a.entity_type) entitiesSet.add(a.entity_type);
+    }
+    return {
+      users: Array.from(usersSet).sort(),
+      actions: Array.from(actionsSet).sort(),
+      entities: Array.from(entitiesSet).sort(),
+    };
+  }, [auditLogs]);
+
+  const filteredAudit = useMemo(() => {
+    const q = auditSearch.trim().toLowerCase();
+    return auditLogs.filter((a) => {
+      if (auditUserFilter !== 'ALL' && a.username !== auditUserFilter) return false;
+      if (auditActionFilter !== 'ALL' && a.action !== auditActionFilter) return false;
+      if (auditEntityFilter !== 'ALL' && a.entity_type !== auditEntityFilter) return false;
+      if (!q) return true;
+      return (
+        String(a.username || '').toLowerCase().includes(q) ||
+        String(a.action || '').toLowerCase().includes(q) ||
+        String(a.summary || '').toLowerCase().includes(q) ||
+        String(a.entity_type || '').toLowerCase().includes(q)
+      );
+    });
+  }, [auditLogs, auditSearch, auditUserFilter, auditActionFilter, auditEntityFilter]);
+
+  const pagedAudit = useMemo(
+    () => filteredAudit.slice((auditPage - 1) * auditPageSize, auditPage * auditPageSize),
+    [filteredAudit, auditPage, auditPageSize],
+  );
+
+  const pagedBackups = useMemo(
+    () => backups.slice((backupPage - 1) * backupPageSize, backupPage * backupPageSize),
+    [backups, backupPage, backupPageSize],
+  );
+
+  const totalBackupKb = useMemo(
+    () => Math.round(backups.reduce((s, b) => s + Number(b.size_bytes || 0), 0) / 1024),
+    [backups],
+  );
+
+  const permissionGroups = useMemo(() => {
+    const keys = Object.keys(roleDefaults[permModalUser?.role] || PERMISSION_LABELS);
+    const groups = new Map<string, Array<{ key: string; label: string }>>();
+    for (const k of keys) {
+      const meta = PERMISSION_LABELS[k] || { label: k, group: 'Lainnya' };
+      const list = groups.get(meta.group) || [];
+      list.push({ key: k, label: meta.label });
+      groups.set(meta.group, list);
+    }
+    return Array.from(groups.entries());
+  }, [roleDefaults, permModalUser]);
+
+  const headerMeta: Record<'ai' | 'users' | 'audit' | 'qa', { title: string; subtitle: string }> = {
+    ai: {
+      title: 'Analisis Keuangan AI (Read-Only)',
+      subtitle: 'Analisa Laba/Rugi, efisiensi kanal Tripay, piutang menunggak & hutang vendor berbasis data aktual buku besar',
+    },
+    users: {
+      title: 'Manajemen Pengguna & Hak Akses',
+      subtitle: 'Kelola akun pengguna, reset kata sandi, ubah role, dan atur matriks izin per modul',
+    },
+    audit: {
+      title: 'Audit Trail & Backup Database',
+      subtitle: 'Pantau histori aktivitas lengkap beserta detail perubahan, export log, serta snapshot & pemulihan database',
+    },
+    qa: {
+      title: `Pengujian Sistem Akuntansi Terisolasi (${qaResult?.total || 20} Kriteria)`,
+      subtitle: 'Menguji alur Tripay, double-entry, hutang vendor, aset tetap, dan kunci periode di database terisolasi',
+    },
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold text-slate-900">{headerMeta[subTab].title}</h2>
+          <p className="text-xs text-slate-500 mt-0.5">{headerMeta[subTab].subtitle}</p>
+        </div>
+
+        {subTab === 'ai' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 ${
+                aiConfig?.enabled
+                  ? aiConfig?.provider === 'GEMINI' && !aiConfig?.geminiConfigured
+                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-slate-100 border-slate-200 text-slate-600'
+              }`}
+            >
+              <Bot className="w-3.5 h-3.5" />
+              {aiConfig?.enabled
+                ? `${aiConfig?.provider || 'GEMINI'} · ${aiConfig?.model || '-'}`
+                : 'AI Nonaktif'}
+            </span>
+            {canManageAi && (
+              <button
+                type="button"
+                onClick={() => setShowAiConfigModal(true)}
+                className="px-3.5 py-1.5 text-xs font-medium border border-slate-200 bg-white text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5"
+              >
+                <Settings2 className="w-3.5 h-3.5" />
+                Pengaturan Provider AI
+              </button>
+            )}
+          </div>
+        )}
+
+        {subTab === 'users' && canManageUsers && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowOwnPwModal(true)}
+              className="px-3.5 py-2 text-xs font-medium border border-slate-200 bg-white text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              Ganti Sandi Saya
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowUserModal(true)}
+              className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Tambah Pengguna
+            </button>
+          </div>
+        )}
+
+        {subTab === 'audit' && (canViewAudit || canManageBackups) && (
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+            {canViewAudit && (
+              <button
+                type="button"
+                onClick={() => setAuditTab('logs')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 ${
+                  auditTab === 'logs' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                <History className="w-3.5 h-3.5" />
+                Log Audit ({auditLogs.length})
+              </button>
+            )}
+            {canManageBackups && (
+              <button
+                type="button"
+                onClick={() => setAuditTab('backups')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 ${
+                  auditTab === 'backups' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                <DatabaseBackup className="w-3.5 h-3.5" />
+                Backup & Restore ({backups.length})
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {feedback && (
+        <div
+          className={`p-3.5 rounded-lg border text-xs flex items-center justify-between ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-red-50 border-red-200 text-red-700'
+          }`}
+        >
+          <span>{feedback.text}</span>
+          <button onClick={() => setFeedback(null)} className="underline font-medium">
+            Tutup
+          </button>
+        </div>
+      )}
+
+      {/* ==================== SUBTAB 1: AI INTEGRATION ==================== */}
+      {subTab === 'ai' && canViewAi && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-4 space-y-4">
+            {canRunAi ? (
+              <form onSubmit={handleRunAi} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+                <h3 className="text-sm font-semibold text-slate-900">Jalankan Analisis Baru</h3>
+                <p className="text-xs text-slate-500">
+                  AI membaca data periode terpilih (Laba/Rugi, Arus Kas, kanal Tripay bulan ini, piutang menunggak, hutang vendor & aset aktif) tanpa mengubah saldo apa pun.
+                </p>
+
+                {aiConfig?.provider === 'GEMINI' && !aiConfig?.geminiConfigured && (
+                  <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800">
+                    Kunci Gemini server belum terdeteksi. Hubungi Superadmin atau gunakan provider OpenAI di Pengaturan AI.
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Fokus Analisis</label>
+                  <select
+                    value={analysisType}
+                    onChange={(e) => setAnalysisType(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                  >
+                    {ANALYSIS_PRESETS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Periode Bulan</label>
+                  <input
+                    type="month"
+                    value={analysisPeriod}
+                    onChange={(e) => setAnalysisPeriod(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Pertanyaan Tambahan (Opsional)</label>
+                  <textarea
+                    rows={3}
+                    value={customQuestion}
+                    onChange={(e) => setCustomQuestion(e.target.value)}
+                    placeholder="Contoh: Metode pembayaran mana yang paling hemat biaya merchant bulan ini?"
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={aiRunning || !aiConfig?.enabled}
+                  className="w-full py-2.5 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800 disabled:opacity-40 flex items-center justify-center gap-1.5"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  {aiRunning ? 'Menganalisis Data...' : 'Jalankan Analisis AI'}
+                </button>
+              </form>
+            ) : (
+              <div className="bg-white border border-slate-200 rounded-xl p-5 text-xs text-slate-500">
+                Akun Anda hanya memiliki akses membaca histori hasil analisis AI.
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Histori Hasil Analisis Keuangan AI ({filteredAiAnalyses.length})
+              </h3>
+              <div className="relative w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={aiSearch}
+                  onChange={(e) => {
+                    setAiSearch(e.target.value);
+                    setAiPage(1);
+                  }}
+                  placeholder="Cari fokus atau isi analisis..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+            </div>
+
+            {pagedAiAnalyses.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-400">
+                {aiAnalyses.length === 0
+                  ? 'Belum ada analisis AI dijalankan. Pilih fokus analisis di sebelah kiri untuk memulai.'
+                  : 'Tidak ada histori analisis yang cocok dengan pencarian.'}
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {pagedAiAnalyses.map((a) => (
+                  <div key={a.id} className="border border-slate-200 rounded-xl p-4 space-y-3 bg-white">
+                    <div className="flex flex-wrap items-start justify-between gap-2 pb-2.5 border-b border-slate-100 text-xs">
+                      <div>
+                        <div className="font-semibold text-slate-900 text-sm">{a.analysis_type}</div>
+                        <div className="text-slate-500 font-mono text-[11px] mt-0.5">
+                          {a.provider} · {a.model} · {a.tokens_used} token · {formatDateTimeID(a.created_at)}
+                          {a.created_by_name ? ` · oleh ${a.created_by_name}` : ''}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => exportReportPdfPrint()}
+                          className="px-2.5 py-1 text-[11px] font-medium border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 flex items-center gap-1"
+                        >
+                          <Printer className="w-3 h-3" />
+                          Cetak
+                        </button>
+                        {canRunAi && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAiAnalysis(a.id)}
+                            className="px-2.5 py-1 text-[11px] font-medium border border-rose-200 rounded-lg text-rose-700 hover:bg-rose-50 flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Hapus
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <FormattedAiMarkdown text={a.result_markdown} />
+
+                    {onNavigate && (
+                      <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 text-[11px]">
+                        <span className="text-slate-400 font-medium mr-1">Tindak Lanjut:</span>
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('reconciliation')}
+                          className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium"
+                        >
+                          Buka Rekonsiliasi Tripay
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('invoices', { statusFilter: 'Terlambat' })}
+                          className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium"
+                        >
+                          Buka Tagihan Terlambat
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('expenses')}
+                          className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium"
+                        >
+                          Buka Pengeluaran & Hutang
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('reports', { subTab: 'reports', reportType: 'income-statement' })}
+                          className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium"
+                        >
+                          Buka Laporan Laba Rugi
+                        </button>
+                      </div>
+                    )}
+
+                    <details className="text-xs text-slate-500 pt-1">
+                      <summary className="cursor-pointer font-medium text-slate-700">
+                        Lihat Data Sumber Terlampir (Audit Trail AI)
+                      </summary>
+                      <pre className="mt-2 bg-slate-50 p-3 rounded border border-slate-200 overflow-x-auto font-mono text-[11px] max-h-64">
+                        {a.source_metrics_json}
+                      </pre>
+                    </details>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <PaginationBar
+              total={filteredAiAnalyses.length}
+              page={aiPage}
+              pageSize={aiPageSize}
+              onPageChange={setAiPage}
+              onPageSizeChange={setAiPageSize}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ==================== SUBTAB 2: PENGGUNA & HAK AKSES ==================== */}
+      {subTab === 'users' && canManageUsers && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  placeholder="Cari nama, username, email..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <select
+                value={userRoleFilter}
+                onChange={(e) => setUserRoleFilter(e.target.value)}
+                className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="ALL">Semua Role</option>
+                <option value="SUPERADMIN">SUPERADMIN</option>
+                <option value="OWNER">OWNER</option>
+                <option value="ADMIN_KEUANGAN">ADMIN KEUANGAN</option>
+                <option value="KASIR">KASIR</option>
+              </select>
+            </div>
+            <div className="text-xs text-slate-500">
+              Menampilkan <strong className="text-slate-800">{filteredUsers.length}</strong> dari {users.length} akun
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500 text-left">
+                  <th className="py-2.5 px-4 font-medium">Pengguna</th>
+                  <th className="py-2.5 px-4 font-medium">Role</th>
+                  <th className="py-2.5 px-4 font-medium">Status</th>
+                  <th className="py-2.5 px-4 font-medium">Izin Aktif</th>
+                  <th className="py-2.5 px-4 font-medium">Login Terakhir</th>
+                  <th className="py-2.5 px-4 text-right font-medium">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredUsers.map((u) => {
+                  const enabledCount = Object.values(u.permissions || {}).filter(Boolean).length;
+                  const totalPermCount = Object.keys(u.permissions || {}).length;
+                  return (
+                    <tr key={u.id}>
+                      <td className="py-3 px-4">
+                        <div className="font-semibold text-slate-900">
+                          {u.full_name}{' '}
+                          <span className="font-mono text-[11px] font-normal text-slate-500">@{u.username}</span>
+                        </div>
+                        <div className="text-[11px] text-slate-500">{u.email}</div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-800 font-medium text-[11px]">
+                          {u.role.replace('_', ' ')}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4">
+                        <span
+                          className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                            u.is_active ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                          }`}
+                        >
+                          {u.is_active ? 'Aktif' : 'Nonaktif'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-600">
+                        {u.role === 'SUPERADMIN' ? 'Akses Penuh' : `${enabledCount} / ${totalPermCount} izin`}
+                      </td>
+                      <td className="py-3 px-4 tabular-nums text-slate-500">
+                        {formatDateTimeID(u.last_login_at)}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingUser(u);
+                              setEditUserForm({
+                                full_name: u.full_name,
+                                email: u.email,
+                                role: u.role,
+                                password: '',
+                              });
+                            }}
+                            className="px-2.5 py-1 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Edit / Sandi
+                          </button>
+                          {u.role !== 'SUPERADMIN' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPermModalUser(u);
+                                setPermDraft({ ...(u.permissions || {}) });
+                              }}
+                              className="px-2.5 py-1 border border-indigo-200 bg-indigo-50/70 rounded-lg text-indigo-800 hover:bg-indigo-100 inline-flex items-center gap-1"
+                            >
+                              <Shield className="w-3 h-3" />
+                              Hak Akses
+                            </button>
+                          )}
+                          {u.id !== currentUserId && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                u.is_active ? setConfirmDeactivateUser(u) : handleToggleUserActive(u)
+                              }
+                              className={`px-2.5 py-1 rounded-lg border ${
+                                u.is_active
+                                  ? 'border-rose-200 text-rose-700 hover:bg-rose-50'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              {u.is_active ? 'Nonaktifkan' : 'Aktifkan'}
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== SUBTAB 3: AUDIT TRAIL & BACKUP ==================== */}
+      {subTab === 'audit' && (
+        <div className="space-y-5">
+          {auditTab === 'logs' && canViewAudit && (
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Log Aktivitas Audit ({filteredAudit.length})
+                </h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportToExcel(
+                        filteredAudit.map((a) => ({
+                          Waktu: formatDateTimeID(a.created_at),
+                          Pengguna: a.username,
+                          Aksi: a.action,
+                          Entitas: a.entity_type,
+                          ID: a.entity_id || '',
+                          Ringkasan: a.summary,
+                          IP: a.ip_address || '',
+                        })),
+                        `audit-trail-${getJakartaTodayYmd()}.xlsx`,
+                        'AuditTrail',
+                      )
+                    }
+                    className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                    Export Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportToCsv(
+                        filteredAudit.map((a) => ({
+                          Waktu: formatDateTimeID(a.created_at),
+                          Pengguna: a.username,
+                          Aksi: a.action,
+                          Entitas: a.entity_type,
+                          ID: a.entity_id || '',
+                          Ringkasan: a.summary,
+                          IP: a.ip_address || '',
+                        })),
+                        `audit-trail-${getJakartaTodayYmd()}.csv`,
+                      )
+                    }
+                    className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSV
+                  </button>
+                </div>
+              </div>
+
+              {/* Filter bar */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                <div className="relative lg:col-span-2">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={auditSearch}
+                    onChange={(e) => {
+                      setAuditSearch(e.target.value);
+                      setAuditPage(1);
+                    }}
+                    placeholder="Cari ringkasan, pengguna, aksi..."
+                    className="w-full pl-8 pr-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                  />
+                </div>
+                <select
+                  value={auditUserFilter}
+                  onChange={(e) => {
+                    setAuditUserFilter(e.target.value);
+                    setAuditPage(1);
+                  }}
+                  className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="ALL">Semua Pengguna</option>
+                  {auditFilterOptions.users.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={auditActionFilter}
+                  onChange={(e) => {
+                    setAuditActionFilter(e.target.value);
+                    setAuditPage(1);
+                  }}
+                  className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="ALL">Semua Aksi</option>
+                  {auditFilterOptions.actions.map((act) => (
+                    <option key={act} value={act}>
+                      {act}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="date"
+                  value={auditStartDate}
+                  onChange={(e) => {
+                    setAuditStartDate(e.target.value);
+                    setAuditPage(1);
+                  }}
+                  title="Dari tanggal"
+                  className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                />
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="date"
+                    value={auditEndDate}
+                    onChange={(e) => {
+                      setAuditEndDate(e.target.value);
+                      setAuditPage(1);
+                    }}
+                    title="Sampai tanggal"
+                    className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                  />
+                  {(auditSearch || auditUserFilter !== 'ALL' || auditActionFilter !== 'ALL' || auditEntityFilter !== 'ALL' || auditStartDate || auditEndDate) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuditSearch('');
+                        setAuditUserFilter('ALL');
+                        setAuditActionFilter('ALL');
+                        setAuditEntityFilter('ALL');
+                        setAuditStartDate('');
+                        setAuditEndDate('');
+                        setAuditPage(1);
+                      }}
+                      title="Reset Filter"
+                      className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-slate-600 hover:text-slate-900 shrink-0"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500 text-left">
+                      <th className="py-2.5 px-4 font-medium whitespace-nowrap">Waktu</th>
+                      <th className="py-2.5 px-4 font-medium whitespace-nowrap">Pengguna</th>
+                      <th className="py-2.5 px-4 font-medium whitespace-nowrap">Aksi</th>
+                      <th className="py-2.5 px-4 font-medium whitespace-nowrap">Entitas</th>
+                      <th className="py-2.5 px-4 font-medium">Ringkasan Aktivitas</th>
+                      <th className="py-2.5 px-4 text-right font-medium whitespace-nowrap">Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {pagedAudit.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-8 text-center text-slate-400">
+                          Tidak ada aktivitas audit yang cocok.
+                        </td>
+                      </tr>
+                    ) : (
+                      pagedAudit.map((a) => {
+                        const hasExtra = Boolean(a.before_json || a.after_json || a.ip_address);
+                        return (
+                          <tr key={a.id}>
+                            <td className="py-2.5 px-4 tabular-nums text-slate-500 whitespace-nowrap">
+                              {formatDateTimeID(a.created_at)}
+                            </td>
+                            <td className="py-2.5 px-4 font-medium text-slate-900 whitespace-nowrap">{a.username}</td>
+                            <td className="py-2.5 px-4 font-mono text-slate-700 whitespace-nowrap">{a.action}</td>
+                            <td className="py-2.5 px-4 font-mono text-slate-500 whitespace-nowrap">
+                              {a.entity_type} {a.entity_id ? `#${a.entity_id}` : ''}
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-700">{a.summary}</td>
+                            <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setAuditDetailItem(a)}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] ${
+                                  hasExtra
+                                    ? 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                                    : 'border-slate-100 text-slate-400 hover:text-slate-600'
+                                }`}
+                              >
+                                <Eye className="w-3 h-3" />
+                                Lihat
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <PaginationBar
+                total={filteredAudit.length}
+                page={auditPage}
+                pageSize={auditPageSize}
+                onPageChange={setAuditPage}
+                onPageSizeChange={setAuditPageSize}
+              />
+            </div>
+          )}
+
+          {auditTab === 'backups' && canManageBackups && (
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Backup & Pemulihan (Restore) Database Relasional
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Backup otomatis berjalan setiap 24 jam · Total tersimpan: {backups.length} snapshot ({totalBackupKb.toLocaleString('id-ID')} KB)
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="px-3.5 py-2 text-xs font-medium border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    Upload & Restore File .db
+                    <input type="file" accept=".db,.sqlite,.sqlite3" onChange={handleUploadBackupForRestore} className="hidden" />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleCreateBackup}
+                    className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5"
+                  >
+                    <DatabaseBackup className="w-3.5 h-3.5" />
+                    Buat Backup Sekarang
+                  </button>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 text-slate-500 text-left">
+                      <th className="py-2.5 px-4 font-medium">Nama File</th>
+                      <th className="py-2.5 px-4 font-medium">Tipe</th>
+                      <th className="py-2.5 px-4 font-medium">Dibuat Oleh</th>
+                      <th className="py-2.5 px-4 text-right font-medium">Ukuran</th>
+                      <th className="py-2.5 px-4 font-medium">Waktu</th>
+                      <th className="py-2.5 px-4 text-right font-medium">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {pagedBackups.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-6 text-center text-slate-400">
+                          Belum ada snapshot backup tersimpan.
+                        </td>
+                      </tr>
+                    ) : (
+                      pagedBackups.map((b) => (
+                        <tr key={b.id}>
+                          <td className="py-2.5 px-4 font-mono">{b.filename}</td>
+                          <td className="py-2.5 px-4">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                                b.backup_type === 'AUTO' ? 'bg-slate-100 text-slate-700' : 'bg-sky-50 text-sky-800'
+                              }`}
+                            >
+                              {b.backup_type}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-slate-600">{b.created_by_name || 'Sistem Otomatis'}</td>
+                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                            {Math.round(b.size_bytes / 1024)} KB
+                          </td>
+                          <td className="py-2.5 px-4 tabular-nums">{formatDateTimeID(b.created_at)}</td>
+                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                            <div className="flex items-center justify-end gap-3">
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadBackup(b.filename)}
+                                className="text-slate-900 hover:underline inline-flex items-center gap-1"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                Unduh
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRestoreTarget({ filename: b.filename, label: `Snapshot "${b.filename}"` })
+                                }
+                                className="text-amber-700 hover:underline inline-flex items-center gap-1 font-medium"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Restore
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteBackupTarget(b.filename)}
+                                className="text-rose-700 hover:underline inline-flex items-center gap-1"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Hapus
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <PaginationBar
+                total={backups.length}
+                page={backupPage}
+                pageSize={backupPageSize}
+                onPageChange={setBackupPage}
+                onPageSizeChange={setBackupPageSize}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== SUBTAB 4: PENGUJIAN WAJIB (KHUSUS SUPERADMIN) ==================== */}
+      {subTab === 'qa' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          {!isSuper ? (
+            <div className="py-10 text-center text-xs text-slate-500">
+              Akses fitur pengujian sistem terbatas hanya untuk akun Superadmin.
+            </div>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Suite Pengujian Terisolasi ({qaResult?.total || 20} Kriteria Akuntansi & Kontrol)
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Menguji logika Tripay, deduplikasi, pembayaran sebagian/berlebih, double-entry, hutang vendor (2101), aset tetap, neraca, laba rugi, arus kas, kunci periode & audit trail tanpa menyentuh database produksi.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {qaResult && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        exportToExcel(
+                          (qaResult.results || []).map((r: any) => ({
+                            No: r.id,
+                            'Kriteria Uji': r.name,
+                            Status: r.passed ? 'LULUS' : 'GAGAL',
+                            'Detail Hasil': r.detail,
+                          })),
+                          `hasil-pengujian-sistem-${getJakartaTodayYmd()}.xlsx`,
+                          'HasilUjiSistem',
+                        )
+                      }
+                      className="px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                      Export Hasil
+                    </button>
+                  )}
+                  <button
+                    onClick={handleRunQa}
+                    disabled={qaLoading}
+                    className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    {qaLoading ? 'Menjalankan Pengujian...' : 'Jalankan Pengujian Wajib'}
+                  </button>
+                </div>
+              </div>
+
+              {qaResult && (
+                <div className="space-y-3">
+                  <div
+                    className={`p-3.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                      qaResult.allPassed
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-red-50 border-red-200 text-red-700'
+                    }`}
+                  >
+                    <span className="font-semibold">
+                      Hasil Pengujian: {qaResult.passedCount} / {qaResult.total} Lulus
+                    </span>
+                    {qaResult.ranAt && (
+                      <span className="text-[11px] font-mono">
+                        Terakhir dijalankan: {formatDateTimeID(qaResult.ranAt)}
+                        {qaResult.ranBy ? ` oleh @${qaResult.ranBy}` : ''}
+                      </span>
+                    )}
+                  </div>
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                    {(qaResult.results || []).map((r: any) => (
+                      <div key={r.id} className="p-3 flex items-start gap-3 text-xs">
+                        {r.passed ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                        ) : (
+                          <XCircle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                        )}
+                        <div>
+                          <div className="font-medium text-slate-900">
+                            {r.id}. {r.name}
+                          </div>
+                          <div className="text-slate-600 mt-0.5">{r.detail}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ==================== MODAL PENGATURAN PROVIDER AI ==================== */}
+      {showAiConfigModal && canManageAi && (
+        <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold text-slate-900">Pengaturan Provider AI (Read-Only)</h3>
+              <button type="button" onClick={() => setShowAiConfigModal(false)} className="text-slate-500 hover:text-slate-900">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveAiConfig} className="space-y-3">
+              <label className="flex items-center gap-2 text-xs text-slate-700">
+                <input type="checkbox" checked={aiEnabled} onChange={(e) => setAiEnabled(e.target.checked)} />
+                Aktifkan Modul Analisis AI
+              </label>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Provider AI</label>
+                <select
+                  value={aiProvider}
+                  onChange={(e) => {
+                    const p = e.target.value as 'GEMINI' | 'OPENAI';
+                    setAiProvider(p);
+                    setAiModel(p === 'GEMINI' ? 'gemini-4-hydrogen' : 'gpt-4o-mini');
+                  }}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="GEMINI">Google Gemini (Server Environment)</option>
+                  <option value="OPENAI">OpenAI (API Key Kustom)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Model</label>
+                <select
+                  value={aiModel}
+                  onChange={(e) => setAiModel(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  {aiProvider === 'GEMINI' ? (
+                    <>
+                      <option value="gemini-4-hydrogen">gemini-4-hydrogen (Cepat)</option>
+                      <option value="gemini-4-neon">gemini-4-neon (Analisis Mendalam)</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="gpt-4o-mini">gpt-4o-mini</option>
+                      <option value="gpt-4o">gpt-4o</option>
+                    </>
+                  )}
+                </select>
+              </div>
+              {aiProvider === 'GEMINI' ? (
+                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600">
+                  Gemini API terkonfigurasi aman melalui environment server ({aiConfig?.geminiConfigured ? 'Aktif' : 'Belum diset di Secrets'}).
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    OpenAI API Key {aiConfig?.hasOpenaiKey ? `(${aiConfig.maskedOpenaiKey})` : ''}
+                  </label>
+                  <input
+                    type="password"
+                    value={openaiKeyInput}
+                    onChange={(e) => setOpenaiKeyInput(e.target.value)}
+                    placeholder="sk-... (kosongkan jika tidak diubah)"
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Batas Token per Analisis</label>
+                <input
+                  type="number"
+                  min={500}
+                  max={8000}
+                  value={aiMaxTokens}
+                  onChange={(e) => setAiMaxTokens(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowAiConfigModal(false)}
+                  className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
+                >
+                  Batal
+                </button>
+                <button type="submit" className="px-4 py-2 bg-slate-900 text-white text-xs font-medium rounded-lg">
+                  Simpan Pengaturan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL TAMBAH PENGGUNA ==================== */}
+      {showUserModal && (
+        <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+            <h3 className="text-base font-semibold text-slate-900">Tambah Pengguna Baru</h3>
+            <form onSubmit={handleCreateUser} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Nama Lengkap</label>
+                <input
+                  type="text"
+                  required
+                  value={userForm.full_name}
+                  onChange={(e) => setUserForm({ ...userForm, full_name: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Username</label>
+                  <input
+                    type="text"
+                    required
+                    value={userForm.username}
+                    onChange={(e) => setUserForm({ ...userForm, username: e.target.value })}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={userForm.email}
+                    onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Role</label>
+                  <select
+                    value={userForm.role}
+                    onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                  >
+                    <option value="OWNER">OWNER</option>
+                    <option value="ADMIN_KEUANGAN">ADMIN KEUANGAN</option>
+                    <option value="KASIR">KASIR</option>
+                    <option value="SUPERADMIN">SUPERADMIN</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Kata Sandi (min. 8)</label>
+                  <input
+                    type="password"
+                    required
+                    minLength={8}
+                    value={userForm.password}
+                    onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button type="button" onClick={() => setShowUserModal(false)} className="px-4 py-2 text-xs border border-slate-200 rounded-lg">
+                  Batal
+                </button>
+                <button type="submit" className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg">
+                  Simpan Pengguna
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL EDIT PROFIL / ROLE / RESET SANDI ==================== */}
+      {editingUser && (
+        <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+            <h3 className="text-base font-semibold text-slate-900">Edit Pengguna @{editingUser.username}</h3>
+            <form onSubmit={handleSaveEditUser} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Nama Lengkap</label>
+                <input
+                  type="text"
+                  required
+                  value={editUserForm.full_name}
+                  onChange={(e) => setEditUserForm({ ...editUserForm, full_name: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Email</label>
+                <input
+                  type="email"
+                  required
+                  value={editUserForm.email}
+                  onChange={(e) => setEditUserForm({ ...editUserForm, email: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Role</label>
+                <select
+                  value={editUserForm.role}
+                  onChange={(e) => setEditUserForm({ ...editUserForm, role: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="OWNER">OWNER</option>
+                  <option value="ADMIN_KEUANGAN">ADMIN KEUANGAN</option>
+                  <option value="KASIR">KASIR</option>
+                  <option value="SUPERADMIN">SUPERADMIN</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Reset Kata Sandi Baru (opsional, min. 8 karakter)
+                </label>
+                <input
+                  type="password"
+                  minLength={8}
+                  value={editUserForm.password}
+                  onChange={(e) => setEditUserForm({ ...editUserForm, password: e.target.value })}
+                  placeholder="Kosongkan jika tidak mengubah kata sandi"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button type="button" onClick={() => setEditingUser(null)} className="px-4 py-2 text-xs border border-slate-200 rounded-lg">
+                  Batal
+                </button>
+                <button type="submit" className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg">
+                  Simpan Perubahan
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL ATUR HAK AKSES PENGGUNA ==================== */}
+      {permModalUser && (
+        <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  Atur Hak Akses: {permModalUser.full_name} (@{permModalUser.username})
+                </h3>
+                <p className="text-xs text-slate-500">Role dasar: {permModalUser.role.replace('_', ' ')}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPermDraft({ ...(roleDefaults[permModalUser.role] || {}) })}
+                className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset ke Default Role
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {permissionGroups.map(([groupName, items]) => (
+                <div key={groupName} className="border border-slate-200 rounded-lg p-3.5 space-y-2 bg-slate-50/50">
+                  <div className="text-xs font-semibold text-slate-900 pb-1 border-b border-slate-200/80">
+                    {groupName}
+                  </div>
+                  {items.map((item) => (
+                    <label key={item.key} className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(permDraft[item.key])}
+                        onChange={(e) => setPermDraft({ ...permDraft, [item.key]: e.target.checked })}
+                      />
+                      <span>{item.label}</span>
+                    </label>
+                  ))}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button type="button" onClick={() => setPermModalUser(null)} className="px-4 py-2 text-xs border border-slate-200 rounded-lg">
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleSavePermissions}
+                className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg"
+              >
+                Simpan Hak Akses
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL GANTI SANDI SENDIRI ==================== */}
+      {showOwnPwModal && (
+        <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-6 space-y-4">
+            <h3 className="text-base font-semibold text-slate-900">Ganti Kata Sandi Saya</h3>
+            <form onSubmit={handleChangeOwnPassword} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Kata Sandi Saat Ini</label>
+                <input
+                  type="password"
+                  required
+                  value={ownPwForm.currentPassword}
+                  onChange={(e) => setOwnPwForm({ ...ownPwForm, currentPassword: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Kata Sandi Baru (min. 8)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={ownPwForm.newPassword}
+                  onChange={(e) => setOwnPwForm({ ...ownPwForm, newPassword: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Konfirmasi Kata Sandi Baru</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={ownPwForm.confirmPassword}
+                  onChange={(e) => setOwnPwForm({ ...ownPwForm, confirmPassword: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button type="button" onClick={() => setShowOwnPwModal(false)} className="px-4 py-2 text-xs border border-slate-200 rounded-lg">
+                  Batal
+                </button>
+                <button type="submit" className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg">
+                  Perbarui Sandi
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL KONFIRMASI NONAKTIFKAN USER ==================== */}
+      {confirmDeactivateUser && (
+        <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-6 space-y-4">
+            <h3 className="text-base font-semibold text-slate-900">Nonaktifkan Akun Pengguna?</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Pengguna <strong>{confirmDeactivateUser.full_name} (@{confirmDeactivateUser.username})</strong> tidak akan bisa masuk ke sistem sampai diaktifkan kembali.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDeactivateUser(null)}
+                className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleUserActive(confirmDeactivateUser)}
+                className="px-4 py-2 text-xs font-medium bg-rose-600 text-white rounded-lg hover:bg-rose-700"
+              >
+                Ya, Nonaktifkan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL DETAIL AUDIT LOG ==================== */}
+      {auditDetailItem && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl p-6 space-y-4 max-h-[85vh] overflow-y-auto shadow-xl">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">Detail Aktivitas Audit #{auditDetailItem.id}</h3>
+                <p className="text-xs text-slate-500 font-mono mt-0.5">
+                  {auditDetailItem.action} · {auditDetailItem.entity_type} {auditDetailItem.entity_id ? `#${auditDetailItem.entity_id}` : ''}
+                </p>
+              </div>
+              <button type="button" onClick={() => setAuditDetailItem(null)} className="text-slate-500 hover:text-slate-900">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
+              <div>
+                <span className="text-slate-500 block">Pengguna</span>
+                <strong className="text-slate-900">{auditDetailItem.username}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Waktu</span>
+                <strong className="text-slate-900 tabular-nums">{formatDateTimeID(auditDetailItem.created_at)}</strong>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Alamat IP</span>
+                <span className="font-mono text-slate-800">{auditDetailItem.ip_address || '-'}</span>
+              </div>
+              <div>
+                <span className="text-slate-500 block">Ringkasan</span>
+                <span className="text-slate-800">{auditDetailItem.summary}</span>
+              </div>
+            </div>
+            {auditDetailItem.before_json && (
+              <div>
+                <div className="text-xs font-semibold text-slate-700 mb-1">Data Sebelum Perubahan</div>
+                <pre className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-[11px] font-mono overflow-x-auto max-h-40">
+                  {auditDetailItem.before_json}
+                </pre>
+              </div>
+            )}
+            {auditDetailItem.after_json && (
+              <div>
+                <div className="text-xs font-semibold text-slate-700 mb-1">Data Sesudah Perubahan</div>
+                <pre className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-[11px] font-mono overflow-x-auto max-h-40">
+                  {auditDetailItem.after_json}
+                </pre>
+              </div>
+            )}
+            {!auditDetailItem.before_json && !auditDetailItem.after_json && (
+              <div className="text-xs text-slate-500 italic">Tidak ada lampiran JSON sebelum/sesudah untuk aksi ini.</div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL KONFIRMASI RESTORE BACKUP ==================== */}
+      {restoreTarget && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4 shadow-xl">
+            <div className="flex items-start justify-between">
+              <h3 className="text-base font-semibold text-slate-900">Konfirmasi Pemulihan (Restore) Database</h3>
+              <button
+                type="button"
+                onClick={() => setRestoreTarget(null)}
+                className="p-1 text-slate-500 hover:text-slate-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Anda akan memulihkan seluruh database dari <strong>{restoreTarget.label}</strong>. Sistem akan otomatis membuat backup keamanan kondisi saat ini sebelum menimpa data aktif.
+            </p>
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={() => setRestoreTarget(null)}
+                className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={handleConfirmRestore}
+                className="px-4 py-2 text-xs font-medium bg-amber-600 text-white rounded-lg hover:bg-amber-700 disabled:opacity-50"
+              >
+                {restoring ? 'Memulihkan...' : 'Ya, Pulihkan Database'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL KONFIRMASI HAPUS BACKUP ==================== */}
+      {deleteBackupTarget && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-6 space-y-4 shadow-xl">
+            <h3 className="text-base font-semibold text-slate-900">Hapus Snapshot Backup?</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              File <span className="font-mono font-semibold text-slate-900">{deleteBackupTarget}</span> akan dihapus permanen dari penyimpanan server.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDeleteBackupTarget(null)}
+                className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteBackup}
+                className="px-4 py-2 text-xs font-medium bg-rose-600 text-white rounded-lg hover:bg-rose-700"
+              >
+                Ya, Hapus
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

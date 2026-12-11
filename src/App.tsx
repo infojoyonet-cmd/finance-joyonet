@@ -1,0 +1,1289 @@
+import { useEffect, useState } from 'react';
+import {
+  Activity,
+  ArrowLeftRight,
+  Banknote,
+  Bell,
+  BookOpen,
+  Bot,
+  Building2,
+  FileSpreadsheet,
+  FileText,
+  FlaskConical,
+  GitCompare,
+  History,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Receipt,
+  Search,
+  SlidersHorizontal,
+  Users,
+  X,
+} from 'lucide-react';
+import AccountingAndReportsView from './components/AccountingAndReportsView.tsx';
+import AiAndAdminView from './components/AiAndAdminView.tsx';
+import AppearanceSettingsView from './components/AppearanceSettingsView.tsx';
+import AuthScreen, { type UserSessionInfo } from './components/AuthScreen.tsx';
+import CustomersAndInvoicesView from './components/CustomersAndInvoicesView.tsx';
+import DashboardView from './components/DashboardView.tsx';
+import InvoicesUploadView from './components/InvoicesUploadView.tsx';
+import ManualPaymentsAndExpensesView from './components/ManualPaymentsAndExpensesView.tsx';
+import TransactionsHubView from './components/TransactionsHubView.tsx';
+import TripayAndReconciliationView from './components/TripayAndReconciliationView.tsx';
+import { AppearanceConfig, DEFAULT_APPEARANCE_CONFIG, apiFetch, formatRp, setSessionToken } from './lib/api.ts';
+
+type NavKey =
+  | 'dashboard'
+  | 'customers'
+  | 'invoices'
+  | 'transactions'
+  | 'tripay'
+  | 'reconciliation'
+  | 'methods'
+  | 'manual-payments'
+  | 'expenses'
+  | 'accounting'
+  | 'reports'
+  | 'ai'
+  | 'users'
+  | 'audit'
+  | 'appearance'
+  | 'qa';
+
+const SIDEBAR_THEME_CLASSES: Record<
+  AppearanceConfig['sidebar_theme'],
+  { aside: string; border: string; logoBox: string; title: string; subtitle: string; groupLabel: string; idle: string }
+> = {
+  slate: {
+    aside: 'bg-slate-900 text-slate-200 border-slate-800',
+    border: 'border-slate-800',
+    logoBox: 'bg-white text-slate-900',
+    title: 'text-white',
+    subtitle: 'text-slate-400',
+    groupLabel: 'text-slate-400',
+    idle: 'text-slate-300 hover:bg-slate-800 hover:text-white',
+  },
+  navy: {
+    aside: 'bg-indigo-950 text-indigo-100 border-indigo-900',
+    border: 'border-indigo-900',
+    logoBox: 'bg-white text-indigo-950',
+    title: 'text-white',
+    subtitle: 'text-indigo-300',
+    groupLabel: 'text-indigo-300',
+    idle: 'text-indigo-200 hover:bg-indigo-900/70 hover:text-white',
+  },
+  emerald: {
+    aside: 'bg-emerald-950 text-emerald-100 border-emerald-900',
+    border: 'border-emerald-900',
+    logoBox: 'bg-white text-emerald-950',
+    title: 'text-white',
+    subtitle: 'text-emerald-300',
+    groupLabel: 'text-emerald-300',
+    idle: 'text-emerald-200 hover:bg-emerald-900/70 hover:text-white',
+  },
+  light: {
+    aside: 'bg-white text-slate-800 border-slate-200',
+    border: 'border-slate-200',
+    logoBox: 'bg-slate-900 text-white',
+    title: 'text-slate-900',
+    subtitle: 'text-slate-500',
+    groupLabel: 'text-slate-400',
+    idle: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
+  },
+};
+
+const ACCENT_ACTIVE_CLASSES: Record<AppearanceConfig['accent_color'], string> = {
+  blue: 'bg-blue-600 text-white shadow-sm',
+  emerald: 'bg-emerald-600 text-white shadow-sm',
+  indigo: 'bg-indigo-600 text-white shadow-sm',
+  teal: 'bg-teal-600 text-white shadow-sm',
+  rose: 'bg-rose-600 text-white shadow-sm',
+};
+
+const HEADER_THEME_CLASSES: Record<
+  AppearanceConfig['header_theme'],
+  { bar: string; title: string; icon: string; searchInput: string; actionBtn: string; badge: string }
+> = {
+  sky: {
+    bar: 'bg-sky-50/95 border-sky-200/80 text-slate-900',
+    title: 'text-sky-950',
+    icon: 'text-sky-700 hover:bg-sky-100',
+    searchInput:
+      'bg-white/90 text-slate-800 placeholder:text-slate-400 border-sky-200 focus:bg-white focus:ring-2 focus:ring-sky-500/40',
+    actionBtn: 'text-sky-900 border-sky-200 bg-white/80 hover:bg-white',
+    badge: 'bg-rose-500 text-white ring-2 ring-sky-50',
+  },
+  indigo: {
+    bar: 'bg-indigo-50/95 border-indigo-200/80 text-indigo-950',
+    title: 'text-indigo-950',
+    icon: 'text-indigo-700 hover:bg-indigo-100',
+    searchInput:
+      'bg-white/90 text-slate-800 placeholder:text-slate-400 border-indigo-200 focus:bg-white focus:ring-2 focus:ring-indigo-500/40',
+    actionBtn: 'text-indigo-900 border-indigo-200 bg-white/80 hover:bg-white',
+    badge: 'bg-rose-500 text-white ring-2 ring-indigo-50',
+  },
+  emerald: {
+    bar: 'bg-emerald-50/95 border-emerald-200/80 text-emerald-950',
+    title: 'text-emerald-950',
+    icon: 'text-emerald-700 hover:bg-emerald-100',
+    searchInput:
+      'bg-white/90 text-slate-800 placeholder:text-slate-400 border-emerald-200 focus:bg-white focus:ring-2 focus:ring-emerald-500/40',
+    actionBtn: 'text-emerald-900 border-emerald-200 bg-white/80 hover:bg-white',
+    badge: 'bg-rose-500 text-white ring-2 ring-emerald-50',
+  },
+  teal: {
+    bar: 'bg-teal-50/95 border-teal-200/80 text-teal-950',
+    title: 'text-teal-950',
+    icon: 'text-teal-700 hover:bg-teal-100',
+    searchInput:
+      'bg-white/90 text-slate-800 placeholder:text-slate-400 border-teal-200 focus:bg-white focus:ring-2 focus:ring-teal-500/40',
+    actionBtn: 'text-teal-900 border-teal-200 bg-white/80 hover:bg-white',
+    badge: 'bg-rose-500 text-white ring-2 ring-teal-50',
+  },
+  amber: {
+    bar: 'bg-amber-50/95 border-amber-200/80 text-amber-950',
+    title: 'text-amber-950',
+    icon: 'text-amber-800 hover:bg-amber-100',
+    searchInput:
+      'bg-white/90 text-slate-800 placeholder:text-slate-400 border-amber-200 focus:bg-white focus:ring-2 focus:ring-amber-500/40',
+    actionBtn: 'text-amber-900 border-amber-200 bg-white/80 hover:bg-white',
+    badge: 'bg-rose-500 text-white ring-2 ring-amber-50',
+  },
+  rose: {
+    bar: 'bg-rose-50/95 border-rose-200/80 text-rose-950',
+    title: 'text-rose-950',
+    icon: 'text-rose-700 hover:bg-rose-100',
+    searchInput:
+      'bg-white/90 text-slate-800 placeholder:text-slate-400 border-rose-200 focus:bg-white focus:ring-2 focus:ring-rose-500/40',
+    actionBtn: 'text-rose-900 border-rose-200 bg-white/80 hover:bg-white',
+    badge: 'bg-rose-600 text-white ring-2 ring-rose-50',
+  },
+  slate: {
+    bar: 'bg-slate-100 border-slate-200 text-slate-900',
+    title: 'text-slate-900',
+    icon: 'text-slate-700 hover:bg-slate-200/70',
+    searchInput:
+      'bg-white text-slate-800 placeholder:text-slate-400 border-slate-200 focus:bg-white focus:ring-2 focus:ring-slate-400/40',
+    actionBtn: 'text-slate-700 border-slate-200 bg-white hover:bg-slate-50',
+    badge: 'bg-rose-600 text-white ring-2 ring-slate-100',
+  },
+  white: {
+    bar: 'bg-white border-slate-200 text-slate-900',
+    title: 'text-slate-900',
+    icon: 'text-slate-600 hover:bg-slate-100',
+    searchInput:
+      'bg-slate-50 text-slate-800 placeholder:text-slate-400 border-slate-200 focus:bg-white focus:ring-2 focus:ring-slate-900/20',
+    actionBtn: 'text-slate-700 border-slate-200 bg-white hover:bg-slate-50',
+    badge: 'bg-rose-600 text-white ring-2 ring-white',
+  },
+};
+
+interface NavContext {
+  search?: string;
+  subTab?: string;
+  coaSubMode?: 'accounts' | 'opening' | 'methods';
+  statusFilter?: string;
+  sourceFilter?: string;
+  balanceFilter?: string;
+  reportType?: string;
+  coaId?: string;
+  period?: string;
+  openModal?: boolean;
+  nonce: number;
+}
+
+export default function App() {
+  const [bootLoading, setBootLoading] = useState(true);
+  const [initialized, setInitialized] = useState(false);
+  const [user, setUser] = useState<UserSessionInfo | null>(null);
+  const [activeNav, setActiveNav] = useState<NavKey>('dashboard');
+  const [navContext, setNavContext] = useState<NavContext>({ nonce: 0 });
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('perwira_sidebar_collapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [appearance, setAppearance] = useState<AppearanceConfig>(DEFAULT_APPEARANCE_CONFIG);
+
+  // Global search
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<any>(null);
+
+  // Self-service change password modal (available for all roles)
+  const [showSelfPwModal, setShowSelfPwModal] = useState(false);
+  const [selfPwForm, setSelfPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const [selfPwMsg, setSelfPwMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [savingSelfPw, setSavingSelfPw] = useState(false);
+
+  // Real transaction alerts notification popover
+  const [showNotif, setShowNotif] = useState(false);
+  const [alerts, setAlerts] = useState<{ unmatched: number; pendingManual: number; items: any[] }>({
+    unmatched: 0,
+    pendingManual: 0,
+    items: [],
+  });
+
+  useEffect(() => {
+    Promise.allSettled([
+      apiFetch<{ initialized: boolean }>('/api/auth/status'),
+      apiFetch<AppearanceConfig>('/api/branding'),
+      apiFetch<{ user: UserSessionInfo }>('/api/auth/me'),
+    ])
+      .then(([statusRes, brandRes, meRes]) => {
+        if (statusRes.status === 'fulfilled') {
+          setInitialized(Boolean(statusRes.value?.initialized));
+        }
+        if (brandRes.status === 'fulfilled' && brandRes.value) {
+          setAppearance({
+            ...DEFAULT_APPEARANCE_CONFIG,
+            ...brandRes.value,
+            nav_visibility: {
+              ...DEFAULT_APPEARANCE_CONFIG.nav_visibility,
+              ...(brandRes.value.nav_visibility || {}),
+            },
+            nav_labels: {
+              ...DEFAULT_APPEARANCE_CONFIG.nav_labels,
+              ...(brandRes.value.nav_labels || {}),
+            },
+            feature_prefs: {
+              ...DEFAULT_APPEARANCE_CONFIG.feature_prefs,
+              ...(brandRes.value.feature_prefs || {}),
+            },
+            dashboard_sections: {
+              ...DEFAULT_APPEARANCE_CONFIG.dashboard_sections,
+              ...(brandRes.value.dashboard_sections || {}),
+            },
+          });
+          try {
+            if (localStorage.getItem('perwira_sidebar_collapsed') === null && brandRes.value.sidebar_default_collapsed) {
+              setSidebarCollapsed(true);
+            }
+          } catch {
+            // ignore
+          }
+        }
+        if (meRes.status === 'fulfilled' && meRes.value?.user) {
+          setUser(meRes.value.user);
+        }
+      })
+      .finally(() => setBootLoading(false));
+  }, []);
+
+  useEffect(() => {
+    const appTitle = appearance.app_name || 'Perwira Ledger';
+    const companyTitle = appearance.company_name || 'Perwira Media ISP';
+    document.title = `${appTitle} — ${companyTitle}`;
+  }, [appearance.app_name, appearance.company_name]);
+
+  const navigateTo = (tab: NavKey | string, ctx?: Omit<NavContext, 'nonce'>) => {
+    setActiveNav(tab as NavKey);
+    setNavContext({ ...(ctx || {}), nonce: Date.now() });
+  };
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('perwira_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // ignore storage restrictions
+      }
+      return next;
+    });
+  };
+
+  const loadNotifications = async () => {
+    if (!user) return;
+    try {
+      const [reconRes, mpRes] = await Promise.all([
+        apiFetch('/api/reconciliation/queue'),
+        apiFetch('/api/manual-payments'),
+      ]);
+      const unmatchedItems = (reconRes.transactions || []).filter(
+        (t: any) =>
+          t.status === 'PAID' &&
+          (!t.journal_id || ['UNDERPAID', 'OVERPAID', 'DUPLICATE'].includes(t.reconciliation_status)),
+      );
+      const pendingManual = (mpRes || []).filter((m: any) => m.verification_status === 'MENUNGGU_VERIFIKASI');
+      setAlerts({
+        unmatched: unmatchedItems.length,
+        pendingManual: pendingManual.length,
+        items: [
+          ...unmatchedItems.slice(0, 5).map((u: any) => ({
+            title: `Tripay ${u.reference} (${u.reconciliation_status})`,
+            detail: `${u.customer_name || '-'} · ${formatRp(u.amount)}`,
+            nav: 'reconciliation' as NavKey,
+            ctx: { search: u.reference },
+          })),
+          ...pendingManual.slice(0, 5).map((m: any) => ({
+            title: `Manual ${m.payment_number} menunggu verifikasi`,
+            detail: `${m.customer_name} · ${formatRp(m.amount)}`,
+            nav: 'manual-payments' as NavKey,
+            ctx: { search: m.payment_number },
+          })),
+        ],
+      });
+    } catch {
+      // ignore if role lacks access
+    }
+  };
+
+  useEffect(() => {
+    if (user) {
+      if (user.role === 'KASIR') {
+        setActiveNav('manual-payments');
+      } else {
+        setActiveNav((curr) => (curr ? curr : 'dashboard'));
+      }
+      loadNotifications();
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    loadNotifications();
+  }, [activeNav]);
+
+  useEffect(() => {
+    const onRefreshAlerts = () => loadNotifications();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowNotif(false);
+        setSearchResults(null);
+        setMobileMenuOpen(false);
+        setMobileSearchOpen(false);
+        setShowSelfPwModal(false);
+      }
+    };
+    window.addEventListener('perwira:refresh-alerts', onRefreshAlerts);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('perwira:refresh-alerts', onRefreshAlerts);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || searchQuery.trim().length < 2) {
+      setSearchResults(null);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      try {
+        const res = await apiFetch(`/api/search?q=${encodeURIComponent(searchQuery.trim())}`);
+        setSearchResults(res);
+      } catch {
+        setSearchResults(null);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery, user]);
+
+  const handleSelfChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSelfPwMsg(null);
+    if (selfPwForm.newPassword.length < 8) {
+      setSelfPwMsg({ type: 'err', text: 'Kata sandi baru minimal 8 karakter.' });
+      return;
+    }
+    if (selfPwForm.newPassword !== selfPwForm.confirmPassword) {
+      setSelfPwMsg({ type: 'err', text: 'Konfirmasi kata sandi baru tidak cocok.' });
+      return;
+    }
+    setSavingSelfPw(true);
+    try {
+      const res = await apiFetch<{ message?: string }>('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          currentPassword: selfPwForm.currentPassword,
+          newPassword: selfPwForm.newPassword,
+        }),
+      });
+      setSelfPwMsg({ type: 'ok', text: res.message || 'Kata sandi berhasil diperbarui.' });
+      setSelfPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+    } catch (err: any) {
+      setSelfPwMsg({ type: 'err', text: err.message || 'Gagal mengganti kata sandi.' });
+    } finally {
+      setSavingSelfPw(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    setSessionToken('');
+    setUser(null);
+  };
+
+  if (bootLoading) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
+        Memuat {appearance.app_name || 'Perwira Ledger'}...
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <AuthScreen
+        initialized={initialized}
+        branding={appearance}
+        onAuthenticated={(u) => {
+          setInitialized(true);
+          setUser(u);
+          setActiveNav(u.role === 'KASIR' ? 'manual-payments' : 'dashboard');
+        }}
+      />
+    );
+  }
+
+  const perms = user.permissions || {};
+  const isSuper = user.role === 'SUPERADMIN';
+  const themeStyle = SIDEBAR_THEME_CLASSES[appearance.sidebar_theme] || SIDEBAR_THEME_CLASSES.slate;
+  const activeItemClass = ACCENT_ACTIVE_CLASSES[appearance.accent_color] || ACCENT_ACTIVE_CLASSES.blue;
+  const headerStyle = HEADER_THEME_CLASSES[appearance.header_theme] || HEADER_THEME_CLASSES.sky;
+
+  const navVis = appearance.nav_visibility || {};
+  const navLbl = appearance.nav_labels || {};
+  const isNavVisible = (key: NavKey, permOk: boolean) => {
+    if (!permOk) return false;
+    if (key === 'dashboard' || key === 'users' || key === 'appearance') return true;
+    return navVis[key] !== false;
+  };
+  const labelFor = (key: NavKey, fallback: string) => (navLbl[key] && navLbl[key].trim() ? navLbl[key].trim() : fallback);
+
+  const navGroups: Array<{
+    label: string;
+    items: Array<{ key: NavKey; label: string; icon: any; visible: boolean }>;
+  }> = [
+    {
+      label: 'Utama',
+      items: [
+        { key: 'dashboard', label: labelFor('dashboard', 'Dashboard'), icon: LayoutDashboard, visible: isNavVisible('dashboard', isSuper || Boolean(perms.view_dashboard)) },
+        { key: 'customers', label: labelFor('customers', 'Pelanggan & Kelompok'), icon: Users, visible: isNavVisible('customers', user.role !== 'KASIR') },
+        { key: 'invoices', label: labelFor('invoices', 'Tagihan BayarInternet'), icon: FileText, visible: isNavVisible('invoices', user.role !== 'KASIR') },
+        { key: 'transactions', label: labelFor('transactions', 'Transaksi'), icon: ArrowLeftRight, visible: isNavVisible('transactions', user.role !== 'KASIR') },
+      ],
+    },
+    {
+      label: 'Pembayaran & Tripay',
+      items: [
+        { key: 'tripay', label: labelFor('tripay', 'Integrasi & Settlement'), icon: Activity, visible: isNavVisible('tripay', user.role !== 'KASIR') },
+        { key: 'reconciliation', label: labelFor('reconciliation', 'Rekonsiliasi Tripay'), icon: GitCompare, visible: isNavVisible('reconciliation', user.role !== 'KASIR') },
+        {
+          key: 'manual-payments',
+          label: labelFor('manual-payments', user.role === 'KASIR' ? 'Pembayaran Manual' : 'Verifikasi Manual'),
+          icon: Banknote,
+          visible: isNavVisible('manual-payments', true),
+        },
+      ],
+    },
+    {
+      label: 'Akuntansi & Biaya',
+      items: [
+        { key: 'expenses', label: labelFor('expenses', 'Pengeluaran & Aset'), icon: Receipt, visible: isNavVisible('expenses', isSuper || Boolean(perms.manage_expenses)) },
+        { key: 'accounting', label: labelFor('accounting', 'COA & Jurnal Umum'), icon: BookOpen, visible: isNavVisible('accounting', user.role !== 'KASIR') },
+        { key: 'reports', label: labelFor('reports', 'Laporan Keuangan'), icon: FileSpreadsheet, visible: isNavVisible('reports', isSuper || Boolean(perms.view_reports)) },
+      ],
+    },
+    {
+      label: 'Analisis & Tata Kelola',
+      items: [
+        { key: 'ai', label: labelFor('ai', 'Analisis AI'), icon: Bot, visible: isNavVisible('ai', isSuper || Boolean(perms.view_ai)) },
+        { key: 'users', label: labelFor('users', 'Pengguna & Hak Akses'), icon: Users, visible: isNavVisible('users', isSuper || Boolean(perms.manage_users)) },
+        {
+          key: 'audit',
+          label: labelFor('audit', 'Audit Trail & Backup'),
+          icon: History,
+          visible: isNavVisible('audit', isSuper || Boolean(perms.view_audit_logs) || Boolean(perms.manage_backups)),
+        },
+        {
+          key: 'appearance',
+          label: 'Tampilan & Pengaturan',
+          icon: SlidersHorizontal,
+          visible: isSuper || Boolean(perms.manage_appearance),
+        },
+        { key: 'qa', label: labelFor('qa', 'Pengujian Sistem'), icon: FlaskConical, visible: isNavVisible('qa', isSuper) },
+      ],
+    },
+  ];
+
+  const totalAlerts = alerts.unmatched + alerts.pendingManual;
+
+  const navLabelMap: Record<NavKey, string> = {
+    dashboard: labelFor('dashboard', 'Dashboard Manajemen'),
+    customers: labelFor('customers', 'Database Pelanggan & Kelompok'),
+    invoices: labelFor('invoices', 'Tagihan BayarInternet (Upload Tagihan)'),
+    transactions: labelFor('transactions', 'Transaksi All Tagihan, Tripay & Manual'),
+    tripay: labelFor('tripay', 'Integrasi API Tripay & Settlement Bank'),
+    reconciliation: labelFor('reconciliation', 'Rekonsiliasi Transaksi Tripay'),
+    methods: 'Metode Pembayaran & Biaya Admin',
+    'manual-payments': labelFor(
+      'manual-payments',
+      user.role === 'KASIR' ? 'Pembayaran Manual Kasir' : 'Antrian Verifikasi Pembayaran Manual',
+    ),
+    expenses: labelFor('expenses', 'Pengeluaran & Aset Tetap'),
+    accounting: labelFor('accounting', 'Chart of Accounts & Jurnal'),
+    reports: labelFor('reports', 'Laporan Keuangan Lengkap'),
+    ai: labelFor('ai', 'Integrasi AI Keuangan'),
+    users: labelFor('users', 'Manajemen Pengguna & Hak Akses'),
+    audit: labelFor('audit', 'Audit Trail & Backup Database'),
+    appearance: 'Editor Tampilan & Pengaturan Semua Fitur',
+    qa: labelFor('qa', 'Pengujian Akuntansi Wajib'),
+  };
+
+  const mainBgClass =
+    appearance.main_bg_theme === 'white'
+      ? 'bg-white'
+      : appearance.main_bg_theme === 'warm'
+      ? 'bg-stone-50'
+      : appearance.main_bg_theme === 'cool'
+      ? 'bg-sky-50/40'
+      : 'bg-slate-50';
+  const fontScaleClass =
+    appearance.font_scale === 'compact'
+      ? 'font-scale-compact'
+      : appearance.font_scale === 'large'
+      ? 'font-scale-large'
+      : '';
+  const radiusClass =
+    appearance.card_radius === 'sharp'
+      ? 'card-radius-sharp'
+      : appearance.card_radius === 'medium'
+      ? 'card-radius-medium'
+      : '';
+  const shadowClass = appearance.card_shadow === 'soft' ? 'card-shadow-soft' : '';
+
+  return (
+    <div className={`min-h-screen flex ${mainBgClass} ${fontScaleClass} ${radiusClass} ${shadowClass}`}>
+      {/* Sidebar Desktop (collapsible) */}
+      <aside
+        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r transition-all duration-200 z-20 ${themeStyle.aside} ${
+          sidebarCollapsed ? 'lg:w-0 lg:overflow-hidden lg:border-r-0 lg:pointer-events-none' : 'lg:w-64'
+        }`}
+      >
+        <div className={`h-16 px-4 flex items-center justify-between gap-2 border-b ${themeStyle.border} shrink-0`}>
+          <div className="flex items-center gap-2.5 min-w-0">
+            {appearance.company_logo_data_url ? (
+              <img
+                src={appearance.company_logo_data_url}
+                alt={appearance.company_name}
+                className="w-8 h-8 rounded-lg object-contain bg-white p-0.5 shrink-0 border border-slate-200/40"
+              />
+            ) : (
+              <div className={`w-8 h-8 rounded-lg ${themeStyle.logoBox} flex items-center justify-center shrink-0`}>
+                <Building2 className="w-4 h-4" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className={`text-sm font-semibold ${themeStyle.title} truncate`}>{appearance.app_name}</div>
+              <div className={`text-[11px] ${themeStyle.subtitle} truncate`}>{appearance.company_name}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={toggleSidebarCollapsed}
+            title="Sembunyikan Sidebar"
+            className={`p-1.5 rounded-lg ${themeStyle.idle} shrink-0`}
+          >
+            <PanelLeftClose className="w-4 h-4" />
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+          {navGroups.map((group) => {
+            const visibleItems = group.items.filter((i) => i.visible);
+            if (visibleItems.length === 0) return null;
+            return (
+              <div key={group.label}>
+                <div className={`px-3 mb-1.5 text-[11px] font-medium ${themeStyle.groupLabel}`}>{group.label}</div>
+                <div className="space-y-0.5">
+                  {visibleItems.map((item) => {
+                    const Icon = item.icon;
+                    const active = activeNav === item.key;
+                    const badgeCount =
+                      item.key === 'reconciliation'
+                        ? alerts.unmatched
+                        : item.key === 'manual-payments'
+                        ? alerts.pendingManual
+                        : 0;
+                    return (
+                      <button
+                        key={item.key}
+                        onClick={() => navigateTo(item.key)}
+                        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors text-left ${
+                          active ? activeItemClass : themeStyle.idle
+                        }`}
+                      >
+                        <Icon className="w-4 h-4 shrink-0" />
+                        <span className="truncate flex-1">{item.label}</span>
+                        {badgeCount > 0 && (
+                          <span
+                            className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-full shrink-0 ${
+                              active ? 'bg-white/25 text-white' : 'bg-amber-500 text-white'
+                            }`}
+                          >
+                            {badgeCount > 99 ? '99+' : badgeCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </nav>
+
+        <div className={`p-3.5 border-t ${themeStyle.border} text-xs flex items-center justify-between gap-2`}>
+          <div className="min-w-0">
+            <div className={`font-medium ${themeStyle.title} truncate`}>{user.full_name}</div>
+            <div className={`${themeStyle.subtitle} mt-0.5 truncate`}>
+              {user.role.replace('_', ' ')} · @{user.username}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSelfPwMsg(null);
+              setShowSelfPwModal(true);
+            }}
+            title="Ubah Kata Sandi Saya"
+            className={`p-1.5 rounded-lg shrink-0 ${themeStyle.idle}`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className="fixed inset-0 bg-slate-900/50" onClick={() => setMobileMenuOpen(false)} />
+          <aside className={`relative w-64 flex flex-col h-full z-10 border-r ${themeStyle.aside}`}>
+            <div className={`h-14 px-4 flex items-center justify-between border-b ${themeStyle.border}`}>
+              <span className={`text-sm font-semibold ${themeStyle.title}`}>{appearance.app_name}</span>
+              <button onClick={() => setMobileMenuOpen(false)} className={themeStyle.subtitle}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-4">
+              {navGroups.map((group) => {
+                const visibleItems = group.items.filter((i) => i.visible);
+                if (visibleItems.length === 0) return null;
+                return (
+                  <div key={group.label}>
+                    <div className={`px-3 mb-1 text-[11px] ${themeStyle.groupLabel}`}>{group.label}</div>
+                    {visibleItems.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeNav === item.key;
+                      const badgeCount =
+                        item.key === 'reconciliation'
+                          ? alerts.unmatched
+                          : item.key === 'manual-payments'
+                          ? alerts.pendingManual
+                          : 0;
+                      return (
+                        <button
+                          key={item.key}
+                          onClick={() => {
+                            navigateTo(item.key);
+                            setMobileMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-left ${
+                            active ? activeItemClass : themeStyle.idle
+                          }`}
+                        >
+                          <Icon className="w-4 h-4 shrink-0" />
+                          <span className="truncate flex-1">{item.label}</span>
+                          {badgeCount > 0 && (
+                            <span
+                              className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-full shrink-0 ${
+                                active ? 'bg-white/25 text-white' : 'bg-amber-500 text-white'
+                              }`}
+                            >
+                              {badgeCount > 99 ? '99+' : badgeCount}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </nav>
+            <div className={`p-3.5 border-t ${themeStyle.border} text-xs flex items-center justify-between gap-2`}>
+              <div className="min-w-0">
+                <div className={`font-medium ${themeStyle.title} truncate`}>{user.full_name}</div>
+                <div className={`${themeStyle.subtitle} truncate`}>{user.role.replace('_', ' ')}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setSelfPwMsg(null);
+                  setShowSelfPwModal(true);
+                }}
+                className={`px-2 py-1 rounded-md text-[11px] inline-flex items-center gap-1 ${themeStyle.idle}`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                Sandi
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarCollapsed ? 'lg:pl-0' : 'lg:pl-64'}`}>
+        {/* Top Bar */}
+        <header className={`h-16 border-b px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 ${headerStyle.bar}`}>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              onClick={() => setMobileMenuOpen(true)}
+              className={`lg:hidden p-1.5 rounded-lg ${headerStyle.icon}`}
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={toggleSidebarCollapsed}
+                title="Tampilkan Sidebar"
+                className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border rounded-lg shrink-0 ${headerStyle.actionBtn}`}
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+                Menu
+              </button>
+            )}
+            <div className={`text-sm sm:text-[15px] font-semibold truncate ${headerStyle.title}`}>
+              {navLabelMap[activeNav]}
+            </div>
+          </div>
+
+          {/* Global Search Desktop */}
+          <div className="relative hidden md:block w-72 lg:w-96 group">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 transition-colors" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Cari pelanggan, invoice, ref Tripay, jurnal, biaya..."
+              className={`w-full pl-8 pr-3 py-1.5 text-xs border rounded-lg focus:outline-none transition-colors ${headerStyle.searchInput}`}
+            />
+            {searchResults && (
+              <div className="absolute left-0 right-0 mt-1.5 bg-white text-slate-900 border border-slate-200 rounded-xl shadow-lg p-3 z-50 max-h-80 overflow-y-auto space-y-1.5 text-xs">
+                <div className="flex justify-between items-center text-slate-400 pb-1 border-b border-slate-100">
+                  <span>Hasil Pencarian Global</span>
+                  <button onClick={() => setSearchQuery('')} className="text-slate-600 hover:underline">
+                    Tutup
+                  </button>
+                </div>
+                {searchResults.customers?.map((c: any) => (
+                  <button
+                    key={`c-${c.id}`}
+                    onClick={() => {
+                      navigateTo('customers', { search: c.name, subTab: 'customers' });
+                      setSearchQuery('');
+                    }}
+                    className="w-full text-left py-1 hover:bg-slate-50 rounded px-1.5 block"
+                  >
+                    Pelanggan: <strong>{c.name}</strong>
+                    {c.phone ? ` · ${c.phone}` : ''}
+                    {c.customer_code && !String(c.customer_code).startsWith('AUTO-') ? ` (${c.customer_code})` : ''}
+                  </button>
+                ))}
+                {searchResults.invoices?.map((i: any) => (
+                  <button
+                    key={`i-${i.id}`}
+                    onClick={() => {
+                      navigateTo('invoices', { search: i.invoice_number });
+                      setSearchQuery('');
+                    }}
+                    className="w-full text-left py-1 hover:bg-slate-50 rounded px-1.5 block"
+                  >
+                    Invoice: <strong className="font-mono">{i.invoice_number}</strong> · {i.customer_name_snapshot}
+                  </button>
+                ))}
+                {searchResults.tripay?.map((t: any) => (
+                  <button
+                    key={`t-${t.id}`}
+                    onClick={() => {
+                      navigateTo('transactions', { subTab: 'tripay', search: t.reference });
+                      setSearchQuery('');
+                    }}
+                    className="w-full text-left py-1 hover:bg-slate-50 rounded px-1.5 block"
+                  >
+                    Tripay: <strong className="font-mono">{t.reference}</strong> · {t.customer_name}
+                  </button>
+                ))}
+                {searchResults.manualPayments?.map((m: any) => (
+                  <button
+                    key={`mp-${m.id}`}
+                    onClick={() => {
+                      navigateTo('manual-payments', { search: m.payment_number });
+                      setSearchQuery('');
+                    }}
+                    className="w-full text-left py-1 hover:bg-slate-50 rounded px-1.5 block"
+                  >
+                    Bayar Manual: <strong className="font-mono">{m.payment_number}</strong> · {m.customer_name} (
+                    {formatRp(m.amount)})
+                  </button>
+                ))}
+                {searchResults.expenses?.map((e: any) => (
+                  <button
+                    key={`exp-${e.id}`}
+                    onClick={() => {
+                      navigateTo('expenses', { search: e.expense_number || e.vendor_name || e.description });
+                      setSearchQuery('');
+                    }}
+                    className="w-full text-left py-1 hover:bg-slate-50 rounded px-1.5 block"
+                  >
+                    Biaya: <strong className="font-mono">{e.expense_number}</strong> · {e.description}
+                    {e.vendor_name ? ` (${e.vendor_name})` : ''}
+                  </button>
+                ))}
+                {searchResults.journals?.map((j: any) => (
+                  <button
+                    key={`j-${j.id}`}
+                    onClick={() => {
+                      navigateTo('accounting', { subTab: 'journals', search: j.journal_number });
+                      setSearchQuery('');
+                    }}
+                    className="w-full text-left py-1 hover:bg-slate-50 rounded px-1.5 block"
+                  >
+                    Jurnal: <strong className="font-mono">{j.journal_number}</strong> · {j.description}
+                  </button>
+                ))}
+                {!searchResults.customers?.length &&
+                  !searchResults.invoices?.length &&
+                  !searchResults.tripay?.length &&
+                  !searchResults.manualPayments?.length &&
+                  !searchResults.expenses?.length &&
+                  !searchResults.journals?.length && (
+                    <div className="text-slate-400 py-2 text-center">Tidak ada hasil cocok.</div>
+                  )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {/* Mobile search trigger */}
+            <button
+              type="button"
+              onClick={() => setMobileSearchOpen((v) => !v)}
+              className={`md:hidden p-2 rounded-lg ${headerStyle.icon}`}
+              title="Pencarian Global"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
+            <div className="relative">
+              <button
+                onClick={() => {
+                  loadNotifications();
+                  setShowNotif(!showNotif);
+                }}
+                className={`p-2 rounded-lg relative ${headerStyle.icon}`}
+                title="Notifikasi Transaksi & Rekonsiliasi"
+              >
+                <Bell className="w-4 h-4" />
+                {totalAlerts > 0 && (
+                  <span className={`absolute -top-0.5 -right-0.5 text-[10px] font-mono font-semibold px-1 rounded ${headerStyle.badge}`}>
+                    {totalAlerts > 99 ? '99+' : totalAlerts}
+                  </span>
+                )}
+              </button>
+              {showNotif && (
+                <div className="absolute right-0 mt-2 w-80 bg-white text-slate-900 border border-slate-200 rounded-xl shadow-lg p-3 z-50 space-y-2">
+                  <div className="text-xs font-semibold text-slate-900 pb-1.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                    <span>
+                      Notifikasi ({alerts.unmatched} Tripay · {alerts.pendingManual} Manual)
+                    </span>
+                    <button onClick={() => setShowNotif(false)} className="text-slate-500 font-normal">
+                      Tutup
+                    </button>
+                  </div>
+                  {alerts.items.length === 0 ? (
+                    <div className="text-xs text-slate-400 py-3 text-center">Semua transaksi sudah tertangani.</div>
+                  ) : (
+                    alerts.items.map((a, idx) => (
+                      <button
+                        key={idx}
+                        onClick={() => {
+                          navigateTo(a.nav, a.ctx);
+                          setShowNotif(false);
+                        }}
+                        className="w-full text-left p-2 hover:bg-slate-50 rounded-lg text-xs block"
+                      >
+                        <div className="font-medium text-slate-900">{a.title}</div>
+                        <div className="text-slate-500">{a.detail}</div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            <button
+              onClick={() => {
+                setSelfPwMsg(null);
+                setShowSelfPwModal(true);
+              }}
+              title="Ubah Kata Sandi Saya"
+              className={`hidden sm:inline-flex lg:hidden p-2 rounded-lg ${headerStyle.icon}`}
+            >
+              <KeyRound className="w-4 h-4" />
+            </button>
+
+            <button
+              onClick={handleLogout}
+              className={`px-3 py-1.5 text-xs font-medium border rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 ${headerStyle.actionBtn}`}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Keluar
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Global Search Bar */}
+        {mobileSearchOpen && (
+          <div className="md:hidden bg-white border-b border-slate-200 px-4 py-2.5 z-20 relative">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari pelanggan, invoice, Tripay, jurnal, biaya..."
+                className="w-full pl-8 pr-8 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setMobileSearchOpen(false);
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            {searchResults && (
+              <div className="mt-2 bg-white border border-slate-200 rounded-xl shadow-lg p-3 max-h-72 overflow-y-auto space-y-1.5 text-xs">
+                {searchResults.customers?.map((c: any) => (
+                  <button
+                    key={`mc-${c.id}`}
+                    onClick={() => {
+                      navigateTo('customers', { search: c.name, subTab: 'customers' });
+                      setSearchQuery('');
+                      setMobileSearchOpen(false);
+                    }}
+                    className="w-full text-left py-1.5 hover:bg-slate-50 rounded px-2 block"
+                  >
+                    Pelanggan: <strong>{c.name}</strong> {c.phone ? `· ${c.phone}` : ''}
+                  </button>
+                ))}
+                {searchResults.invoices?.map((i: any) => (
+                  <button
+                    key={`mi-${i.id}`}
+                    onClick={() => {
+                      navigateTo('invoices', { search: i.invoice_number });
+                      setSearchQuery('');
+                      setMobileSearchOpen(false);
+                    }}
+                    className="w-full text-left py-1.5 hover:bg-slate-50 rounded px-2 block"
+                  >
+                    Invoice: <strong className="font-mono">{i.invoice_number}</strong> · {i.customer_name_snapshot}
+                  </button>
+                ))}
+                {searchResults.tripay?.map((t: any) => (
+                  <button
+                    key={`mt-${t.id}`}
+                    onClick={() => {
+                      navigateTo('transactions', { subTab: 'tripay', search: t.reference });
+                      setSearchQuery('');
+                      setMobileSearchOpen(false);
+                    }}
+                    className="w-full text-left py-1.5 hover:bg-slate-50 rounded px-2 block"
+                  >
+                    Tripay: <strong className="font-mono">{t.reference}</strong> · {t.customer_name}
+                  </button>
+                ))}
+                {searchResults.manualPayments?.map((m: any) => (
+                  <button
+                    key={`mmp-${m.id}`}
+                    onClick={() => {
+                      navigateTo('manual-payments', { search: m.payment_number });
+                      setSearchQuery('');
+                      setMobileSearchOpen(false);
+                    }}
+                    className="w-full text-left py-1.5 hover:bg-slate-50 rounded px-2 block"
+                  >
+                    Bayar Manual: <strong className="font-mono">{m.payment_number}</strong> · {m.customer_name}
+                  </button>
+                ))}
+                {searchResults.expenses?.map((e: any) => (
+                  <button
+                    key={`mexp-${e.id}`}
+                    onClick={() => {
+                      navigateTo('expenses', { search: e.expense_number || e.description });
+                      setSearchQuery('');
+                      setMobileSearchOpen(false);
+                    }}
+                    className="w-full text-left py-1.5 hover:bg-slate-50 rounded px-2 block"
+                  >
+                    Biaya: <strong className="font-mono">{e.expense_number}</strong> · {e.description}
+                  </button>
+                ))}
+                {searchResults.journals?.map((j: any) => (
+                  <button
+                    key={`mj-${j.id}`}
+                    onClick={() => {
+                      navigateTo('accounting', { subTab: 'journals', search: j.journal_number });
+                      setSearchQuery('');
+                      setMobileSearchOpen(false);
+                    }}
+                    className="w-full text-left py-1.5 hover:bg-slate-50 rounded px-2 block"
+                  >
+                    Jurnal: <strong className="font-mono">{j.journal_number}</strong> · {j.description}
+                  </button>
+                ))}
+                {!searchResults.customers?.length &&
+                  !searchResults.invoices?.length &&
+                  !searchResults.tripay?.length &&
+                  !searchResults.manualPayments?.length &&
+                  !searchResults.expenses?.length &&
+                  !searchResults.journals?.length && (
+                    <div className="text-slate-400 py-2 text-center">Tidak ada hasil cocok.</div>
+                  )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Page Viewport */}
+        <main
+          className={`flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto ${
+            appearance.table_density === 'compact' ? 'table-compact' : ''
+          } ${appearance.table_zebra === false ? 'no-zebra' : ''}`}
+        >
+          {activeNav === 'dashboard' && (
+            <DashboardView onNavigate={(tab, ctx) => navigateTo(tab, ctx)} appearance={appearance} />
+          )}
+
+          {activeNav === 'customers' && (
+            <CustomersAndInvoicesView
+              initialSubTab={navContext.subTab === 'groups' ? 'groups' : 'customers'}
+              initialSearch={navContext.search}
+              initialStatusFilter={navContext.statusFilter}
+              initialBalanceFilter={navContext.balanceFilter}
+              navNonce={navContext.nonce}
+              canManageCustomers={isSuper || Boolean(perms.manage_customers)}
+              canManageInvoices={isSuper || Boolean(perms.manage_invoices)}
+              appearance={appearance}
+              onNavigate={(tab, ctx) => navigateTo(tab, ctx)}
+            />
+          )}
+
+          {activeNav === 'invoices' && (
+            <InvoicesUploadView
+              canManageInvoices={isSuper || Boolean(perms.manage_invoices)}
+              initialSearch={navContext.search}
+              initialStatusFilter={navContext.statusFilter}
+              navNonce={navContext.nonce}
+              defaultDueDays={appearance.default_due_days}
+              appearance={appearance}
+              onNavigate={(tab, ctx) => navigateTo(tab, ctx)}
+            />
+          )}
+
+          {activeNav === 'transactions' && (
+            <TransactionsHubView
+              initialSubTab={
+                navContext.subTab === 'tripay' || navContext.subTab === 'manual' || navContext.subTab === 'log'
+                  ? navContext.subTab
+                  : 'all'
+              }
+              initialSearch={navContext.search}
+              initialSourceFilter={navContext.sourceFilter as any}
+              openManualModalOnMount={Boolean(navContext.openModal)}
+              navNonce={navContext.nonce}
+              userRole={user.role}
+              userPermissions={perms}
+              appearance={appearance}
+            />
+          )}
+
+          {(activeNav === 'tripay' || activeNav === 'reconciliation') && (
+            <TripayAndReconciliationView
+              initialSubTab={activeNav === 'reconciliation' ? 'reconciliation' : 'tripay'}
+              initialSearch={navContext.search}
+              navNonce={navContext.nonce}
+              canManageTripay={isSuper || Boolean(perms.manage_tripay)}
+              canReconcile={isSuper || Boolean(perms.reconcile_payments)}
+              appearance={appearance}
+            />
+          )}
+
+          {(activeNav === 'manual-payments' || activeNav === 'expenses') && (
+            <ManualPaymentsAndExpensesView
+              initialSubTab={activeNav === 'expenses' ? 'expenses' : 'manual'}
+              initialSearch={navContext.search}
+              navNonce={navContext.nonce}
+              userPermissions={perms}
+              userRole={user.role}
+              appearance={appearance}
+            />
+          )}
+
+          {(activeNav === 'accounting' || activeNav === 'reports') && (
+            <AccountingAndReportsView
+              initialSubTab={
+                navContext.subTab === 'journals'
+                  ? 'journals'
+                  : navContext.subTab === 'reports' || activeNav === 'reports'
+                  ? 'reports'
+                  : 'coa'
+              }
+              initialCoaSubMode={navContext.coaSubMode}
+              initialSearch={navContext.search}
+              initialReportType={navContext.reportType as any}
+              initialCoaId={navContext.coaId}
+              initialPeriod={navContext.period}
+              navNonce={navContext.nonce}
+              userPermissions={perms}
+              userRole={user.role}
+              appearance={appearance}
+            />
+          )}
+
+          {(activeNav === 'ai' || activeNav === 'users' || activeNav === 'audit' || activeNav === 'qa') && (
+            <AiAndAdminView
+              initialSubTab={activeNav}
+              userPermissions={perms}
+              userRole={user.role}
+              currentUserId={user.id}
+              appearance={appearance}
+              onNavigate={(tab, ctx) => navigateTo(tab, ctx)}
+            />
+          )}
+
+          {activeNav === 'appearance' && (
+            <AppearanceSettingsView
+              appearance={appearance}
+              onUpdated={(updated) => setAppearance(updated)}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* MODAL UBAH KATA SANDI SAYA (TERSEDIA UNTUK SEMUA PERAN) */}
+      {showSelfPwModal && (
+        <div
+          onClick={() => setShowSelfPwModal(false)}
+          className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-slate-700" />
+                  Profil & Ganti Kata Sandi
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {user.full_name} (@{user.username}) · {user.role.replace('_', ' ')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSelfPwModal(false)}
+                className="p-1 text-slate-400 hover:text-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {selfPwMsg && (
+              <div
+                className={`px-3 py-2 rounded-lg border text-xs ${
+                  selfPwMsg.type === 'ok'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-red-700'
+                }`}
+              >
+                {selfPwMsg.text}
+              </div>
+            )}
+
+            <form onSubmit={handleSelfChangePassword} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Kata Sandi Saat Ini</label>
+                <input
+                  type="password"
+                  required
+                  value={selfPwForm.currentPassword}
+                  onChange={(e) => setSelfPwForm({ ...selfPwForm, currentPassword: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Kata Sandi Baru (min. 8 karakter)</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={selfPwForm.newPassword}
+                  onChange={(e) => setSelfPwForm({ ...selfPwForm, newPassword: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Konfirmasi Kata Sandi Baru</label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={selfPwForm.confirmPassword}
+                  onChange={(e) => setSelfPwForm({ ...selfPwForm, confirmPassword: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowSelfPwModal(false)}
+                  className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
+                >
+                  Tutup
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingSelfPw}
+                  className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg disabled:opacity-50"
+                >
+                  {savingSelfPw ? 'Menyimpan...' : 'Simpan Sandi Baru'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

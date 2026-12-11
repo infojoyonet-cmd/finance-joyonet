@@ -1,0 +1,6 @@
+{
+  "name": "Perwira Ledger — Sistem Keuangan & Akuntansi ISP",
+  "description": "Sistem keuangan, akuntansi double-entry, rekonsiliasi pembayaran Tripay, dan pelaporan keuangan untuk perusahaan ISP Perwira Media.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
