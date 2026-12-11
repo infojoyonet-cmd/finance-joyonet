@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Building2,
   CheckCircle2,
+  Clock,
   ImagePlus,
   LayoutGrid,
   ListChecks,
@@ -259,7 +260,7 @@ export default function AppearanceSettingsView({ appearance, onUpdated }: Appear
           { key: 'theme' as EditorTab, label: 'Tema & Gaya Global', icon: Palette },
           { key: 'identity' as EditorTab, label: 'Identitas & Kuitansi', icon: Building2 },
           { key: 'dashboard' as EditorTab, label: 'Dashboard Utama', icon: LayoutGrid },
-          { key: 'features' as EditorTab, label: 'Menu & Tampilan Fitur', icon: ListChecks },
+          { key: 'features' as EditorTab, label: 'Menu & Pengaturan Fitur', icon: ListChecks },
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -775,9 +776,98 @@ export default function AppearanceSettingsView({ appearance, onUpdated }: Appear
           </div>
         )}
 
-        {/* TAB 4: EDITOR MENU & TAMPILAN SEMUA FITUR */}
+        {/* TAB 4: EDITOR MENU, SESI & TAMPILAN SEMUA FITUR */}
         {activeTab === 'features' && (
           <div className="space-y-5">
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="border-b border-slate-100 pb-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0 mt-0.5">
+                    <Clock className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">Keamanan Sesi &amp; Auto-Logout Otomatis</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Otomatis mengeluarkan akun jika tidak ada aktivitas (klik, ketik, gulir layar) selama durasi tertentu. Berlaku untuk semua pengguna.
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded-lg px-2.5 py-1 tabular-nums">
+                  {(form.feature_prefs?.auto_logout_minutes ?? 30) <= 0
+                    ? 'Status: Nonaktif'
+                    : `Aktif: ${form.feature_prefs?.auto_logout_minutes ?? 30} menit`}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+                <div className="lg:col-span-7 space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-700">Pilihan Cepat Durasi Auto-Logout</label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { value: 0, label: 'Nonaktif' },
+                      { value: 5, label: '5 Menit' },
+                      { value: 15, label: '15 Menit' },
+                      { value: 30, label: '30 Menit' },
+                      { value: 60, label: '60 Menit' },
+                      { value: 120, label: '2 Jam' },
+                    ].map((preset) => {
+                      const currentVal = form.feature_prefs?.auto_logout_minutes ?? 30;
+                      const active = currentVal === preset.value;
+                      return (
+                        <button
+                          key={preset.value}
+                          type="button"
+                          onClick={() =>
+                            setForm({
+                              ...form,
+                              feature_prefs: {
+                                ...form.feature_prefs,
+                                auto_logout_minutes: preset.value,
+                              },
+                            })
+                          }
+                          className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                            active
+                              ? 'border-slate-900 bg-slate-900 text-white'
+                              : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="lg:col-span-5">
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Atur Manual (Menit, 0 = Nonaktif, maks. 1440)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      max={1440}
+                      value={form.feature_prefs?.auto_logout_minutes ?? 30}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        const clamped = !Number.isFinite(val) || val <= 0 ? 0 : Math.min(1440, Math.round(val));
+                        setForm({
+                          ...form,
+                          feature_prefs: {
+                            ...form.feature_prefs,
+                            auto_logout_minutes: clamped,
+                          },
+                        });
+                      }}
+                      className="w-32 px-3 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                    <span className="text-xs text-slate-500">menit tanpa aktivitas</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
               <div className="border-b border-slate-100 pb-3">
                 <h3 className="text-sm font-semibold text-slate-900">Preferensi Tampilan per Halaman &amp; Daftar Data</h3>

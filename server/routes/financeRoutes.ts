@@ -104,6 +104,7 @@ export const DEFAULT_APPEARANCE_CONFIG = {
     hide_onboarding_guide: false,
     journal_default_view: 'compact',
     reports_hide_zero_default: true,
+    auto_logout_minutes: 30,
   },
   dashboard_sections: {
     kpi_cards: true,
@@ -210,6 +211,16 @@ financeRouter.post('/branding', requireAuth, requirePermission('manage_appearanc
 
     const rawPrefs = b.feature_prefs && typeof b.feature_prefs === 'object' ? b.feature_prefs : {};
     const reqPageSize = Number(rawPrefs.default_page_size);
+    const rawIdle = rawPrefs.auto_logout_minutes;
+    const parsedIdle =
+      rawIdle === undefined || rawIdle === null || rawIdle === ''
+        ? current.feature_prefs.auto_logout_minutes
+        : Number(rawIdle);
+    const autoLogoutMinutes = Number.isFinite(parsedIdle)
+      ? parsedIdle <= 0
+        ? 0
+        : Math.min(1440, Math.max(1, Math.round(parsedIdle)))
+      : current.feature_prefs.auto_logout_minutes;
 
     const next = {
       app_name: String(b.app_name ?? current.app_name).trim().slice(0, 80) || DEFAULT_APPEARANCE_CONFIG.app_name,
@@ -257,6 +268,7 @@ financeRouter.post('/branding', requireAuth, requirePermission('manage_appearanc
           typeof rawPrefs.reports_hide_zero_default === 'boolean'
             ? rawPrefs.reports_hide_zero_default
             : current.feature_prefs.reports_hide_zero_default,
+        auto_logout_minutes: autoLogoutMinutes,
       },
       dashboard_sections: {
         ...current.dashboard_sections,

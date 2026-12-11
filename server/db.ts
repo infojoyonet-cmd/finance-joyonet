@@ -33,6 +33,7 @@ export function initializeSchema(database: Database.Database) {
       token TEXT PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       expires_at TEXT NOT NULL,
+      last_activity_at TEXT,
       ip_address TEXT,
       user_agent TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -367,6 +368,11 @@ export function initializeSchema(database: Database.Database) {
   }
   if (!expCols.some((c) => c.name === 'settlement_journal_id')) {
     database.exec(`ALTER TABLE expenses ADD COLUMN settlement_journal_id INTEGER REFERENCES journals(id)`);
+  }
+
+  const sessCols = database.prepare(`PRAGMA table_info(sessions)`).all() as Array<{ name: string }>;
+  if (!sessCols.some((c) => c.name === 'last_activity_at')) {
+    database.exec(`ALTER TABLE sessions ADD COLUMN last_activity_at TEXT`);
   }
 
   seedInitialReferenceData(database);

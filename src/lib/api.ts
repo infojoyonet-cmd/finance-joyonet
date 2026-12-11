@@ -36,6 +36,19 @@ export async function apiFetch<T = any>(url: string, options: RequestInit = {}):
   }
 
   if (!res.ok) {
+    if (
+      res.status === 401 &&
+      typeof window !== 'undefined' &&
+      !url.includes('/api/auth/login') &&
+      !url.includes('/api/auth/bootstrap') &&
+      !url.includes('/api/auth/me')
+    ) {
+      window.dispatchEvent(
+        new CustomEvent('perwira:session-expired', {
+          detail: { message: data?.error || data?.message || '', code: data?.code || '' },
+        }),
+      );
+    }
     throw new Error(data?.error || data?.message || `HTTP ${res.status}`);
   }
   return data as T;
@@ -70,6 +83,7 @@ export interface AppearanceConfig {
     hide_onboarding_guide: boolean;
     journal_default_view: 'compact' | 'expanded';
     reports_hide_zero_default: boolean;
+    auto_logout_minutes: number;
   };
   dashboard_sections: {
     kpi_cards: boolean;
@@ -130,6 +144,7 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
     hide_onboarding_guide: false,
     journal_default_view: 'compact',
     reports_hide_zero_default: true,
+    auto_logout_minutes: 30,
   },
   dashboard_sections: {
     kpi_cards: true,

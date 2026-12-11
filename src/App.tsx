@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeftRight,
@@ -7,6 +7,7 @@ import {
   BookOpen,
   Bot,
   Building2,
+  Clock,
   FileSpreadsheet,
   FileText,
   FlaskConical,
@@ -237,6 +238,14 @@ export default function App() {
     items: [],
   });
 
+  // Idle auto-logout state
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [idleWarningSeconds, setIdleWarningSeconds] = useState<number | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
+  const lastPingRef = useRef<number>(Date.now());
+  const idleWarningOpenRef = useRef<boolean>(false);
+  const idleLogoutInProgressRef = useRef<boolean>(false);
+
   useEffect(() => {
     Promise.allSettled([
       apiFetch<{ initialized: boolean }>('/api/auth/status'),
@@ -360,6 +369,16 @@ export default function App() {
 
   useEffect(() => {
     const onRefreshAlerts = () => loadNotifications();
+    const onSessionExpired = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ message?: string; code?: string }>).detail;
+      setSessionToken('');
+      setUser(null);
+      setIdleWarningSeconds(null);
+      idleWarningOpenRef.current = false;
+      setSessionNotice(
+        detail?.message || 'Sesi Anda telah berakhir. Silakan masuk kembali untuk melanjutkan.',
+      );
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowNotif(false);
@@ -370,12 +389,112 @@ export default function App() {
       }
     };
     window.addEventListener('perwira:refresh-alerts', onRefreshAlerts);
+    window.addEventListener('perwira:session-expired', onSessionExpired);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('perwira:refresh-alerts', onRefreshAlerts);
+      window.removeEventListener('perwira:session-expired', onSessionExpired);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [user]);
+
+  const idleTimeoutMinutes = Number(appearance.feature_prefs?.auto_logout_minutes ?? 30);
+
+  const performIdleLogout = async (minutes: number) => {
+    if (idleLogoutInProgressRef.current) return;
+    idleLogoutInProgressRef.current = true;
+    try {
+      await apiFetch('/api/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({ reason: 'idle' }),
+      });
+    } catch {
+      // ignore if already expired on server
+    } finally {
+      setSessionToken('');
+      setUser(null);
+      setIdleWarningSeconds(null);
+      idleWarningOpenRef.current = false;
+      setSessionNotice(`Sesi berakhir otomatis karena tidak ada aktivitas selama ${minutes} menit.`);
+      idleLogoutInProgressRef.current = false;
+    }
+  };
+
+  const handleStaySignedIn = () => {
+    lastActivityRef.current = Date.now();
+    lastPingRef.current = Date.now();
+    idleWarningOpenRef.current = false;
+    setIdleWarningSeconds(null);
+    apiFetch('/api/auth/ping', { method: 'POST' }).catch(() => {});
+  };
+
+  useEffect(() => {
+    if (!user || !Number.isFinite(idleTimeoutMinutes) || idleTimeoutMinutes <= 0) {
+      idleWarningOpenRef.current = false;
+      setIdleWarningSeconds(null);
+      return;
+    }
+
+    lastActivityRef.current = Date.now();
+    lastPingRef.current = Date.now();
+    idleWarningOpenRef.current = false;
+    setIdleWarningSeconds(null);
+
+    const idleMs = idleTimeoutMinutes * 60 * 1000;
+    const warnThresholdMs = Math.min(60_000, Math.max(15_000, Math.floor(idleMs / 3)));
+
+    const markActivity = () => {
+      if (idleWarningOpenRef.current) return;
+      const now = Date.now();
+      if (now - lastActivityRef.current >= 1000) {
+        lastActivityRef.current = now;
+      }
+    };
+
+    const evaluateIdle = () => {
+      const now = Date.now();
+      const elapsed = now - lastActivityRef.current;
+      const remaining = idleMs - elapsed;
+      if (remaining <= 0) {
+        performIdleLogout(idleTimeoutMinutes);
+        return;
+      }
+      if (remaining <= warnThresholdMs) {
+        idleWarningOpenRef.current = true;
+        setIdleWarningSeconds(Math.max(1, Math.ceil(remaining / 1000)));
+      } else {
+        if (idleWarningOpenRef.current) {
+          idleWarningOpenRef.current = false;
+          setIdleWarningSeconds(null);
+        }
+        if (elapsed < 45_000 && now - lastPingRef.current >= 60_000) {
+          lastPingRef.current = now;
+          apiFetch('/api/auth/ping', { method: 'POST' }).catch(() => {});
+        }
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        evaluateIdle();
+      }
+    };
+
+    const events: Array<keyof WindowEventMap> = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click'];
+    for (const evt of events) {
+      window.addEventListener(evt, markActivity, { passive: true });
+    }
+    document.addEventListener('visibilitychange', onVisibility);
+    const timer = window.setInterval(evaluateIdle, 1000);
+
+    return () => {
+      for (const evt of events) {
+        window.removeEventListener(evt, markActivity);
+      }
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(timer);
+    };
+  }, [user?.id, idleTimeoutMinutes]);
 
   useEffect(() => {
     if (!user || searchQuery.trim().length < 2) {
@@ -472,12 +591,15 @@ export default function App() {
 
   const handleLogout = async () => {
     try {
-      await apiFetch('/api/auth/logout', { method: 'POST' });
+      await apiFetch('/api/auth/logout', { method: 'POST', body: JSON.stringify({ reason: 'manual' }) });
     } catch {
       // ignore
     }
     setSessionToken('');
     setUser(null);
+    setIdleWarningSeconds(null);
+    idleWarningOpenRef.current = false;
+    setSessionNotice(null);
   };
 
   if (bootLoading) {
@@ -493,8 +615,10 @@ export default function App() {
       <AuthScreen
         initialized={initialized}
         branding={appearance}
+        sessionNotice={sessionNotice}
         onAuthenticated={(u) => {
           setInitialized(true);
+          setSessionNotice(null);
           setUser(u);
           setActiveNav(u.role === 'KASIR' ? 'manual-payments' : 'dashboard');
         }}
@@ -1359,6 +1483,42 @@ export default function App() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL PERINGATAN AUTO-LOGOUT ==================== */}
+      {idleWarningSeconds !== null && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
+                <Clock className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Sesi Akan Berakhir Otomatis</h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Tidak ada aktivitas terdeteksi. Demi keamanan data keuangan, akun Anda akan keluar otomatis dalam{' '}
+                  <strong className="font-mono text-slate-900">{idleWarningSeconds} detik</strong>.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="px-3.5 py-2 text-xs border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50"
+              >
+                Keluar Sekarang
+              </button>
+              <button
+                type="button"
+                onClick={handleStaySignedIn}
+                className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800"
+              >
+                Tetap Masuk
+              </button>
+            </div>
           </div>
         </div>
       )}

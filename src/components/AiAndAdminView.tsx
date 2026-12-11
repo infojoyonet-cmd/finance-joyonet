@@ -79,6 +79,29 @@ const PERMISSION_LABELS: Record<string, { label: string; group: string }> = {
   manage_appearance: { label: 'Ubah Tampilan & Branding', group: 'Analisis & Tata Kelola' },
 };
 
+const ROLE_LEVELS: Record<string, number> = {
+  KASIR: 1,
+  ADMIN_KEUANGAN: 2,
+  OWNER: 3,
+  SUPERADMIN: 4,
+};
+
+const ROLE_OPTIONS = [
+  { value: 'SUPERADMIN', label: 'SUPERADMIN' },
+  { value: 'OWNER', label: 'OWNER' },
+  { value: 'ADMIN_KEUANGAN', label: 'ADMIN KEUANGAN' },
+  { value: 'KASIR', label: 'KASIR' },
+] as const;
+
+function getRoleLevel(role?: string): number {
+  return ROLE_LEVELS[String(role || '')] ?? 0;
+}
+
+function canManageTargetUser(actorRole: string, target: { id?: number; role?: string }, currentUserId?: number): boolean {
+  if (!target || target.id === currentUserId) return false;
+  return getRoleLevel(actorRole) > getRoleLevel(target.role);
+}
+
 function renderInlineBold(text: string): React.ReactNode[] {
   const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
   return parts.map((part, idx) => {
@@ -172,6 +195,11 @@ export default function AiAndAdminView({
   const canViewAudit = userRole === 'SUPERADMIN' || userPermissions.view_audit_logs;
   const canManageBackups = userRole === 'SUPERADMIN' || userPermissions.manage_backups;
   const isSuper = userRole === 'SUPERADMIN';
+  const subordinateRoleOptions = useMemo(
+    () => ROLE_OPTIONS.filter((r) => getRoleLevel(r.value) < getRoleLevel(userRole)),
+    [userRole],
+  );
+  const defaultSubordinateRole: string = subordinateRoleOptions[0]?.value || 'KASIR';
 
   // AI state
   const [aiConfig, setAiConfig] = useState<any>(null);
@@ -201,7 +229,7 @@ export default function AiAndAdminView({
     email: '',
     full_name: '',
     password: '',
-    role: 'ADMIN_KEUANGAN',
+    role: defaultSubordinateRole,
   });
   const [editingUser, setEditingUser] = useState<any>(null);
   const [editUserForm, setEditUserForm] = useState({
@@ -368,7 +396,7 @@ export default function AiAndAdminView({
         body: JSON.stringify(userForm),
       });
       setShowUserModal(false);
-      setUserForm({ username: '', email: '', full_name: '', password: '', role: 'ADMIN_KEUANGAN' });
+      setUserForm({ username: '', email: '', full_name: '', password: '', role: defaultSubordinateRole });
       setFeedback({ type: 'ok', text: 'Pengguna baru berhasil ditambahkan.' });
       loadData();
     } catch (err: any) {
@@ -711,14 +739,19 @@ export default function AiAndAdminView({
               <KeyRound className="w-3.5 h-3.5" />
               Ganti Sandi Saya
             </button>
-            <button
-              type="button"
-              onClick={() => setShowUserModal(true)}
-              className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Tambah Pengguna
-            </button>
+            {subordinateRoleOptions.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setUserForm({ username: '', email: '', full_name: '', password: '', role: defaultSubordinateRole });
+                  setShowUserModal(true);
+                }}
+                className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah Pengguna
+              </button>
+            )}
           </div>
         )}
 
@@ -985,6 +1018,10 @@ export default function AiAndAdminView({
             </div>
           </div>
 
+          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-[11px] text-slate-600">
+            Hanya akun dengan level <strong className="text-slate-800">di bawah role Anda</strong> yang dapat diedit, dinonaktifkan, dan diubah hak aksesnya. Akun Superadmin (bagi role di bawahnya) dan akun yang berada di 1 level yang sama terkunci otomatis.
+          </div>
+
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
@@ -1001,6 +1038,15 @@ export default function AiAndAdminView({
                 {filteredUsers.map((u) => {
                   const enabledCount = Object.values(u.permissions || {}).filter(Boolean).length;
                   const totalPermCount = Object.keys(u.permissions || {}).length;
+                  const canManageTarget = canManageTargetUser(userRole, u, currentUserId);
+                  const lockLabel =
+                    u.id === currentUserId
+                      ? 'Akun Anda (Edit via Profil)'
+                      : u.role === 'SUPERADMIN' && userRole !== 'SUPERADMIN'
+                        ? 'Superadmin (Terkunci)'
+                        : getRoleLevel(u.role) > getRoleLevel(userRole)
+                          ? 'Level Lebih Tinggi (Terkunci)'
+                          : '1 Level (Terkunci)';
                   return (
                     <tr key={u.id}>
                       <td className="py-3 px-4">
@@ -1031,24 +1077,24 @@ export default function AiAndAdminView({
                         {formatDateTimeID(u.last_login_at)}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingUser(u);
-                              setEditUserForm({
-                                full_name: u.full_name,
-                                email: u.email,
-                                role: u.role,
-                                password: '',
-                              });
-                            }}
-                            className="px-2.5 py-1 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                            Edit / Sandi
-                          </button>
-                          {u.role !== 'SUPERADMIN' && (
+                        {canManageTarget ? (
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingUser(u);
+                                setEditUserForm({
+                                  full_name: u.full_name,
+                                  email: u.email,
+                                  role: u.role,
+                                  password: '',
+                                });
+                              }}
+                              className="px-2.5 py-1 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
+                            >
+                              <Edit3 className="w-3 h-3" />
+                              Edit / Sandi
+                            </button>
                             <button
                               type="button"
                               onClick={() => {
@@ -1060,8 +1106,6 @@ export default function AiAndAdminView({
                               <Shield className="w-3 h-3" />
                               Hak Akses
                             </button>
-                          )}
-                          {u.id !== currentUserId && (
                             <button
                               type="button"
                               onClick={() =>
@@ -1075,8 +1119,10 @@ export default function AiAndAdminView({
                             >
                               {u.is_active ? 'Nonaktifkan' : 'Aktifkan'}
                             </button>
-                          )}
-                        </div>
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-slate-400 italic">{lockLabel}</span>
+                        )}
                       </td>
                     </tr>
                   );
@@ -1642,10 +1688,11 @@ export default function AiAndAdminView({
                     onChange={(e) => setUserForm({ ...userForm, role: e.target.value })}
                     className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
                   >
-                    <option value="OWNER">OWNER</option>
-                    <option value="ADMIN_KEUANGAN">ADMIN KEUANGAN</option>
-                    <option value="KASIR">KASIR</option>
-                    <option value="SUPERADMIN">SUPERADMIN</option>
+                    {subordinateRoleOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                 </div>
                 <div>
@@ -1706,10 +1753,11 @@ export default function AiAndAdminView({
                   onChange={(e) => setEditUserForm({ ...editUserForm, role: e.target.value })}
                   className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
                 >
-                  <option value="OWNER">OWNER</option>
-                  <option value="ADMIN_KEUANGAN">ADMIN KEUANGAN</option>
-                  <option value="KASIR">KASIR</option>
-                  <option value="SUPERADMIN">SUPERADMIN</option>
+                  {subordinateRoleOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>

@@ -3,8 +3,10 @@ import { Router } from 'express';
 import {
   authenticateUser,
   bootstrapSuperadmin,
+  canManageUserRole,
   clearSessionCookie,
   DEFAULT_ROLE_PERMISSIONS,
+  getRoleLevel,
   hasSuperadmin,
   logAudit,
   requireAuth,
@@ -12,6 +14,7 @@ import {
   resolvePermissions,
   setSessionCookie,
   type AuthenticatedRequest,
+  type RolePermissions,
   type UserRole,
 } from '../auth.ts';
 import { createDatabaseBackup, getBackupFilePath, getDb, restoreDatabaseFromBuffer } from '../db.ts';
@@ -122,6 +125,7 @@ coreRouter.post('/auth/login', (req, res) => {
 
 coreRouter.post('/auth/logout', requireAuth, (req: AuthenticatedRequest, res) => {
   const db = getDb();
+  const isIdle = req.body?.reason === 'idle';
   if (req.sessionToken) {
     db.prepare(`DELETE FROM sessions WHERE token = ?`).run(req.sessionToken);
   }
@@ -130,12 +134,23 @@ coreRouter.post('/auth/logout', requireAuth, (req: AuthenticatedRequest, res) =>
     logAudit(db, {
       userId: req.user.id,
       username: req.user.username,
-      action: 'LOGOUT',
+      action: isIdle ? 'AUTO_LOGOUT' : 'LOGOUT',
       entityType: 'sessions',
       entityId: req.user.id,
-      summary: `Pengguna ${req.user.username} keluar dari sistem`,
+      summary: isIdle
+        ? `Pengguna ${req.user.username} keluar otomatis karena tidak aktif`
+        : `Pengguna ${req.user.username} keluar dari sistem`,
       ipAddress: req.ip,
     });
+  }
+  res.json({ ok: true });
+});
+
+coreRouter.post('/auth/ping', requireAuth, (req: AuthenticatedRequest, res) => {
+  if (req.sessionToken) {
+    getDb()
+      .prepare(`UPDATE sessions SET last_activity_at = ? WHERE token = ?`)
+      .run(new Date().toISOString(), req.sessionToken);
   }
   res.json({ ok: true });
 });
@@ -279,7 +294,19 @@ const handleUpdateOwnProfile = (req: AuthenticatedRequest, res: any) => {
 coreRouter.post('/auth/profile', requireAuth, handleUpdateOwnProfile);
 coreRouter.patch('/auth/profile', requireAuth, handleUpdateOwnProfile);
 
-coreRouter.get('/users', requireAuth, requirePermission('manage_users'), (_req, res) => {
+function sanitizePermissionsOverride(raw: unknown): Partial<RolePermissions> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const allowedKeys = Object.keys(DEFAULT_ROLE_PERMISSIONS.SUPERADMIN) as Array<keyof RolePermissions>;
+  const cleaned: Partial<RolePermissions> = {};
+  for (const key of allowedKeys) {
+    if (typeof (raw as Record<string, unknown>)[key] === 'boolean') {
+      cleaned[key] = Boolean((raw as Record<string, unknown>)[key]);
+    }
+  }
+  return cleaned;
+}
+
+coreRouter.get('/users', requireAuth, requirePermission('manage_users'), (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const rows = db
     .prepare(
@@ -287,9 +314,13 @@ coreRouter.get('/users', requireAuth, requirePermission('manage_users'), (_req, 
        FROM users ORDER BY id ASC`,
     )
     .all() as any[];
+  const actorRole = req.user!.role;
+  const actorId = req.user!.id;
   res.json(
     rows.map((u) => ({
       ...u,
+      role_level: getRoleLevel(u.role),
+      can_manage: u.id !== actorId && canManageUserRole(actorRole, u.role),
       permissions: resolvePermissions(u.role, u.permissions_json),
     })),
   );
@@ -307,23 +338,42 @@ coreRouter.post('/users', requireAuth, requirePermission('manage_users'), (req: 
       res.status(400).json({ error: 'Data pengguna tidak lengkap atau role tidak valid.' });
       return;
     }
+    if (!canManageUserRole(req.user!.role, role)) {
+      res.status(403).json({ error: 'Anda hanya dapat menambahkan pengguna dengan role di bawah level Anda.' });
+      return;
+    }
     if (String(password).length < 8) {
       res.status(400).json({ error: 'Kata sandi minimal 8 karakter.' });
       return;
     }
+    const cleanUsername = String(username).trim();
+    const cleanEmail = String(email).trim().toLowerCase();
+    const cleanFullName = String(full_name).trim();
+    if (!cleanUsername || !cleanEmail || !cleanFullName) {
+      res.status(400).json({ error: 'Nama lengkap, username, dan email wajib diisi.' });
+      return;
+    }
     const db = getDb();
+    const dupUser = db
+      .prepare(`SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?) LIMIT 1`)
+      .get(cleanUsername, cleanEmail);
+    if (dupUser) {
+      res.status(400).json({ error: 'Username atau email sudah terdaftar.' });
+      return;
+    }
+    const sanitizedPerms = sanitizePermissionsOverride(permissions) || {};
     const info = db
       .prepare(
         `INSERT INTO users (username, email, full_name, password_hash, role, permissions_json, is_active)
          VALUES (?, ?, ?, ?, ?, ?, 1)`,
       )
       .run(
-        String(username).trim(),
-        String(email).trim().toLowerCase(),
-        String(full_name).trim(),
+        cleanUsername,
+        cleanEmail,
+        cleanFullName,
         hashPassword(String(password)),
         role,
-        JSON.stringify(permissions || {}),
+        JSON.stringify(sanitizedPerms),
       );
 
     logAudit(db, {
@@ -332,7 +382,7 @@ coreRouter.post('/users', requireAuth, requirePermission('manage_users'), (req: 
       action: 'CREATE_USER',
       entityType: 'users',
       entityId: Number(info.lastInsertRowid),
-      summary: `Menambahkan pengguna ${username} (${role})`,
+      summary: `Menambahkan pengguna ${cleanUsername} (${role})`,
       ipAddress: req.ip,
     });
     res.status(201).json({ id: Number(info.lastInsertRowid) });
@@ -356,13 +406,51 @@ coreRouter.patch('/users/:id', requireAuth, requirePermission('manage_users'), (
       res.status(400).json({ error: 'Role tidak valid.' });
       return;
     }
+    if (id === req.user!.id) {
+      res.status(403).json({
+        error: 'Akun sendiri tidak dapat diedit, dinonaktifkan, atau diubah hak aksesnya dari menu ini. Gunakan Profil Saya.',
+      });
+      return;
+    }
+    if (!canManageUserRole(req.user!.role, existing.role)) {
+      if (existing.role === 'SUPERADMIN' && req.user!.role !== 'SUPERADMIN') {
+        res.status(403).json({
+          error: 'Pengguna di bawah Superadmin tidak dapat mengedit, menonaktifkan, atau mengubah hak akses Superadmin.',
+        });
+        return;
+      }
+      if (getRoleLevel(existing.role) === getRoleLevel(req.user!.role)) {
+        res.status(403).json({
+          error: 'Pengguna dengan level yang sama (1 level) tidak dapat diedit, dinonaktifkan, atau diubah hak aksesnya.',
+        });
+        return;
+      }
+      res.status(403).json({
+        error: 'Hanya pengguna dengan level di bawah Anda yang dapat diedit, dinonaktifkan, atau diubah hak aksesnya.',
+      });
+      return;
+    }
+    if (role !== undefined && !canManageUserRole(req.user!.role, role)) {
+      res.status(403).json({ error: 'Anda hanya dapat menetapkan role di bawah level Anda.' });
+      return;
+    }
     if (password !== undefined && String(password).length > 0 && String(password).length < 8) {
       res.status(400).json({ error: 'Kata sandi baru minimal 8 karakter.' });
       return;
     }
-    if (id === req.user!.id && is_active === false) {
-      res.status(400).json({ error: 'Tidak dapat menonaktifkan akun Anda sendiri.' });
-      return;
+    if (email !== undefined) {
+      const cleanEmail = String(email).trim().toLowerCase();
+      if (!cleanEmail) {
+        res.status(400).json({ error: 'Email tidak boleh kosong.' });
+        return;
+      }
+      const dupEmail = db
+        .prepare(`SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ? LIMIT 1`)
+        .get(cleanEmail, id);
+      if (dupEmail) {
+        res.status(400).json({ error: 'Email sudah digunakan oleh pengguna lain.' });
+        return;
+      }
     }
     if (existing.role === 'SUPERADMIN' && ((role && role !== 'SUPERADMIN') || is_active === false)) {
       const activeSupers = (
@@ -373,6 +461,8 @@ coreRouter.patch('/users/:id', requireAuth, requirePermission('manage_users'), (
         return;
       }
     }
+
+    const sanitizedPerms = permissions !== undefined ? sanitizePermissionsOverride(permissions) : null;
 
     db.prepare(
       `UPDATE users SET
@@ -389,10 +479,14 @@ coreRouter.patch('/users/:id', requireAuth, requirePermission('manage_users'), (
       email ? String(email).trim().toLowerCase() : null,
       role ?? null,
       typeof is_active === 'boolean' ? (is_active ? 1 : 0) : null,
-      permissions ? JSON.stringify(permissions) : null,
+      sanitizedPerms ? JSON.stringify(sanitizedPerms) : null,
       password && String(password).length >= 8 ? hashPassword(String(password)) : null,
       id,
     );
+
+    if (is_active === false) {
+      db.prepare(`DELETE FROM sessions WHERE user_id = ?`).run(id);
+    }
 
     logAudit(db, {
       userId: req.user!.id,

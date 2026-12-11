@@ -14,10 +14,11 @@ export interface UserSessionInfo {
 interface AuthScreenProps {
   initialized: boolean;
   branding?: AppearanceConfig;
+  sessionNotice?: string | null;
   onAuthenticated: (user: UserSessionInfo) => void;
 }
 
-export default function AuthScreen({ initialized, branding, onAuthenticated }: AuthScreenProps) {
+export default function AuthScreen({ initialized, branding, sessionNotice, onAuthenticated }: AuthScreenProps) {
   const [mode, setMode] = useState<'bootstrap' | 'login'>(initialized ? 'login' : 'bootstrap');
   const [identifier, setIdentifier] = useState('');
   const [username, setUsername] = useState('');
@@ -169,6 +170,12 @@ export default function AuthScreen({ initialized, branding, onAuthenticated }: A
               <h2 className="text-base font-semibold text-slate-900">Masuk ke Sistem Keuangan</h2>
               <p className="text-xs text-slate-500 mt-0.5">Gunakan username atau email terdaftar sesuai hak akses Anda.</p>
             </div>
+
+            {sessionNotice && !error && (
+              <div className="bg-amber-50 border border-amber-200 text-amber-800 text-xs rounded-lg p-3">
+                {sessionNotice}
+              </div>
+            )}
 
             {error && (
               <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-lg p-3">

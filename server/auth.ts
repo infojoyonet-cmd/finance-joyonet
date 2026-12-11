@@ -5,6 +5,21 @@ import { generateSessionToken, hashPassword, verifyPassword } from './security.t
 
 export type UserRole = 'SUPERADMIN' | 'OWNER' | 'ADMIN_KEUANGAN' | 'KASIR';
 
+export const ROLE_LEVELS: Record<UserRole, number> = {
+  KASIR: 1,
+  ADMIN_KEUANGAN: 2,
+  OWNER: 3,
+  SUPERADMIN: 4,
+};
+
+export function getRoleLevel(role: UserRole | string): number {
+  return ROLE_LEVELS[role as UserRole] ?? 0;
+}
+
+export function canManageUserRole(actorRole: UserRole | string, targetRole: UserRole | string): boolean {
+  return getRoleLevel(actorRole) > getRoleLevel(targetRole);
+}
+
 export interface RolePermissions {
   view_dashboard: boolean;
   view_reports: boolean;
@@ -253,12 +268,13 @@ export function authenticateUser(identifier: string, password: string, ipAddress
   }
 
   const token = generateSessionToken();
+  const nowIso = new Date().toISOString();
   const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
-  db.prepare(`DELETE FROM sessions WHERE expires_at < datetime('now')`).run();
+  db.prepare(`DELETE FROM sessions WHERE expires_at < ?`).run(nowIso);
   db.prepare(
-    `INSERT INTO sessions (token, user_id, expires_at, ip_address, user_agent) VALUES (?, ?, ?, ?, ?)`,
-  ).run(token, user.id, expiresAt, ipAddress, userAgent);
+    `INSERT INTO sessions (token, user_id, expires_at, last_activity_at, ip_address, user_agent) VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(token, user.id, expiresAt, nowIso, ipAddress, userAgent);
   db.prepare(`UPDATE users SET last_login_at = datetime('now') WHERE id = ?`).run(user.id);
 
   logAudit(db, {
@@ -327,6 +343,24 @@ export function clearSessionCookie(req: Request, res: Response) {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
+export function getAutoLogoutMinutes(db = getDb()): number {
+  try {
+    const row = db.prepare(`SELECT value_plain FROM app_settings WHERE key = 'appearance_config'`).get() as
+      | { value_plain: string }
+      | undefined;
+    if (!row?.value_plain) return 30;
+    const parsed = JSON.parse(row.value_plain);
+    const raw = parsed?.feature_prefs?.auto_logout_minutes;
+    if (raw === undefined || raw === null || raw === '') return 30;
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return 30;
+    if (num <= 0) return 0;
+    return Math.min(1440, Math.max(1, Math.round(num)));
+  } catch {
+    return 30;
+  }
+}
+
 export function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization || '';
   const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
@@ -361,7 +395,7 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
   const db = getDb();
   const row = db
     .prepare(
-      `SELECT s.token, s.expires_at, u.id, u.username, u.email, u.full_name, u.role, u.permissions_json, u.is_active
+      `SELECT s.token, s.expires_at, s.last_activity_at, u.id, u.username, u.email, u.full_name, u.role, u.permissions_json, u.is_active
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token = ? LIMIT 1`,
@@ -370,6 +404,7 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
     | {
         token: string;
         expires_at: string;
+        last_activity_at: string | null;
         id: number;
         username: string;
         email: string;
@@ -380,12 +415,39 @@ export function requireAuth(req: AuthenticatedRequest, res: Response, next: Next
       }
     | undefined;
 
-  if (!row || !row.is_active || new Date(row.expires_at).getTime() < Date.now()) {
+  const nowMs = Date.now();
+  if (!row || !row.is_active || new Date(row.expires_at).getTime() < nowMs) {
     if (row) {
       db.prepare(`DELETE FROM sessions WHERE token = ?`).run(token);
+      clearSessionCookie(req, res);
     }
     res.status(401).json({ error: 'Sesi telah berakhir atau tidak valid. Silakan login ulang.' });
     return;
+  }
+
+  const idleMinutes = getAutoLogoutMinutes(db);
+  const lastActivityMs = row.last_activity_at ? new Date(row.last_activity_at).getTime() : 0;
+  if (idleMinutes > 0 && lastActivityMs > 0 && nowMs - lastActivityMs > idleMinutes * 60 * 1000) {
+    db.prepare(`DELETE FROM sessions WHERE token = ?`).run(token);
+    clearSessionCookie(req, res);
+    logAudit(db, {
+      userId: row.id,
+      username: row.username,
+      action: 'AUTO_LOGOUT',
+      entityType: 'sessions',
+      entityId: row.id,
+      summary: `Sesi ${row.username} berakhir otomatis (tidak aktif > ${idleMinutes} menit)`,
+      ipAddress: req.ip,
+    });
+    res.status(401).json({
+      error: `Sesi berakhir otomatis karena tidak ada aktivitas selama ${idleMinutes} menit. Silakan login kembali.`,
+      code: 'SESSION_IDLE_TIMEOUT',
+    });
+    return;
+  }
+
+  if (!lastActivityMs || nowMs - lastActivityMs >= 30_000) {
+    db.prepare(`UPDATE sessions SET last_activity_at = ? WHERE token = ?`).run(new Date(nowMs).toISOString(), token);
   }
 
   req.user = {
