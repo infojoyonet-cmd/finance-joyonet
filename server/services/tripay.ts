@@ -60,7 +60,11 @@ export function getTripayConfig() {
   const apiKey = process.env.TRIPAY_API_KEY || dbApiKey;
   const env = getSetting('tripay_env') || 'production';
   const pollingEnabled = getSetting('tripay_polling_enabled') === 'true';
-  const pollingMinutes = Math.min(15, Math.max(2, Number(getSetting('tripay_polling_minutes')) || 5));
+  const rawPollingMin = Number(getSetting('tripay_polling_minutes'));
+  const pollingMinutes =
+    Number.isFinite(rawPollingMin) && rawPollingMin >= 1
+      ? Math.min(10080, Math.round(rawPollingMin))
+      : 5;
   const pollingScope = normalizePollingScope(getSetting('tripay_polling_scope'));
   const periodDays = Math.max(1, Number(getSetting('tripay_default_period_days')) || 30);
   const rawSyncStart = getSetting('tripay_sync_start_date');
@@ -132,7 +136,14 @@ export function saveTripayConfig(
     upsertPlain.run('tripay_polling_enabled', String(params.pollingEnabled), actorId);
   }
   if (params.pollingMinutes !== undefined) {
-    const clamped = Math.min(15, Math.max(2, Math.round(params.pollingMinutes)));
+    const rawMin = Number(params.pollingMinutes);
+    if (!Number.isFinite(rawMin) || rawMin < 1) {
+      throw new Error('Interval polling minimal 1 menit.');
+    }
+    if (rawMin > 10080) {
+      throw new Error('Interval polling maksimal 168 jam (10.080 menit).');
+    }
+    const clamped = Math.round(rawMin);
     upsertPlain.run('tripay_polling_minutes', String(clamped), actorId);
   }
   if (params.pollingScope !== undefined) {
@@ -154,7 +165,7 @@ export function saveTripayConfig(
     action: 'UPDATE_TRIPAY_CONFIG',
     entityType: 'app_settings',
     entityId: 'tripay',
-    summary: `Pembaruan konfigurasi API Tripay (env=${params.env || 'tetap'}, polling=${params.pollingEnabled ?? 'tetap'}, scope=${params.pollingScope || 'tetap'}, cutoff=${cleanStart ?? 'tetap'})`,
+    summary: `Pembaruan konfigurasi API Tripay (env=${params.env || 'tetap'}, polling=${params.pollingEnabled ?? 'tetap'}, interval=${params.pollingMinutes !== undefined ? `${Math.round(Number(params.pollingMinutes))}m` : 'tetap'}, scope=${params.pollingScope || 'tetap'}, cutoff=${cleanStart ?? 'tetap'})`,
   });
 
   rescheduleTripayPolling();

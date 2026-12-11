@@ -29,6 +29,38 @@ import {
 
 export const financeRouter = Router();
 
+function parseTimestampEpochMs(raw: unknown): number {
+  const s = String(raw || '').trim();
+  if (!s) return 0;
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)?$/.test(s)) {
+    const ms = Date.parse(`${s.replace(' ', 'T')}Z`);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const ms = Date.parse(`${s}T00:00:00Z`);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  const ms = Date.parse(s);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function pickLatestActivity(candidates: Array<unknown>): { iso: string; epochMs: number } {
+  let bestIso = '';
+  let bestMs = 0;
+  for (const raw of candidates) {
+    const str = String(raw || '').trim();
+    if (!str) continue;
+    const ms = parseTimestampEpochMs(str);
+    if (ms >= bestMs && ms > 0) {
+      bestMs = ms;
+      bestIso = str;
+    } else if (!bestIso) {
+      bestIso = str;
+    }
+  }
+  return { iso: bestIso, epochMs: bestMs };
+}
+
 export const DEFAULT_APPEARANCE_CONFIG = {
   app_name: 'Perwira Ledger',
   company_name: 'Perwira Media ISP',
@@ -461,16 +493,22 @@ financeRouter.get('/dashboard', requireAuth, requirePermission('view_dashboard')
     )
     .get();
 
-  // Tables
+  // Tables (sorted by latest activity)
   const latestPayments = db
     .prepare(
       `SELECT * FROM (
-         SELECT 'Tripay' as source, reference as ref_code, customer_name, payment_name as method, amount_received as amount, COALESCE(NULLIF(paid_time, ''), created_time) as pay_date, reconciliation_status as status
+         SELECT 'Tripay' as source, reference as ref_code, customer_name, payment_name as method, amount_received as amount,
+                COALESCE(NULLIF(paid_time, ''), created_time) as pay_date,
+                COALESCE(NULLIF(reconciled_at, ''), NULLIF(updated_at, ''), created_at) as activity_time,
+                reconciliation_status as status
          FROM tripay_transactions WHERE status = 'PAID'
          UNION ALL
-         SELECT 'Manual' as source, mp.payment_number as ref_code, c.name as customer_name, pm.name as method, mp.amount as amount, mp.payment_date as pay_date, mp.verification_status as status
+         SELECT 'Manual' as source, mp.payment_number as ref_code, c.name as customer_name, pm.name as method, mp.amount as amount,
+                mp.payment_date as pay_date,
+                COALESCE(NULLIF(mp.updated_at, ''), NULLIF(mp.verified_at, ''), mp.created_at) as activity_time,
+                mp.verification_status as status
          FROM manual_payments mp JOIN customers c ON c.id = mp.customer_id JOIN payment_methods pm ON pm.id = mp.payment_method_id
-       ) ORDER BY pay_date DESC LIMIT 10`,
+       ) ORDER BY activity_time DESC, pay_date DESC LIMIT 10`,
     )
     .all();
 
@@ -847,7 +885,7 @@ financeRouter.get('/tripay/transactions', requireAuth, (req, res) => {
        LEFT JOIN invoices i ON i.id = t.matched_invoice_id
        LEFT JOIN customers c ON c.id = t.matched_customer_id
        ${where}
-       ORDER BY t.id DESC
+       ORDER BY COALESCE(NULLIF(t.reconciled_at, ''), NULLIF(t.updated_at, ''), t.created_at) DESC, t.id DESC
        LIMIT 2000`,
     )
     .all(...params);
@@ -1575,15 +1613,17 @@ financeRouter.get('/reports/tripay-billing', requireAuth, (req, res) => {
     .prepare(
       `SELECT t.id, t.reference, t.merchant_ref, t.customer_name, t.customer_phone,
               t.payment_method, COALESCE(NULLIF(t.payment_name, ''), t.payment_method) as payment_name,
-              t.amount as dana_masuk, t.fee_customer, t.fee_merchant, t.amount_received as diterima_rekening_tripay,
+              t.amount as dana_masuk, MAX(0, t.amount - COALESCE(t.fee_customer, 0)) as tagihan_pokok,
+              t.fee_customer, t.fee_merchant, t.amount_received as diterima_rekening_tripay,
               t.status, t.reconciliation_status, t.reconciliation_notes,
               t.matched_invoice_id, t.matched_customer_id, t.journal_id,
-              COALESCE(NULLIF(t.paid_time, ''), t.created_time) as tx_time,
-              i.invoice_number as matched_invoice_number, i.billing_period
-       FROM tripay_transactions t
-       LEFT JOIN invoices i ON i.id = t.matched_invoice_id
-       ${where}
-       ORDER BY tx_time DESC, t.id DESC`,
+               COALESCE(NULLIF(t.paid_time, ''), t.created_time) as tx_time,
+               COALESCE(NULLIF(t.reconciled_at, ''), NULLIF(t.updated_at, ''), t.created_at) as activity_time,
+               i.invoice_number as matched_invoice_number, i.billing_period
+        FROM tripay_transactions t
+        LEFT JOIN invoices i ON i.id = t.matched_invoice_id
+        ${where}
+        ORDER BY activity_time DESC, t.id DESC`,
     )
     .all(...params) as any[];
 
@@ -1602,6 +1642,7 @@ financeRouter.get('/reports/tripay-billing', requireAuth, (req, res) => {
     summary: {
       total_transaksi: rows.length,
       transaksi_paid: paidRows.length,
+      total_tagihan_pokok: roundMoney(paidRows.reduce((s, r) => s + Number(r.tagihan_pokok ?? r.dana_masuk ?? 0), 0)),
       total_dana_masuk: roundMoney(paidRows.reduce((s, r) => s + Number(r.dana_masuk || 0), 0)),
       total_biaya_pelanggan: roundMoney(paidRows.reduce((s, r) => s + Number(r.fee_customer || 0), 0)),
       total_biaya_merchant: roundMoney(paidRows.reduce((s, r) => s + Number(r.fee_merchant || 0), 0)),
@@ -1674,8 +1715,14 @@ financeRouter.get('/reports/billing-summary', requireAuth, (req, res) => {
   const tripayGross = roundMoney(tripayPaid.reduce((s, t) => s + Number(t.amount || 0), 0));
   const tripayFeeMerchant = roundMoney(tripayPaid.reduce((s, t) => s + Number(t.fee_merchant || 0), 0));
   const tripayFeeCustomer = roundMoney(tripayPaid.reduce((s, t) => s + Number(t.fee_customer || 0), 0));
+  const tripayBillTotal = roundMoney(
+    tripayPaid.reduce((s, t) => s + Math.max(0, Number(t.amount || 0) - Number(t.fee_customer || 0)), 0),
+  );
   const tripayNet = roundMoney(
-    tripayPaid.reduce((s, t) => s + Number(t.amount_received || t.amount - (t.fee_merchant || 0)), 0),
+    tripayPaid.reduce((s, t) => {
+      const bill = Math.max(0, Number(t.amount || 0) - Number(t.fee_customer || 0));
+      return s + (Number(t.amount_received || 0) > 0 ? Number(t.amount_received) : Math.max(0, bill - Number(t.fee_merchant || 0)));
+    }, 0),
   );
   const tripayPendingAmount = roundMoney(tripayUnpaid.reduce((s, t) => s + Number(t.amount || 0), 0));
   const tripayUnreconciledPaidGross = roundMoney(
@@ -1687,7 +1734,7 @@ financeRouter.get('/reports/billing-summary', requireAuth, (req, res) => {
 
   const tripayByMethodMap = new Map<
     string,
-    { code: string; name: string; count: number; gross: number; feeMerchant: number; feeCustomer: number; net: number }
+    { code: string; name: string; count: number; billTotal: number; gross: number; feeMerchant: number; feeCustomer: number; net: number }
   >();
   for (const t of tripayPaid) {
     const code = String(t.payment_method || 'LAINNYA').toUpperCase();
@@ -1695,6 +1742,7 @@ financeRouter.get('/reports/billing-summary', requireAuth, (req, res) => {
       code,
       name: t.payment_name || code,
       count: 0,
+      billTotal: 0,
       gross: 0,
       feeMerchant: 0,
       feeCustomer: 0,
@@ -1703,8 +1751,10 @@ financeRouter.get('/reports/billing-summary', requireAuth, (req, res) => {
     const tGross = Number(t.amount || 0);
     const tFeeM = Number(t.fee_merchant || 0);
     const tFeeC = Number(t.fee_customer || 0);
-    const tNet = Number(t.amount_received || tGross - tFeeM);
+    const tBill = Math.max(0, tGross - tFeeC);
+    const tNet = Number(t.amount_received || 0) > 0 ? Number(t.amount_received) : Math.max(0, tBill - tFeeM);
     cur.count += 1;
+    cur.billTotal = roundMoney(cur.billTotal + tBill);
     cur.gross = roundMoney(cur.gross + tGross);
     cur.feeMerchant = roundMoney(cur.feeMerchant + tFeeM);
     cur.feeCustomer = roundMoney(cur.feeCustomer + tFeeC);
@@ -1819,6 +1869,7 @@ financeRouter.get('/reports/billing-summary', requireAuth, (req, res) => {
     },
     tripay: {
       paidCount: tripayPaid.length,
+      billTotal: tripayBillTotal,
       gross: tripayGross,
       feeMerchant: tripayFeeMerchant,
       feeCustomer: tripayFeeCustomer,
@@ -1828,7 +1879,7 @@ financeRouter.get('/reports/billing-summary', requireAuth, (req, res) => {
       unreconciledPaidCount: tripayUnreconciledPaid.length,
       unreconciledPaidGross: tripayUnreconciledPaidGross,
       unreconciledPaidNet: tripayUnreconciledPaidNet,
-      byMethod: Array.from(tripayByMethodMap.values()).sort((a, b) => b.gross - a.gross),
+      byMethod: Array.from(tripayByMethodMap.values()).sort((a, b) => b.billTotal - a.billTotal),
     },
     manual: {
       verifiedCount: manualVerified.length,
@@ -1838,6 +1889,7 @@ financeRouter.get('/reports/billing-summary', requireAuth, (req, res) => {
       byMethod: Array.from(methodTotalsMap.values()),
     },
     combined: {
+      totalReceiptsBill: roundMoney(tripayBillTotal + manualVerifiedTotal),
       totalReceiptsGross: roundMoney(tripayGross + manualVerifiedTotal),
       totalReceiptsNet: roundMoney(tripayNet + manualVerifiedTotal),
     },
@@ -1877,11 +1929,12 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
               t.amount, t.fee_merchant, t.fee_customer, t.amount_received,
               t.status, t.reconciliation_status, t.journal_id,
               t.matched_invoice_id, t.matched_customer_id,
+              t.paid_time, t.created_time, t.reconciled_at, t.updated_at, t.created_at,
               COALESCE(NULLIF(t.paid_time, ''), t.created_time) as tx_time,
               i.invoice_number as matched_invoice_number, i.billing_period
        FROM tripay_transactions t
        LEFT JOIN invoices i ON i.id = t.matched_invoice_id
-       ORDER BY tx_time DESC, t.id DESC`,
+       ORDER BY COALESCE(NULLIF(t.reconciled_at, ''), NULLIF(t.updated_at, ''), t.created_at) DESC, t.id DESC`,
     )
     .all() as any[];
 
@@ -1889,7 +1942,7 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
     .prepare(
       `SELECT mp.id, mp.payment_number, mp.customer_id, mp.invoice_id, mp.invoice_ids_json,
               mp.payment_date, mp.amount, mp.reference_number, mp.notes, mp.proof_data_url,
-              mp.verification_status, mp.verified_at, mp.created_at, mp.journal_id,
+              mp.verification_status, mp.verified_at, mp.updated_at, mp.created_at, mp.journal_id,
               c.name as customer_name, c.customer_code, c.phone as customer_phone,
               UPPER(pm.code) as channel_code, pm.name as channel_name,
               i.invoice_number, i.billing_period,
@@ -1900,7 +1953,7 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
        LEFT JOIN invoices i ON i.id = mp.invoice_id
        LEFT JOIN users u_rec ON u_rec.id = mp.received_by_user_id
        LEFT JOIN users u_ver ON u_ver.id = mp.verified_by
-       ORDER BY mp.payment_date DESC, mp.id DESC`,
+       ORDER BY COALESCE(NULLIF(mp.updated_at, ''), NULLIF(mp.verified_at, ''), mp.created_at) DESC, mp.id DESC`,
     )
     .all() as any[];
 
@@ -1912,7 +1965,8 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
     secondary_ref: string;
     tx_time: string;
     tx_date: string;
-    sort_ts: string;
+    activity_time: string;
+    sort_epoch: number;
     eff_period: string;
     customer_name: string;
     customer_code: string;
@@ -1939,10 +1993,21 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
   for (const t of tripayRows) {
     const rawTime = String(t.tx_time || '');
     const txDate = rawTime.slice(0, 10);
+    const activity = pickLatestActivity([
+      t.reconciled_at,
+      t.updated_at,
+      t.created_at,
+      t.paid_time,
+      t.created_time,
+    ]);
     const effPeriod = String(t.billing_period || txDate.slice(0, 7) || '');
-    const gross = roundMoney(Number(t.amount || 0));
+    const rawAmount = roundMoney(Number(t.amount || 0));
+    const feeCustomer = roundMoney(Number(t.fee_customer || 0));
+    const billAmount = roundMoney(Math.max(0, rawAmount - feeCustomer));
     const fee = roundMoney(Number(t.fee_merchant || 0));
-    const net = roundMoney(Number(t.amount_received || gross - fee));
+    const net = roundMoney(
+      Number(t.amount_received || 0) > 0 ? Number(t.amount_received) : Math.max(0, billAmount - fee),
+    );
     const isPaid = t.status === 'PAID';
 
     unified.push({
@@ -1953,7 +2018,8 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
       secondary_ref: String(t.merchant_ref || ''),
       tx_time: rawTime,
       tx_date: txDate,
-      sort_ts: rawTime.replace('T', ' ').slice(0, 19),
+      activity_time: activity.iso || rawTime,
+      sort_epoch: activity.epochMs,
       eff_period: effPeriod,
       customer_name: String(t.customer_name || '-'),
       customer_code: '',
@@ -1961,7 +2027,7 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
       invoice_numbers: String(t.matched_invoice_number || '-'),
       channel_code: String(t.channel_code || 'TRIPAY'),
       channel_name: String(t.channel_name || t.channel_code || 'Tripay'),
-      gross_amount: gross,
+      gross_amount: billAmount,
       fee_amount: fee,
       net_amount: net,
       status: String(t.status || ''),
@@ -1980,15 +2046,7 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
     const payDate = String(m.payment_date || '').slice(0, 10);
     const createdStr = String(m.created_at || '');
     const verifiedStr = String(m.verified_at || '');
-    const timePart =
-      verifiedStr.startsWith(payDate) && verifiedStr.length >= 19
-        ? verifiedStr.slice(11, 19)
-        : createdStr.startsWith(payDate) && createdStr.length >= 19
-          ? createdStr.slice(11, 19)
-          : createdStr.length >= 19
-            ? createdStr.slice(11, 19)
-            : '12:00:00';
-    const sortTs = payDate ? `${payDate} ${timePart}` : createdStr.replace('T', ' ').slice(0, 19);
+    const activity = pickLatestActivity([m.updated_at, m.verified_at, m.created_at, payDate]);
     const displayTime = verifiedStr.startsWith(payDate)
       ? verifiedStr
       : createdStr.startsWith(payDate)
@@ -2033,7 +2091,8 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
       secondary_ref: String(m.reference_number || ''),
       tx_time: displayTime,
       tx_date: payDate,
-      sort_ts: sortTs,
+      activity_time: activity.iso || displayTime,
+      sort_epoch: activity.epochMs,
       eff_period: linkedPeriods[0] || String(m.billing_period || payDate.slice(0, 7)),
       customer_name: String(m.customer_name || '-'),
       customer_code: String(m.customer_code || ''),
@@ -2114,8 +2173,10 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
     return true;
   });
 
+  // Sort primarily by latest activity timestamp, not transaction date
   filtered.sort((a, b) => {
-    if (b.sort_ts !== a.sort_ts) return b.sort_ts.localeCompare(a.sort_ts);
+    if (b.sort_epoch !== a.sort_epoch) return b.sort_epoch - a.sort_epoch;
+    if (b.activity_time !== a.activity_time) return b.activity_time.localeCompare(a.activity_time);
     return b.raw_id - a.raw_id;
   });
 

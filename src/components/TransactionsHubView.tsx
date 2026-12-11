@@ -10,6 +10,7 @@ import {
   Printer,
   RefreshCw,
   Search,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -57,6 +58,7 @@ export default function TransactionsHubView({
   const canVerifyManual = userRole === 'SUPERADMIN' || Boolean(userPermissions.verify_manual_payments);
   const canRecordBank = userRole === 'SUPERADMIN' || Boolean(userPermissions.record_manual_bank);
   const canReconcile = userRole === 'SUPERADMIN' || Boolean(userPermissions.reconcile_payments);
+  const canManageInvoices = userRole === 'SUPERADMIN' || Boolean(userPermissions.manage_invoices);
 
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -84,6 +86,8 @@ export default function TransactionsHubView({
   const [invEndDate, setInvEndDate] = useState('');
   const [invPage, setInvPage] = useState(1);
   const [invPageSize, setInvPageSize] = useState(defaultPgSize);
+  const [deleteInvConfirmId, setDeleteInvConfirmId] = useState<number | null>(null);
+  const [deletingInvId, setDeletingInvId] = useState<number | null>(null);
 
   // ==================== TRIPAY ====================
   const [tripayReport, setTripayReport] = useState<any>(null);
@@ -394,6 +398,26 @@ export default function TransactionsHubView({
     return invoices;
   }, [invoices, invSourceFilter]);
 
+  const handleDeleteInvoice = async (inv: any) => {
+    if (deletingInvId === inv.id) return;
+    setDeletingInvId(inv.id);
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/invoices/${inv.id}`, { method: 'DELETE' });
+      setDeleteInvConfirmId(null);
+      setFeedback({
+        type: 'ok',
+        text: `Tagihan ${inv.invoice_number} berhasil dihapus permanen.`,
+      });
+      loadAllInvoicesData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+      setDeleteInvConfirmId(null);
+    } finally {
+      setDeletingInvId(null);
+    }
+  };
+
   const filteredInvoiceTotals = useMemo(() => {
     const active = displayedInvoices.filter((i) => i.status !== 'Dibatalkan');
     return {
@@ -427,7 +451,11 @@ export default function TransactionsHubView({
     return {
       count: filteredTripayRows.length,
       paidCount: paid.length,
-      gross: paid.reduce((s: number, r: any) => s + Number(r.dana_masuk ?? r.amount ?? 0), 0),
+      gross: paid.reduce(
+        (s: number, r: any) =>
+          s + Number(r.tagihan_pokok ?? Math.max(0, Number(r.dana_masuk ?? r.amount ?? 0) - Number(r.fee_customer || 0))),
+        0,
+      ),
       fee: paid.reduce((s: number, r: any) => s + Number(r.fee_merchant || 0), 0),
       net: paid.reduce((s: number, r: any) => s + Number(r.diterima_rekening_tripay ?? r.amount_received ?? 0), 0),
     };
@@ -629,8 +657,11 @@ export default function TransactionsHubView({
             Number(i.remaining_amount || 0) > 0,
         )
       : [];
+    const txBillAmt = Number(
+      tx.tagihan_pokok ?? Math.max(0, Number(tx.dana_masuk ?? tx.amount ?? 0) - Number(tx.fee_customer || 0)),
+    );
     const exactMatch = candidateInvs.find(
-      (i) => Math.abs(Number(i.remaining_amount || 0) - Number(tx.dana_masuk ?? tx.amount ?? 0)) < 1,
+      (i) => Math.abs(Number(i.remaining_amount || 0) - txBillAmt) < 1,
     );
     setReconTarget(tx);
     setReconForm({
@@ -789,7 +820,8 @@ export default function TransactionsHubView({
               {formatRp(billingSummary.tripay.net)}
             </div>
             <div className={`text-xs mt-1 tabular-nums ${subTab === 'tripay' ? 'text-sky-200' : 'text-slate-500'}`}>
-              Bruto {formatRp(billingSummary.tripay.gross)} · Fee {formatRp(billingSummary.tripay.feeMerchant)}
+              Tagihan {formatRp(billingSummary.tripay.billTotal ?? billingSummary.tripay.gross)} · Fee{' '}
+              {formatRp(billingSummary.tripay.feeMerchant)}
             </div>
           </button>
 
@@ -1067,6 +1099,37 @@ export default function TransactionsHubView({
                                 {pendingPayNo ? 'Menunggu' : 'Bayar'}
                               </button>
                             )}
+                            {canManageInvoices && Number(inv.paid_amount || 0) === 0 && (
+                              deleteInvConfirmId === inv.id ? (
+                                <span className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 text-[11px]">
+                                  <span className="text-rose-800">Hapus?</span>
+                                  <button
+                                    type="button"
+                                    disabled={deletingInvId === inv.id}
+                                    onClick={() => handleDeleteInvoice(inv)}
+                                    className="px-1.5 py-0.5 bg-rose-700 text-white rounded font-medium hover:bg-rose-800"
+                                  >
+                                    {deletingInvId === inv.id ? '...' : 'Ya'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDeleteInvConfirmId(null)}
+                                    className="text-slate-600 hover:text-slate-900 px-1"
+                                  >
+                                    Batal
+                                  </button>
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteInvConfirmId(inv.id)}
+                                  title="Hapus Tagihan Permanen"
+                                  className="p-1 text-rose-600 hover:text-rose-800"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -1123,7 +1186,7 @@ export default function TransactionsHubView({
                         ? 'bg-sky-900 text-white border-sky-900'
                         : 'bg-white text-slate-700 border-slate-200 hover:border-sky-300'
                     }`}
-                    title={`Bruto: ${formatRp(ch.gross)} | Biaya Merchant: ${formatRp(ch.feeMerchant)}`}
+                    title={`Tagihan: ${formatRp(ch.billTotal ?? ch.gross)} | Biaya Merchant: ${formatRp(ch.feeMerchant)}`}
                   >
                     {ch.name} ({ch.count}) · <span className="font-mono tabular-nums">{formatRp(ch.net)}</span>
                   </button>
@@ -1217,7 +1280,8 @@ export default function TransactionsHubView({
                       'Invoice Terhubung': t.matched_invoice_number || '-',
                       Pelanggan: t.customer_name,
                       Metode: t.payment_name || t.payment_method,
-                      'Dana Masuk': t.dana_masuk ?? t.amount,
+                      'Total Tagihan':
+                        t.tagihan_pokok ?? Math.max(0, Number(t.dana_masuk ?? t.amount ?? 0) - Number(t.fee_customer || 0)),
                       'Biaya Merchant': t.fee_merchant,
                       'Diterima Bersih': t.diterima_rekening_tripay ?? t.amount_received,
                       'Status Tripay': t.status,
@@ -1245,7 +1309,7 @@ export default function TransactionsHubView({
                   <th className="py-2.5 px-3 font-medium whitespace-nowrap">Pelanggan</th>
                   <th className="py-2.5 px-3 font-medium whitespace-nowrap">Invoice</th>
                   <th className="py-2.5 px-3 font-medium whitespace-nowrap">Metode</th>
-                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Bruto</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Tagihan</th>
                   <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Fee</th>
                   <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Bersih</th>
                   <th className="py-2.5 px-3 font-medium whitespace-nowrap">Status</th>
@@ -1261,7 +1325,9 @@ export default function TransactionsHubView({
                   </tr>
                 ) : (
                   pagedTripayRows.map((t: any) => {
-                    const grossVal = Number(t.dana_masuk ?? t.amount ?? 0);
+                    const grossVal = Number(
+                      t.tagihan_pokok ?? Math.max(0, Number(t.dana_masuk ?? t.amount ?? 0) - Number(t.fee_customer || 0)),
+                    );
                     const netVal = Number(t.diterima_rekening_tripay ?? t.amount_received ?? 0);
                     const timeVal = t.tx_time || t.paid_at || t.transaction_time;
                     const needsInlineMatch = t.status === 'PAID' && !t.journal_id;
@@ -1648,20 +1714,34 @@ export default function TransactionsHubView({
                 <option value="ALL">Semua Status (Termasuk Pending)</option>
               </select>
 
-              <input
-                type="date"
-                value={logFilter.startDate}
-                onChange={(e) => setLogFilter({ ...logFilter, startDate: e.target.value })}
-                className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg"
-                title="Dari Tanggal"
-              />
-              <input
-                type="date"
-                value={logFilter.endDate}
-                onChange={(e) => setLogFilter({ ...logFilter, endDate: e.target.value })}
-                className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg"
-                title="Sampai Tanggal"
-              />
+              <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
+                <span className="text-[11px] font-medium text-slate-500 whitespace-nowrap">Tgl Tx:</span>
+                <input
+                  type="date"
+                  value={logFilter.startDate}
+                  onChange={(e) => setLogFilter({ ...logFilter, startDate: e.target.value })}
+                  className="bg-transparent text-xs text-slate-800 focus:outline-none"
+                  title="Filter Tanggal Transaksi (Dari)"
+                />
+                <span className="text-slate-400 text-xs">–</span>
+                <input
+                  type="date"
+                  value={logFilter.endDate}
+                  onChange={(e) => setLogFilter({ ...logFilter, endDate: e.target.value })}
+                  className="bg-transparent text-xs text-slate-800 focus:outline-none"
+                  title="Filter Tanggal Transaksi (Sampai)"
+                />
+                {(logFilter.startDate || logFilter.endDate) && (
+                  <button
+                    type="button"
+                    onClick={() => setLogFilter({ ...logFilter, startDate: '', endDate: '' })}
+                    title="Reset filter tanggal transaksi"
+                    className="text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="flex items-center gap-3">
@@ -1676,14 +1756,15 @@ export default function TransactionsHubView({
                 onClick={() =>
                   exportToExcel(
                     logReport.rows.map((r) => ({
-                      'Waktu Transaksi': r.tx_time,
+                      'Waktu Aktivitas': formatDateTimeID(r.activity_time || r.tx_time),
+                      'Tanggal Transaksi': formatDateID(r.tx_date || r.tx_time),
                       Sumber: r.source,
                       Channel: `${r.channel_name} (${r.channel_code})`,
                       Referensi: r.reference,
                       'Ref Pendukung': r.secondary_ref || '-',
                       Pelanggan: r.customer_name,
                       Invoice: r.invoice_numbers,
-                      Bruto: r.gross_amount,
+                      Tagihan: r.gross_amount,
                       Fee: r.fee_amount,
                       'Diterima Bersih': r.net_amount,
                       Status: r.status,
@@ -1701,17 +1782,21 @@ export default function TransactionsHubView({
             </div>
           </div>
 
+          <div className="text-[11px] text-slate-500">
+            Urutan utama berdasarkan <strong>aktivitas terbaru</strong> di sistem (input, sinkronisasi, rekonsiliasi, atau verifikasi). Filter <strong>Tgl Tx</strong> menyaring berdasarkan tanggal transaksi.
+          </div>
+
           <div className="overflow-x-auto">
             <table className="w-full text-xs sm:text-[13px]">
               <thead>
                 <tr className="border-b border-slate-200 text-slate-500 text-left text-xs">
-                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Waktu</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Aktivitas Terbaru</th>
                   <th className="py-2.5 px-3 font-medium whitespace-nowrap">Sumber</th>
                   <th className="py-2.5 px-3 font-medium whitespace-nowrap">Channel / Metode</th>
                   <th className="py-2.5 px-3 font-medium whitespace-nowrap">Referensi</th>
                   <th className="py-2.5 px-3 font-medium whitespace-nowrap">Pelanggan</th>
                   <th className="py-2.5 px-3 font-medium whitespace-nowrap">Invoice</th>
-                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Bruto</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Tagihan</th>
                   <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Fee</th>
                   <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Diterima</th>
                   <th className="py-2.5 px-3 font-medium whitespace-nowrap">Status</th>
@@ -1729,7 +1814,12 @@ export default function TransactionsHubView({
                   pagedLogRows.map((r: any) => (
                     <tr key={r.uid} className="hover:bg-slate-50">
                       <td className="py-2.5 px-3 text-slate-600 tabular-nums whitespace-nowrap text-xs">
-                        {formatDateTimeID(r.tx_time)}
+                        <div className="font-medium text-slate-900">
+                          {formatDateTimeID(r.activity_time || r.tx_time)}
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          Tgl Tx: {formatDateID(r.tx_date || r.tx_time)}
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <span

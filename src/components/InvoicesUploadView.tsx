@@ -9,6 +9,7 @@ import {
   Info,
   Plus,
   Search,
+  Trash2,
   Upload,
   X,
 } from 'lucide-react';
@@ -112,8 +113,12 @@ export default function InvoicesUploadView({
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkCancelConfirm, setBulkCancelConfirm] = useState(false);
   const [bulkCancelling, setBulkCancelling] = useState(false);
+  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [cancelConfirmId, setCancelConfirmId] = useState<number | null>(null);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const todayISO = getJakartaTodayYmd();
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -153,6 +158,8 @@ export default function InvoicesUploadView({
       setEditingInvoice(null);
       setCancelConfirmId(null);
       setBulkCancelConfirm(false);
+      setDeleteConfirmId(null);
+      setBulkDeleteConfirm(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -407,6 +414,65 @@ export default function InvoicesUploadView({
       setFeedback({ type: 'err', text: err.message });
     } finally {
       setBulkCancelling(false);
+    }
+  };
+
+  const handleDeleteInvoice = async (inv: any) => {
+    if (deletingId === inv.id) return;
+    setDeletingId(inv.id);
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/invoices/${inv.id}`, { method: 'DELETE' });
+      setDeleteConfirmId(null);
+      setSelectedIds((prev) => prev.filter((item) => item !== inv.id));
+      setFeedback({
+        type: 'ok',
+        text: `Tagihan ${inv.invoice_number} berhasil dihapus permanen.`,
+      });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+      setDeleteConfirmId(null);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.length === 0 || bulkDeleting) return;
+    setBulkDeleting(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch<{
+        deletedCount: number;
+        skippedCount: number;
+        skipped: Array<{ id: number; invoice_number: string; reason: string }>;
+      }>('/api/invoices/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids: selectedIds }),
+      });
+      const skippedDetail =
+        res.skippedCount > 0
+          ? ` ${res.skippedCount} tagihan dilewati (${res.skipped
+              .slice(0, 3)
+              .map((s) => `${s.invoice_number}: ${s.reason}`)
+              .join('; ')}${res.skipped.length > 3 ? '; ...' : ''}).`
+          : '';
+      setSelectedIds([]);
+      setBulkDeleteConfirm(false);
+      setFeedback({
+        type: res.deletedCount > 0 ? 'ok' : 'err',
+        text:
+          res.deletedCount > 0
+            ? `${res.deletedCount} tagihan terpilih berhasil dihapus permanen.${skippedDetail}`
+            : `Tidak ada tagihan yang dapat dihapus.${skippedDetail}`,
+      });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+      setBulkDeleteConfirm(false);
+    } finally {
+      setBulkDeleting(false);
     }
   };
 
@@ -867,11 +933,45 @@ export default function InvoicesUploadView({
                     </button>
                   </div>
                 ))}
+              {canManageInvoices &&
+                (!bulkDeleteConfirm ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkCancelConfirm(false);
+                      setBulkDeleteConfirm(true);
+                    }}
+                    className="px-2.5 py-1 bg-red-700 hover:bg-red-800 text-white rounded-md font-medium inline-flex items-center gap-1 whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Hapus Terpilih
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-1 bg-red-950/90 border border-red-500 rounded-md px-2 py-0.5">
+                    <span className="text-[11px] text-red-100">Hapus {selectedIds.length} tagihan?</span>
+                    <button
+                      type="button"
+                      disabled={bulkDeleting}
+                      onClick={handleBulkDelete}
+                      className="px-2 py-0.5 bg-red-600 text-white rounded text-[11px] font-semibold hover:bg-red-500"
+                    >
+                      {bulkDeleting ? '...' : 'Ya'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkDeleteConfirm(false)}
+                      className="px-1.5 py-0.5 text-[11px] text-slate-300 hover:text-white"
+                    >
+                      Tidak
+                    </button>
+                  </div>
+                ))}
               <button
                 type="button"
                 onClick={() => {
                   setSelectedIds([]);
                   setBulkCancelConfirm(false);
+                  setBulkDeleteConfirm(false);
                 }}
                 className="px-2 py-1 text-slate-300 hover:text-white whitespace-nowrap"
               >
@@ -924,7 +1024,9 @@ export default function InvoicesUploadView({
                   const isSelected = selectedIds.includes(inv.id);
                   const isUnpaid = Number(inv.remaining_amount || 0) > 0 && inv.status !== 'Dibatalkan';
                   const isEditable = canManageInvoices && Number(inv.paid_amount || 0) === 0 && inv.status !== 'Dibatalkan';
+                  const isDeletable = canManageInvoices && Number(inv.paid_amount || 0) === 0;
                   const confirmingThis = cancelConfirmId === inv.id;
+                  const confirmingDeleteThis = deleteConfirmId === inv.id;
 
                   return (
                     <tr key={inv.id} className={isSelected ? 'bg-sky-50/50' : 'hover:bg-slate-50'}>
@@ -1042,7 +1144,40 @@ export default function InvoicesUploadView({
                                 </button>
                               </span>
                             ))}
-                          {!isUnpaid && !isEditable && <span className="text-slate-300">-</span>}
+                          {isDeletable && !confirmingThis &&
+                            (!confirmingDeleteThis ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCancelConfirmId(null);
+                                  setDeleteConfirmId(inv.id);
+                                }}
+                                title="Hapus Tagihan Permanen"
+                                className="p-1 text-rose-600 hover:text-rose-800"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 text-[11px]">
+                                <span className="text-rose-800">Hapus?</span>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === inv.id}
+                                  onClick={() => handleDeleteInvoice(inv)}
+                                  className="px-1.5 py-0.5 bg-rose-700 text-white rounded font-medium hover:bg-rose-800"
+                                >
+                                  {deletingId === inv.id ? '...' : 'Ya'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteConfirmId(null)}
+                                  className="text-slate-600 hover:text-slate-900 px-1"
+                                >
+                                  Tidak
+                                </button>
+                              </span>
+                            ))}
+                          {!isUnpaid && !isEditable && !isDeletable && <span className="text-slate-300">-</span>}
                         </div>
                       </td>
                     </tr>

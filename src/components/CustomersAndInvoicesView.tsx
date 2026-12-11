@@ -13,6 +13,7 @@ import {
   Plus,
   Search,
   ShieldBan,
+  Trash2,
   Upload,
   UserCheck,
   Users,
@@ -108,6 +109,8 @@ export default function CustomersAndInvoicesView({
   const [selectedCustomerIds, setSelectedCustomerIds] = useState<number[]>([]);
   const [bulkUpdating, setBulkUpdating] = useState(false);
   const [bulkMoveGroupId, setBulkMoveGroupId] = useState('');
+  const [confirmDeleteCustomerId, setConfirmDeleteCustomerId] = useState<number | null>(null);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showCustModal, setShowCustModal] = useState(false);
   const [showCustImportGuide, setShowCustImportGuide] = useState(false);
@@ -498,6 +501,66 @@ export default function CustomersAndInvoicesView({
       loadMetaSummary();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setBulkUpdating(false);
+    }
+  };
+
+  const handleDeleteCustomer = async (c: any) => {
+    setBulkUpdating(true);
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/customers/${c.id}`, { method: 'DELETE' });
+      setFeedback({
+        type: 'ok',
+        text: `Pelanggan "${c.name}" berhasil dihapus permanen.`,
+      });
+      setConfirmDeleteCustomerId(null);
+      setSelectedCustomerIds((prev) => prev.filter((id) => id !== c.id));
+      loadAll();
+      loadMetaSummary();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+      setConfirmDeleteCustomerId(null);
+    } finally {
+      setBulkUpdating(false);
+    }
+  };
+
+  const handleBulkDeleteCustomers = async () => {
+    if (selectedCustomerIds.length === 0) return;
+    setBulkUpdating(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch<{
+        deletedCount: number;
+        skippedCount: number;
+        skipped: Array<{ id: number; name: string; reason: string }>;
+      }>('/api/customers/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ ids: selectedCustomerIds }),
+      });
+      const skippedDetail =
+        res.skippedCount > 0
+          ? ` ${res.skippedCount} pelanggan dilewati karena memiliki histori transaksi (${res.skipped
+              .slice(0, 3)
+              .map((s) => `${s.name}: ${s.reason}`)
+              .join('; ')}${res.skipped.length > 3 ? '; ...' : ''}).`
+          : '';
+      setFeedback({
+        type: res.deletedCount > 0 ? 'ok' : 'err',
+        text:
+          res.deletedCount > 0
+            ? `${res.deletedCount} pelanggan terpilih berhasil dihapus permanen.${skippedDetail}`
+            : `Tidak ada pelanggan yang dapat dihapus.${skippedDetail}`,
+      });
+      setConfirmBulkDelete(false);
+      setSelectedCustomerIds([]);
+      loadAll();
+      loadMetaSummary();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+      setConfirmBulkDelete(false);
     } finally {
       setBulkUpdating(false);
     }
@@ -1023,6 +1086,40 @@ export default function CustomersAndInvoicesView({
                           </button>
                         )}
                       </div>
+
+                      {confirmBulkDelete ? (
+                        <div className="flex items-center gap-1.5 bg-rose-100 border border-rose-300 rounded-lg px-2.5 py-1">
+                          <span className="text-[11px] font-medium text-rose-900 whitespace-nowrap">
+                            Hapus {selectedCustomerIds.length} pelanggan?
+                          </span>
+                          <button
+                            type="button"
+                            disabled={bulkUpdating}
+                            onClick={handleBulkDeleteCustomers}
+                            className="px-2 py-0.5 text-[11px] font-semibold bg-rose-700 text-white rounded hover:bg-rose-800 disabled:opacity-50"
+                          >
+                            {bulkUpdating ? 'Menghapus...' : 'Ya, Hapus'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={bulkUpdating}
+                            onClick={() => setConfirmBulkDelete(false)}
+                            className="px-2 py-0.5 text-[11px] font-medium bg-white border border-rose-200 text-slate-700 rounded hover:bg-slate-50"
+                          >
+                            Batal
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={bulkUpdating}
+                          onClick={() => setConfirmBulkDelete(true)}
+                          className="px-3 py-1.5 text-xs font-medium bg-rose-700 text-white rounded-lg hover:bg-rose-800 disabled:opacity-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Hapus Terpilih
+                        </button>
+                      )}
                     </>
                   )}
 
@@ -1031,6 +1128,7 @@ export default function CustomersAndInvoicesView({
                     onClick={() => {
                       setSelectedCustomerIds([]);
                       setBulkMoveGroupId('');
+                      setConfirmBulkDelete(false);
                     }}
                     className="px-2.5 py-1.5 text-xs font-medium bg-white border border-amber-200 text-slate-700 rounded-lg hover:bg-slate-50"
                   >
@@ -1185,11 +1283,41 @@ export default function CustomersAndInvoicesView({
                                   </button>
                                   {c.status !== 'Berhenti' && (
                                     <button
+                                      type="button"
                                       onClick={() => handleDeactivateCustomer(c)}
                                       title="Nonaktifkan Pelanggan"
-                                      className="p-1 text-red-600 hover:text-red-800"
+                                      className="p-1 text-amber-600 hover:text-amber-800"
                                     >
                                       <UserX className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {confirmDeleteCustomerId === c.id ? (
+                                    <span className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={bulkUpdating}
+                                        onClick={() => handleDeleteCustomer(c)}
+                                        className="text-[11px] font-semibold text-rose-700 hover:text-rose-900"
+                                      >
+                                        Ya
+                                      </button>
+                                      <span className="text-slate-300">|</span>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteCustomerId(null)}
+                                        className="text-[11px] text-slate-600 hover:text-slate-900"
+                                      >
+                                        Batal
+                                      </button>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteCustomerId(c.id)}
+                                      title="Hapus Pelanggan Permanen"
+                                      className="p-1 text-rose-600 hover:text-rose-800"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                   )}
                                 </>

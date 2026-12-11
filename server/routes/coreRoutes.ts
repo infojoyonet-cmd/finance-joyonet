@@ -178,6 +178,107 @@ coreRouter.post('/auth/change-password', requireAuth, (req: AuthenticatedRequest
   }
 });
 
+const handleUpdateOwnProfile = (req: AuthenticatedRequest, res: any) => {
+  try {
+    const { full_name, email, currentPassword, newPassword } = req.body || {};
+    const cleanName = String(full_name || '').trim();
+    const cleanEmail = String(email || '').trim().toLowerCase();
+
+    if (cleanName.length < 2) {
+      res.status(400).json({ error: 'Nama lengkap minimal 2 karakter.' });
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ error: 'Format email tidak valid.' });
+      return;
+    }
+
+    const db = getDb();
+    const existing = db
+      .prepare(`SELECT id, username, email, full_name, role, permissions_json, password_hash FROM users WHERE id = ?`)
+      .get(req.user!.id) as
+      | {
+          id: number;
+          username: string;
+          email: string;
+          full_name: string;
+          role: UserRole;
+          permissions_json: string;
+          password_hash: string;
+        }
+      | undefined;
+
+    if (!existing) {
+      res.status(404).json({ error: 'Akun pengguna tidak ditemukan.' });
+      return;
+    }
+
+    const duplicateEmail = db
+      .prepare(`SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id != ?`)
+      .get(cleanEmail, existing.id) as { id: number } | undefined;
+    if (duplicateEmail) {
+      res.status(400).json({ error: 'Email tersebut sudah digunakan oleh pengguna lain.' });
+      return;
+    }
+
+    const wantsPasswordChange = Boolean(newPassword && String(newPassword).length > 0);
+    if (wantsPasswordChange) {
+      if (!currentPassword || !verifyPassword(String(currentPassword), existing.password_hash)) {
+        res.status(400).json({ error: 'Kata sandi saat ini tidak sesuai.' });
+        return;
+      }
+      if (String(newPassword).length < 8) {
+        res.status(400).json({ error: 'Kata sandi baru minimal 8 karakter.' });
+        return;
+      }
+    }
+
+    if (wantsPasswordChange) {
+      db.prepare(
+        `UPDATE users SET full_name = ?, email = ?, password_hash = ?, updated_at = datetime('now') WHERE id = ?`,
+      ).run(cleanName, cleanEmail, hashPassword(String(newPassword)), existing.id);
+    } else {
+      db.prepare(`UPDATE users SET full_name = ?, email = ?, updated_at = datetime('now') WHERE id = ?`).run(
+        cleanName,
+        cleanEmail,
+        existing.id,
+      );
+    }
+
+    logAudit(db, {
+      userId: existing.id,
+      username: existing.username,
+      action: 'UPDATE_OWN_PROFILE',
+      entityType: 'users',
+      entityId: existing.id,
+      summary: `Pengguna ${existing.username} memperbarui profil (${cleanName}, ${cleanEmail})${wantsPasswordChange ? ' dan kata sandi' : ''}`,
+      beforeData: { full_name: existing.full_name, email: existing.email },
+      afterData: { full_name: cleanName, email: cleanEmail, password_changed: wantsPasswordChange },
+      ipAddress: req.ip,
+    });
+
+    res.json({
+      ok: true,
+      message: wantsPasswordChange
+        ? 'Profil dan kata sandi berhasil diperbarui.'
+        : 'Profil (nama dan email) berhasil diperbarui.',
+      user: {
+        id: existing.id,
+        username: existing.username,
+        email: cleanEmail,
+        full_name: cleanName,
+        role: existing.role,
+        permissions: resolvePermissions(existing.role, existing.permissions_json),
+      },
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal memperbarui profil.' });
+  }
+};
+
+coreRouter.post('/auth/profile', requireAuth, handleUpdateOwnProfile);
+coreRouter.patch('/auth/profile', requireAuth, handleUpdateOwnProfile);
+
 coreRouter.get('/users', requireAuth, requirePermission('manage_users'), (_req, res) => {
   const db = getDb();
   const rows = db
@@ -730,6 +831,132 @@ coreRouter.post('/customers/:id/deactivate', requireAuth, requirePermission('man
     beforeData: before,
   });
   res.json({ ok: true });
+});
+
+function getCustomerDeleteBlockReasons(db: ReturnType<typeof getDb>, customerId: number): string[] {
+  const reasons: string[] = [];
+  const invCount = (
+    db.prepare(`SELECT COUNT(*) as c FROM invoices WHERE customer_id = ?`).get(customerId) as { c: number }
+  ).c;
+  if (invCount > 0) reasons.push(`${invCount} invoice`);
+
+  const mpCount = (
+    db.prepare(`SELECT COUNT(*) as c FROM manual_payments WHERE customer_id = ?`).get(customerId) as { c: number }
+  ).c;
+  if (mpCount > 0) reasons.push(`${mpCount} pembayaran manual`);
+
+  const balCount = (
+    db.prepare(`SELECT COUNT(*) as c FROM customer_balances WHERE customer_id = ?`).get(customerId) as { c: number }
+  ).c;
+  if (balCount > 0) reasons.push(`${balCount} histori saldo deposit`);
+
+  const tripayCount = (
+    db.prepare(`SELECT COUNT(*) as c FROM tripay_transactions WHERE matched_customer_id = ?`).get(customerId) as {
+      c: number;
+    }
+  ).c;
+  if (tripayCount > 0) reasons.push(`${tripayCount} transaksi Tripay tertaut`);
+
+  const reconCount = (
+    db.prepare(`SELECT COUNT(*) as c FROM reconciliation_history WHERE customer_id = ?`).get(customerId) as {
+      c: number;
+    }
+  ).c;
+  if (reconCount > 0) reasons.push(`${reconCount} log rekonsiliasi`);
+
+  return reasons;
+}
+
+coreRouter.delete('/customers/:id', requireAuth, requirePermission('manage_customers'), (req: AuthenticatedRequest, res) => {
+  const db = getDb();
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) {
+    res.status(400).json({ error: 'ID pelanggan tidak valid.' });
+    return;
+  }
+
+  const before = db.prepare(`SELECT * FROM customers WHERE id = ?`).get(id) as any;
+  if (!before) {
+    res.status(404).json({ error: 'Pelanggan tidak ditemukan.' });
+    return;
+  }
+
+  const reasons = getCustomerDeleteBlockReasons(db, id);
+  if (reasons.length > 0) {
+    res.status(400).json({
+      error: `Pelanggan "${before.name}" tidak dapat dihapus permanen karena sudah memiliki ${reasons.join(', ')}. Gunakan status Berhenti/Nonaktifkan agar histori akuntansi tetap utuh.`,
+    });
+    return;
+  }
+
+  db.transaction(() => {
+    db.prepare(`DELETE FROM customers WHERE id = ?`).run(id);
+    logAudit(db, {
+      userId: req.user!.id,
+      username: req.user!.username,
+      action: 'DELETE_CUSTOMER',
+      entityType: 'customers',
+      entityId: id,
+      summary: `Menghapus permanen pelanggan ${before.customer_code} - ${before.name}`,
+      beforeData: before,
+    });
+  })();
+
+  res.json({ ok: true, id, name: before.name });
+});
+
+coreRouter.post('/customers/bulk-delete', requireAuth, requirePermission('manage_customers'), (req: AuthenticatedRequest, res) => {
+  const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+  const ids = Array.from(
+    new Set<number>(rawIds.map((v: unknown) => Number(v)).filter((n: number) => Number.isInteger(n) && n > 0)),
+  );
+  if (ids.length === 0) {
+    res.status(400).json({ error: 'Pilih minimal satu pelanggan untuk dihapus.' });
+    return;
+  }
+
+  const db = getDb();
+  const deleted: Array<{ id: number; name: string }> = [];
+  const skipped: Array<{ id: number; name: string; reason: string }> = [];
+
+  db.transaction(() => {
+    for (const id of ids) {
+      const cust = db.prepare(`SELECT id, customer_code, name FROM customers WHERE id = ?`).get(id) as
+        | { id: number; customer_code: string; name: string }
+        | undefined;
+      if (!cust) continue;
+
+      const reasons = getCustomerDeleteBlockReasons(db, id);
+      if (reasons.length > 0) {
+        skipped.push({
+          id,
+          name: cust.name,
+          reason: `Memiliki ${reasons.join(', ')}`,
+        });
+        continue;
+      }
+
+      db.prepare(`DELETE FROM customers WHERE id = ?`).run(id);
+      deleted.push({ id, name: cust.name });
+    }
+
+    if (deleted.length > 0) {
+      logAudit(db, {
+        userId: req.user!.id,
+        username: req.user!.username,
+        action: 'BULK_DELETE_CUSTOMERS',
+        entityType: 'customers',
+        summary: `Menghapus permanen ${deleted.length} pelanggan terpilih (${deleted.map((d) => d.name).slice(0, 10).join(', ')}${deleted.length > 10 ? ', ...' : ''})${skipped.length > 0 ? `; ${skipped.length} dilewati karena ada histori transaksi` : ''}`,
+        afterData: { deletedIds: deleted.map((d) => d.id), skippedCount: skipped.length },
+      });
+    }
+  })();
+
+  res.json({
+    deletedCount: deleted.length,
+    skippedCount: skipped.length,
+    skipped,
+  });
 });
 
 coreRouter.post('/customers/:id/apply-credit', requireAuth, requirePermission('manage_invoices'), (req: AuthenticatedRequest, res) => {
@@ -1606,6 +1833,181 @@ coreRouter.post('/invoices/:id/cancel', requireAuth, requirePermission('manage_i
   }
 });
 
+function getInvoiceDeleteBlockReasons(db: ReturnType<typeof getDb>, inv: any): string[] {
+  const reasons: string[] = [];
+  if (Number(inv.paid_amount || 0) > 0.01) {
+    reasons.push('sudah memiliki pembayaran');
+  }
+
+  const tripayCount = (
+    db.prepare(`SELECT COUNT(*) as c FROM tripay_transactions WHERE matched_invoice_id = ?`).get(inv.id) as {
+      c: number;
+    }
+  ).c;
+  if (tripayCount > 0) {
+    reasons.push(`${tripayCount} transaksi Tripay tertaut`);
+  }
+
+  const directManualCount = (
+    db.prepare(`SELECT COUNT(*) as c FROM manual_payments WHERE invoice_id = ?`).get(inv.id) as { c: number }
+  ).c;
+  let jsonManualCount = 0;
+  const candidateMulti = db
+    .prepare(`SELECT id, invoice_ids_json FROM manual_payments WHERE invoice_ids_json LIKE ?`)
+    .all(`%${inv.id}%`) as Array<{ id: number; invoice_ids_json: string }>;
+  for (const mp of candidateMulti) {
+    try {
+      const parsed = JSON.parse(mp.invoice_ids_json);
+      if (Array.isArray(parsed) && parsed.map(Number).includes(Number(inv.id))) {
+        jsonManualCount++;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const totalManual = directManualCount + jsonManualCount;
+  if (totalManual > 0) {
+    reasons.push(`${totalManual} pembayaran manual tertaut`);
+  }
+
+  const reconCount = (
+    db.prepare(`SELECT COUNT(*) as c FROM reconciliation_history WHERE invoice_id = ?`).get(inv.id) as { c: number }
+  ).c;
+  if (reconCount > 0) {
+    reasons.push(`${reconCount} log rekonsiliasi`);
+  }
+
+  if (inv.journal_id) {
+    const j = db.prepare(`SELECT status, journal_date FROM journals WHERE id = ?`).get(inv.journal_id) as
+      | { status: string; journal_date: string }
+      | undefined;
+    if (j && j.status === 'POSTED') {
+      const period = String(j.journal_date || '').slice(0, 7);
+      const locked = db.prepare(`SELECT period FROM period_locks WHERE period = ?`).get(period);
+      if (locked) {
+        reasons.push(`periode jurnal ${period} sudah dikunci (Tutup Buku)`);
+      }
+    }
+  }
+
+  return reasons;
+}
+
+function deleteInvoiceSafely(
+  db: ReturnType<typeof getDb>,
+  inv: any,
+  actorId: number,
+  actorUsername: string,
+) {
+  if (inv.journal_id) {
+    const j = db.prepare(`SELECT status FROM journals WHERE id = ?`).get(inv.journal_id) as
+      | { status: string }
+      | undefined;
+    if (j && j.status === 'POSTED') {
+      reverseJournal(db, inv.journal_id, `Penghapusan tagihan ${inv.invoice_number}`, actorId, actorUsername);
+    }
+  }
+  db.prepare(`DELETE FROM invoices WHERE id = ?`).run(inv.id);
+}
+
+coreRouter.delete('/invoices/:id', requireAuth, requirePermission('manage_invoices'), (req: AuthenticatedRequest, res) => {
+  try {
+    const db = getDb();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'ID tagihan tidak valid.' });
+      return;
+    }
+
+    const inv = db.prepare(`SELECT * FROM invoices WHERE id = ?`).get(id) as any;
+    if (!inv) {
+      res.status(404).json({ error: 'Tagihan tidak ditemukan.' });
+      return;
+    }
+
+    const reasons = getInvoiceDeleteBlockReasons(db, inv);
+    if (reasons.length > 0) {
+      res.status(400).json({
+        error: `Tagihan "${inv.invoice_number}" tidak dapat dihapus karena ${reasons.join(', ')}.`,
+      });
+      return;
+    }
+
+    db.transaction(() => {
+      deleteInvoiceSafely(db, inv, req.user!.id, req.user!.username);
+      logAudit(db, {
+        userId: req.user!.id,
+        username: req.user!.username,
+        action: 'DELETE_INVOICE',
+        entityType: 'invoices',
+        entityId: id,
+        summary: `Menghapus permanen tagihan ${inv.invoice_number} (${inv.customer_name_snapshot}, nominal ${inv.amount})`,
+        beforeData: inv,
+      });
+    })();
+
+    res.json({ ok: true, id, invoice_number: inv.invoice_number });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal menghapus tagihan.' });
+  }
+});
+
+coreRouter.post('/invoices/bulk-delete', requireAuth, requirePermission('manage_invoices'), (req: AuthenticatedRequest, res) => {
+  try {
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const ids = Array.from(
+      new Set<number>(rawIds.map((v: unknown) => Number(v)).filter((n: number) => Number.isInteger(n) && n > 0)),
+    );
+    if (ids.length === 0) {
+      res.status(400).json({ error: 'Pilih minimal satu tagihan untuk dihapus.' });
+      return;
+    }
+
+    const db = getDb();
+    const deleted: Array<{ id: number; invoice_number: string }> = [];
+    const skipped: Array<{ id: number; invoice_number: string; reason: string }> = [];
+
+    db.transaction(() => {
+      for (const id of ids) {
+        const inv = db.prepare(`SELECT * FROM invoices WHERE id = ?`).get(id) as any;
+        if (!inv) continue;
+
+        const reasons = getInvoiceDeleteBlockReasons(db, inv);
+        if (reasons.length > 0) {
+          skipped.push({
+            id,
+            invoice_number: inv.invoice_number,
+            reason: reasons.join(', '),
+          });
+          continue;
+        }
+
+        deleteInvoiceSafely(db, inv, req.user!.id, req.user!.username);
+        deleted.push({ id, invoice_number: inv.invoice_number });
+      }
+
+      if (deleted.length > 0) {
+        logAudit(db, {
+          userId: req.user!.id,
+          username: req.user!.username,
+          action: 'BULK_DELETE_INVOICES',
+          entityType: 'invoices',
+          summary: `Menghapus permanen ${deleted.length} tagihan (${deleted.map((d) => d.invoice_number).slice(0, 10).join(', ')}${deleted.length > 10 ? ', ...' : ''})${skipped.length > 0 ? `; ${skipped.length} dilewati` : ''}`,
+          afterData: { deletedIds: deleted.map((d) => d.id), skippedCount: skipped.length },
+        });
+      }
+    })();
+
+    res.json({
+      deletedCount: deleted.length,
+      skippedCount: skipped.length,
+      skipped,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal menghapus tagihan terpilih.' });
+  }
+});
+
 coreRouter.patch('/invoices/:id', requireAuth, requirePermission('manage_invoices'), (req: AuthenticatedRequest, res) => {
   try {
     const db = getDb();
@@ -2118,7 +2520,7 @@ coreRouter.get('/manual-payments', requireAuth, (req: AuthenticatedRequest, res)
        LEFT JOIN users u1 ON u1.id = mp.received_by_user_id
        LEFT JOIN users u2 ON u2.id = mp.verified_by
        ${where}
-       ORDER BY mp.payment_date DESC, mp.id DESC
+       ORDER BY COALESCE(NULLIF(mp.updated_at, ''), NULLIF(mp.verified_at, ''), mp.created_at) DESC, mp.id DESC
        LIMIT 2000`,
     )
     .all(...params) as any[];

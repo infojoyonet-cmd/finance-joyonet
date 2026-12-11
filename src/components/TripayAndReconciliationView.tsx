@@ -65,7 +65,8 @@ export default function TripayAndReconciliationView({
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [envInput, setEnvInput] = useState<'production' | 'sandbox'>('production');
   const [pollingEnabled, setPollingEnabled] = useState(false);
-  const [pollingMinutes, setPollingMinutes] = useState(5);
+  const [pollingIntervalValue, setPollingIntervalValue] = useState('5');
+  const [pollingIntervalUnit, setPollingIntervalUnit] = useState<'minutes' | 'hours'>('minutes');
   const [pollingScope, setPollingScope] = useState<'LAST_2_DAYS' | 'TODAY' | 'FROM_START_DATE'>('LAST_2_DAYS');
   const [cutoffStartDate, setCutoffStartDate] = useState('');
   const [syncRangeStart, setSyncRangeStart] = useState(() => getJakartaMonthStartYmd());
@@ -145,7 +146,14 @@ export default function TripayAndReconciliationView({
       setConfig(cfgRes);
       setEnvInput(cfgRes.env);
       setPollingEnabled(cfgRes.pollingEnabled);
-      setPollingMinutes(cfgRes.pollingMinutes);
+      const loadedMinutes = Number(cfgRes.pollingMinutes || 5);
+      if (loadedMinutes >= 60 && loadedMinutes % 60 === 0) {
+        setPollingIntervalUnit('hours');
+        setPollingIntervalValue(String(loadedMinutes / 60));
+      } else {
+        setPollingIntervalUnit('minutes');
+        setPollingIntervalValue(String(loadedMinutes));
+      }
       setPollingScope(cfgRes.pollingScope || 'LAST_2_DAYS');
       setCutoffStartDate(cfgRes.syncStartDate || '');
       if (!config) {
@@ -185,9 +193,30 @@ export default function TripayAndReconciliationView({
     loadAll();
   }, []);
 
+  const formatPollingIntervalLabel = (mins: number) => {
+    const m = Math.max(1, Math.round(Number(mins || 5)));
+    if (m >= 60 && m % 60 === 0) return `${m / 60} jam`;
+    if (m > 60) return `${Math.floor(m / 60)} jam ${m % 60} mnt`;
+    return `${m} mnt`;
+  };
+
   const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
+    const rawVal = Number(pollingIntervalValue);
+    if (!Number.isFinite(rawVal) || rawVal < 1) {
+      setFeedback({ type: 'err', text: 'Interval polling minimal 1.' });
+      return;
+    }
+    const computedMinutes =
+      pollingIntervalUnit === 'hours' ? Math.round(rawVal * 60) : Math.round(rawVal);
+    if (computedMinutes < 1 || computedMinutes > 10080) {
+      setFeedback({
+        type: 'err',
+        text: 'Interval polling harus antara 1 menit hingga 168 jam (10.080 menit).',
+      });
+      return;
+    }
     try {
       await apiFetch('/api/tripay/config', {
         method: 'POST',
@@ -195,7 +224,7 @@ export default function TripayAndReconciliationView({
           apiKey: apiKeyInput || undefined,
           env: envInput,
           pollingEnabled,
-          pollingMinutes: Number(pollingMinutes),
+          pollingMinutes: computedMinutes,
           pollingScope,
           periodDays: 30,
           syncStartDate: cutoffStartDate || '',
@@ -553,7 +582,7 @@ export default function TripayAndReconciliationView({
                             : config?.pollingScope === 'FROM_START_DATE'
                             ? 'Sejak Batas Awal – Hari Ini'
                             : '2 Hari Terakhir (Kemarin – Hari Ini)'
-                        } · tiap ${config?.pollingMinutes || 5} mnt`
+                        } · tiap ${formatPollingIntervalLabel(config?.pollingMinutes || 5)}`
                       : 'Nonaktif'}
                   </strong>
                 </div>
@@ -573,7 +602,7 @@ export default function TripayAndReconciliationView({
                       className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">Lingkungan</label>
                       <select
@@ -587,16 +616,52 @@ export default function TripayAndReconciliationView({
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">Interval Polling</label>
-                      <select
-                        value={pollingMinutes}
-                        onChange={(e) => setPollingMinutes(Number(e.target.value))}
-                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                      >
-                        <option value={2}>Setiap 2 menit</option>
-                        <option value={5}>Setiap 5 menit</option>
-                        <option value={10}>Setiap 10 menit</option>
-                        <option value={15}>Setiap 15 menit</option>
-                      </select>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={1}
+                          max={pollingIntervalUnit === 'hours' ? 168 : 10080}
+                          step={1}
+                          required
+                          value={pollingIntervalValue}
+                          onChange={(e) => setPollingIntervalValue(e.target.value)}
+                          placeholder={pollingIntervalUnit === 'hours' ? 'Mis. 1' : 'Mis. 5'}
+                          className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white font-mono"
+                        />
+                        <select
+                          value={pollingIntervalUnit}
+                          onChange={(e) => {
+                            const nextUnit = e.target.value as 'minutes' | 'hours';
+                            const num = Number(pollingIntervalValue);
+                            if (Number.isFinite(num) && num > 0) {
+                              if (
+                                nextUnit === 'hours' &&
+                                pollingIntervalUnit === 'minutes' &&
+                                num >= 60 &&
+                                num % 60 === 0
+                              ) {
+                                setPollingIntervalValue(String(num / 60));
+                              } else if (nextUnit === 'minutes' && pollingIntervalUnit === 'hours') {
+                                setPollingIntervalValue(String(Math.round(num * 60)));
+                              }
+                            }
+                            setPollingIntervalUnit(nextUnit);
+                          }}
+                          className="px-2.5 py-2 text-xs border border-slate-200 rounded-lg bg-white shrink-0"
+                        >
+                          <option value="minutes">Menit</option>
+                          <option value="hours">Jam</option>
+                        </select>
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        {(() => {
+                          const n = Number(pollingIntervalValue);
+                          if (!Number.isFinite(n) || n < 1) return 'Minimal 1 menit, maksimal 168 jam';
+                          const totalM =
+                            pollingIntervalUnit === 'hours' ? Math.round(n * 60) : Math.round(n);
+                          return `Berjalan setiap ${formatPollingIntervalLabel(totalM)} (${totalM} menit)`;
+                        })()}
+                      </p>
                     </div>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
