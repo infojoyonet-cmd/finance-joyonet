@@ -25,6 +25,7 @@ import {
   parseSpreadsheetFile,
 } from '../lib/api.ts';
 import PaginationBar from './PaginationBar.tsx';
+import RowActionsMenu from './RowActionsMenu.tsx';
 import SearchableCustomerSelect from './SearchableCustomerSelect.tsx';
 
 interface InvoicesUploadViewProps {
@@ -115,9 +116,7 @@ export default function InvoicesUploadView({
   const [bulkCancelling, setBulkCancelling] = useState(false);
   const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
-  const [cancelConfirmId, setCancelConfirmId] = useState<number | null>(null);
   const [cancellingId, setCancellingId] = useState<number | null>(null);
-  const [deleteConfirmId, setDeleteConfirmId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
   const todayISO = getJakartaTodayYmd();
@@ -156,9 +155,7 @@ export default function InvoicesUploadView({
       if (e.key !== 'Escape') return;
       setShowCreateModal(false);
       setEditingInvoice(null);
-      setCancelConfirmId(null);
       setBulkCancelConfirm(false);
-      setDeleteConfirmId(null);
       setBulkDeleteConfirm(false);
     };
     window.addEventListener('keydown', onKeyDown);
@@ -190,7 +187,6 @@ export default function InvoicesUploadView({
     setPage(1);
     setSelectedIds([]);
     setBulkCancelConfirm(false);
-    setCancelConfirmId(null);
     loadData();
   }, [search, statusFilter, periodFilter, groupFilter]);
 
@@ -385,7 +381,6 @@ export default function InvoicesUploadView({
     setCancellingId(id);
     try {
       await apiFetch(`/api/invoices/${id}/cancel`, { method: 'POST' });
-      setCancelConfirmId(null);
       setFeedback({ type: 'ok', text: 'Tagihan dibatalkan dan jurnal pembalik telah dibuat.' });
       loadData();
     } catch (err: any) {
@@ -423,7 +418,6 @@ export default function InvoicesUploadView({
     setFeedback(null);
     try {
       await apiFetch(`/api/invoices/${inv.id}`, { method: 'DELETE' });
-      setDeleteConfirmId(null);
       setSelectedIds((prev) => prev.filter((item) => item !== inv.id));
       setFeedback({
         type: 'ok',
@@ -432,7 +426,6 @@ export default function InvoicesUploadView({
       loadData();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
-      setDeleteConfirmId(null);
     } finally {
       setDeletingId(null);
     }
@@ -480,9 +473,9 @@ export default function InvoicesUploadView({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-semibold text-slate-900">Tagihan BayarInternet</h2>
-          <p className="text-xs text-slate-500">
-            Menu khusus upload file tagihan dari billing BayarInternet (Excel / CSV) dan pencatatan piutang tagihan.
+          <h2 className="text-lg sm:text-xl font-semibold text-slate-900">Tagihan BayarInternet</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Upload tagihan Excel/CSV dan pantau status pelunasan piutang
           </p>
         </div>
 
@@ -493,13 +486,13 @@ export default function InvoicesUploadView({
             className="px-3 py-1.5 text-xs font-medium bg-blue-50 border border-blue-200 rounded-lg text-blue-800 hover:bg-blue-100 inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <Info className="w-3.5 h-3.5" />
-            Format & Template Upload
+            Template
           </button>
           {canManageInvoices && (
             <>
               <label className="px-3.5 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
                 <Upload className="w-3.5 h-3.5" />
-                Upload Tagihan (Excel / CSV)
+                Upload Tagihan
                 <input
                   type="file"
                   accept=".xlsx,.xls,.csv"
@@ -546,64 +539,74 @@ export default function InvoicesUploadView({
         </div>
       )}
 
-      {/* RINGKASAN TAGIHAN DIUPLOAD (KHUSUS TAGIHAN) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* RINGKASAN TAGIHAN (BERWARNA & RINGKAS) */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <button
           type="button"
           onClick={() => setStatusFilter('ALL')}
-          className={`text-left bg-white border rounded-xl p-3.5 transition-colors ${
-            statusFilter === 'ALL' ? 'border-slate-900' : 'border-slate-200 hover:border-slate-300'
+          className={`text-left border rounded-xl p-3.5 transition-colors ${
+            statusFilter === 'ALL'
+              ? 'bg-slate-900 text-white border-slate-900'
+              : 'bg-sky-50/75 border-sky-200 text-sky-950 hover:border-sky-300'
           }`}
         >
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Total Tagihan Diupload
+          <div className={`text-[11px] font-medium ${statusFilter === 'ALL' ? 'text-slate-300' : 'text-sky-800'}`}>
+            Total Tagihan ({metrics.totalCount})
           </div>
-          <div className="text-base font-bold text-slate-900 font-mono tabular-nums mt-0.5">
+          <div className="text-base font-bold font-mono tabular-nums mt-0.5">
             {formatRp(metrics.totalBilled)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">{metrics.totalCount} tagihan aktif</div>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter('Lunas')}
-          className={`text-left bg-white border rounded-xl p-3.5 transition-colors ${
-            statusFilter === 'Lunas' ? 'border-emerald-600' : 'border-slate-200 hover:border-emerald-300'
+          className={`text-left border rounded-xl p-3.5 transition-colors ${
+            statusFilter === 'Lunas'
+              ? 'bg-emerald-700 text-white border-emerald-700'
+              : 'bg-emerald-50/80 border-emerald-200 text-emerald-950 hover:border-emerald-300'
           }`}
         >
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">Sudah Lunas / Terbayar</div>
-          <div className="text-base font-bold text-emerald-900 font-mono tabular-nums mt-0.5">
+          <div className={`text-[11px] font-medium ${statusFilter === 'Lunas' ? 'text-emerald-100' : 'text-emerald-800'}`}>
+            Sudah Terbayar ({metrics.paidCount})
+          </div>
+          <div className="text-base font-bold font-mono tabular-nums mt-0.5">
             {formatRp(metrics.totalPaid)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">{metrics.paidCount} tagihan lunas</div>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter('Belum dibayar')}
-          className={`text-left bg-white border rounded-xl p-3.5 transition-colors ${
-            statusFilter === 'Belum dibayar' ? 'border-rose-600' : 'border-slate-200 hover:border-rose-300'
+          className={`text-left border rounded-xl p-3.5 transition-colors ${
+            statusFilter === 'Belum dibayar'
+              ? 'bg-rose-700 text-white border-rose-700'
+              : 'bg-rose-50/80 border-rose-200 text-rose-950 hover:border-rose-300'
           }`}
         >
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">Sisa Belum Dibayar</div>
-          <div className="text-base font-bold text-rose-900 font-mono tabular-nums mt-0.5">
+          <div className={`text-[11px] font-medium ${statusFilter === 'Belum dibayar' ? 'text-rose-100' : 'text-rose-800'}`}>
+            Belum Dibayar ({metrics.unpaidCount})
+          </div>
+          <div className="text-base font-bold font-mono tabular-nums mt-0.5">
             {formatRp(metrics.totalRemaining)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">{metrics.unpaidCount} tagihan belum lunas</div>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter('Terlambat')}
-          className={`text-left bg-white border rounded-xl p-3.5 transition-colors ${
-            statusFilter === 'Terlambat' ? 'border-amber-600' : 'border-slate-200 hover:border-amber-300'
+          className={`text-left border rounded-xl p-3.5 transition-colors ${
+            statusFilter === 'Terlambat'
+              ? 'bg-amber-700 text-white border-amber-700'
+              : 'bg-amber-50/80 border-amber-200 text-amber-950 hover:border-amber-300'
           }`}
         >
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-800">Tagihan Terlambat</div>
-          <div className="text-base font-bold text-amber-950 font-mono tabular-nums mt-0.5">
+          <div className={`text-[11px] font-medium ${statusFilter === 'Terlambat' ? 'text-amber-100' : 'text-amber-800'}`}>
+            Terlambat ({metrics.overdueCount})
+          </div>
+          <div className="text-base font-bold font-mono tabular-nums mt-0.5">
             {formatRp(metrics.overdueRemaining)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">{metrics.overdueCount} melewati jatuh tempo</div>
         </button>
       </div>
 
@@ -984,7 +987,7 @@ export default function InvoicesUploadView({
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
-              <tr className="border-b border-slate-200 text-slate-500 text-left">
+              <tr className="border-b border-slate-200 text-slate-600 text-left">
                 <th className="py-2.5 px-3 w-8">
                   <input
                     type="checkbox"
@@ -1001,21 +1004,19 @@ export default function InvoicesUploadView({
                     className="rounded border-slate-300"
                   />
                 </th>
-                <th className="py-2.5 px-3 font-medium whitespace-nowrap">No. Invoice</th>
-                <th className="py-2.5 px-3 font-medium whitespace-nowrap">Pelanggan</th>
-                <th className="py-2.5 px-3 font-medium whitespace-nowrap">Periode</th>
-                <th className="py-2.5 px-3 font-medium whitespace-nowrap">Terbit / Jatuh Tempo</th>
-                <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Nominal</th>
-                <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Terbayar</th>
-                <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Sisa</th>
-                <th className="py-2.5 px-3 font-medium whitespace-nowrap">Status</th>
-                <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Aksi</th>
+                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Invoice & Periode</th>
+                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Pelanggan</th>
+                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Jatuh Tempo</th>
+                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Nominal</th>
+                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Terbayar / Sisa</th>
+                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Status</th>
+                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {pagedInvoices.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-10 text-center text-slate-400">
+                  <td colSpan={8} className="py-10 text-center text-slate-400">
                     Belum ada data tagihan sesuai filter ini. Upload file Excel / CSV tagihan BayarInternet di atas.
                   </td>
                 </tr>
@@ -1025,12 +1026,10 @@ export default function InvoicesUploadView({
                   const isUnpaid = Number(inv.remaining_amount || 0) > 0 && inv.status !== 'Dibatalkan';
                   const isEditable = canManageInvoices && Number(inv.paid_amount || 0) === 0 && inv.status !== 'Dibatalkan';
                   const isDeletable = canManageInvoices && Number(inv.paid_amount || 0) === 0;
-                  const confirmingThis = cancelConfirmId === inv.id;
-                  const confirmingDeleteThis = deleteConfirmId === inv.id;
 
                   return (
-                    <tr key={inv.id} className={isSelected ? 'bg-sky-50/50' : 'hover:bg-slate-50'}>
-                      <td className="py-2 px-3">
+                    <tr key={inv.id} className={isSelected ? 'bg-sky-50/60' : ''}>
+                      <td className="py-2.5 px-3">
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -1044,10 +1043,11 @@ export default function InvoicesUploadView({
                           className="rounded border-slate-300"
                         />
                       </td>
-                      <td className="py-2 px-3 font-mono font-medium text-slate-900 whitespace-nowrap">
-                        {inv.invoice_number}
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <div className="font-mono font-semibold text-slate-900">{inv.invoice_number}</div>
+                        <div className="text-[11px] text-slate-500">{formatBillingPeriodID(inv.billing_period)}</div>
                       </td>
-                      <td className="py-2 px-3">
+                      <td className="py-2.5 px-3">
                         <div className="font-medium text-slate-900">{inv.customer_name_snapshot}</div>
                         <div className="text-[11px] text-slate-500">
                           <span className="font-mono">
@@ -1056,39 +1056,38 @@ export default function InvoicesUploadView({
                           {inv.group_name ? ` · ${inv.group_name}` : ''}
                         </div>
                       </td>
-                      <td className="py-2 px-3 whitespace-nowrap">
-                        <div className="font-medium text-slate-800">{formatBillingPeriodID(inv.billing_period)}</div>
-                        <div className="text-[11px] text-slate-400 font-mono">{inv.billing_period}</div>
+                      <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
+                        <div className="text-slate-800 font-medium">{formatDateID(inv.due_date)}</div>
+                        <div className="text-[11px] text-slate-400">Terbit {formatDateID(inv.issue_date)}</div>
                       </td>
-                      <td className="py-2 px-3 text-slate-600 tabular-nums whitespace-nowrap">
-                        {formatDateID(inv.issue_date)} · {formatDateID(inv.due_date)}
-                      </td>
-                      <td className="py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                         {formatRp(inv.amount)}
                       </td>
-                      <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
-                        {formatRp(inv.paid_amount)}
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                        <div className="text-emerald-700 font-medium">{formatRp(inv.paid_amount)}</div>
+                        {Number(inv.remaining_amount || 0) > 0 && (
+                          <div className="text-[11px] text-rose-700 font-semibold">
+                            Sisa {formatRp(inv.remaining_amount)}
+                          </div>
+                        )}
                       </td>
-                      <td className="py-2 px-3 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
-                        {formatRp(inv.remaining_amount)}
-                      </td>
-                      <td className="py-2 px-3 whitespace-nowrap">
+                      <td className="py-2.5 px-3 whitespace-nowrap">
                         <span
-                          className={`font-medium ${
+                          className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
                             inv.status === 'Lunas'
-                              ? 'text-emerald-700'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                               : inv.status === 'Dibayar sebagian'
-                              ? 'text-amber-700'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
                               : inv.status === 'Dibatalkan'
-                              ? 'text-slate-400'
-                              : 'text-rose-700'
+                              ? 'bg-slate-100 text-slate-500 border border-slate-200'
+                              : 'bg-rose-50 text-rose-700 border border-rose-200'
                           }`}
                         >
                           {inv.status}
                         </span>
                       </td>
                       <td className="py-2 px-3 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="inline-flex items-center justify-end gap-1.5">
                           {isUnpaid && onNavigate && (
                             <button
                               type="button"
@@ -1098,85 +1097,44 @@ export default function InvoicesUploadView({
                                   search: inv.invoice_number,
                                 })
                               }
-                              className="px-2 py-0.5 text-[11px] font-medium bg-slate-900 text-white rounded hover:bg-slate-800"
+                              className="px-2 py-1 text-[11px] font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800"
                               title="Catat / cek pembayaran di menu Transaksi"
                             >
                               Bayar
                             </button>
                           )}
-                          {isEditable && !confirmingThis && (
-                            <button
-                              type="button"
-                              onClick={() => openEditInvoice(inv)}
-                              className="px-1.5 py-0.5 text-[11px] border border-slate-200 rounded text-slate-700 hover:bg-slate-100 inline-flex items-center gap-0.5"
-                              title="Edit Tagihan"
-                            >
-                              <Edit2 className="w-3 h-3" />
-                              Edit
-                            </button>
-                          )}
-                          {isEditable &&
-                            (!confirmingThis ? (
-                              <button
-                                type="button"
-                                onClick={() => setCancelConfirmId(inv.id)}
-                                className="text-red-600 hover:underline text-[11px] px-1"
-                              >
-                                Batalkan
-                              </button>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 text-[11px]">
-                                <span className="text-rose-800">Batalkan?</span>
-                                <button
-                                  type="button"
-                                  disabled={cancellingId === inv.id}
-                                  onClick={() => handleCancelInvoice(inv.id)}
-                                  className="px-1.5 py-0.5 bg-rose-600 text-white rounded font-medium hover:bg-rose-700"
-                                >
-                                  {cancellingId === inv.id ? '...' : 'Ya'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setCancelConfirmId(null)}
-                                  className="text-slate-600 hover:text-slate-900 px-1"
-                                >
-                                  Tidak
-                                </button>
-                              </span>
-                            ))}
-                          {isDeletable && !confirmingThis &&
-                            (!confirmingDeleteThis ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCancelConfirmId(null);
-                                  setDeleteConfirmId(inv.id);
-                                }}
-                                title="Hapus Tagihan Permanen"
-                                className="p-1 text-rose-600 hover:text-rose-800"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5 text-[11px]">
-                                <span className="text-rose-800">Hapus?</span>
-                                <button
-                                  type="button"
-                                  disabled={deletingId === inv.id}
-                                  onClick={() => handleDeleteInvoice(inv)}
-                                  className="px-1.5 py-0.5 bg-rose-700 text-white rounded font-medium hover:bg-rose-800"
-                                >
-                                  {deletingId === inv.id ? '...' : 'Ya'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setDeleteConfirmId(null)}
-                                  className="text-slate-600 hover:text-slate-900 px-1"
-                                >
-                                  Tidak
-                                </button>
-                              </span>
-                            ))}
+                          <RowActionsMenu
+                            triggerTitle={`Aksi tagihan ${inv.invoice_number}`}
+                            items={[
+                              {
+                                key: 'edit',
+                                label: 'Edit Tagihan',
+                                icon: <Edit2 className="w-3.5 h-3.5" />,
+                                hidden: !isEditable,
+                                onClick: () => openEditInvoice(inv),
+                              },
+                              {
+                                key: 'cancel',
+                                label: 'Batalkan Tagihan',
+                                icon: <X className="w-3.5 h-3.5" />,
+                                tone: 'warning',
+                                hidden: !isEditable,
+                                disabled: cancellingId === inv.id,
+                                confirmLabel: cancellingId === inv.id ? 'Membatalkan...' : 'Yakin batalkan tagihan?',
+                                onClick: () => handleCancelInvoice(inv.id),
+                              },
+                              {
+                                key: 'delete',
+                                label: 'Hapus Permanen',
+                                icon: <Trash2 className="w-3.5 h-3.5" />,
+                                tone: 'danger',
+                                hidden: !isDeletable,
+                                disabled: deletingId === inv.id,
+                                confirmLabel: deletingId === inv.id ? 'Menghapus...' : 'Yakin hapus permanen?',
+                                onClick: () => handleDeleteInvoice(inv),
+                              },
+                            ]}
+                          />
                           {!isUnpaid && !isEditable && !isDeletable && <span className="text-slate-300">-</span>}
                         </div>
                       </td>
@@ -1200,7 +1158,7 @@ export default function InvoicesUploadView({
       {/* MODAL CATAT TAGIHAN SATUAN */}
       {showCreateModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-base font-semibold text-slate-900">Catat Tagihan BayarInternet Satuan</h3>
               <button
@@ -1212,7 +1170,7 @@ export default function InvoicesUploadView({
               </button>
             </div>
             <form onSubmit={handleCreateInvoice} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Nomor Invoice</label>
                   <input
@@ -1251,7 +1209,7 @@ export default function InvoicesUploadView({
                   }}
                 />
               </div>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Nominal (Rp)</label>
                   <input
@@ -1325,7 +1283,7 @@ export default function InvoicesUploadView({
       {/* MODAL EDIT TAGIHAN BELUM DIBAYAR */}
       {editingInvoice && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <div className="flex items-start justify-between border-b border-slate-100 pb-3">
               <div>
                 <h3 className="text-base font-semibold text-slate-900">Edit Tagihan Belum Dibayar</h3>
@@ -1345,7 +1303,7 @@ export default function InvoicesUploadView({
               Mengubah nominal, nomor invoice, atau periode tagihan akan membalik dan memperbarui jurnal piutang (1110 / 2104) secara otomatis.
             </div>
             <form onSubmit={handleSaveEditInvoice} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Nomor Invoice</label>
                   <input
@@ -1367,7 +1325,7 @@ export default function InvoicesUploadView({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Nominal (Rp)</label>
                   <input

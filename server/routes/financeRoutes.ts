@@ -61,6 +61,20 @@ function pickLatestActivity(candidates: Array<unknown>): { iso: string; epochMs:
   return { iso: bestIso, epochMs: bestMs };
 }
 
+function getTripayTxEpochMs(t: {
+  paid_time?: unknown;
+  tx_time?: unknown;
+  created_time?: unknown;
+  created_at?: unknown;
+}): number {
+  return (
+    parseTimestampEpochMs(t.paid_time) ||
+    parseTimestampEpochMs(t.tx_time) ||
+    parseTimestampEpochMs(t.created_time) ||
+    parseTimestampEpochMs(t.created_at)
+  );
+}
+
 export const DEFAULT_APPEARANCE_CONFIG = {
   app_name: 'Perwira Ledger',
   company_name: 'Perwira Media ISP',
@@ -525,7 +539,12 @@ financeRouter.get('/dashboard', requireAuth, requirePermission('view_dashboard')
     .all();
 
   const latestTripay = db
-    .prepare(`SELECT id, reference, merchant_ref, customer_name, payment_name, amount, fee_merchant, amount_received, status, reconciliation_status, created_time FROM tripay_transactions ORDER BY id DESC LIMIT 10`)
+    .prepare(
+      `SELECT id, reference, merchant_ref, customer_name, payment_name, amount, fee_merchant, amount_received, status, reconciliation_status, paid_time, created_time
+       FROM tripay_transactions
+       ORDER BY COALESCE(julianday(NULLIF(paid_time, '')), julianday(NULLIF(created_time, '')), julianday(created_at), 0) DESC, id DESC
+       LIMIT 10`,
+    )
     .all();
 
   const unpaidInvoices = db
@@ -551,7 +570,8 @@ financeRouter.get('/dashboard', requireAuth, requirePermission('view_dashboard')
       `SELECT id, reference, merchant_ref, customer_name, amount, fee_merchant, amount_received, status, reconciliation_status, reconciliation_notes
        FROM tripay_transactions
        WHERE reconciliation_status IN ('NEEDS_VERIFICATION', 'UNIDENTIFIED', 'UNDERPAID', 'OVERPAID', 'DUPLICATE')
-       ORDER BY id DESC LIMIT 15`,
+       ORDER BY COALESCE(julianday(NULLIF(paid_time, '')), julianday(NULLIF(created_time, '')), julianday(created_at), 0) DESC, id DESC
+       LIMIT 15`,
     )
     .all();
 
@@ -897,10 +917,11 @@ financeRouter.get('/tripay/transactions', requireAuth, (req, res) => {
        LEFT JOIN invoices i ON i.id = t.matched_invoice_id
        LEFT JOIN customers c ON c.id = t.matched_customer_id
        ${where}
-       ORDER BY COALESCE(NULLIF(t.reconciled_at, ''), NULLIF(t.updated_at, ''), t.created_at) DESC, t.id DESC
+       ORDER BY COALESCE(julianday(NULLIF(t.paid_time, '')), julianday(NULLIF(t.created_time, '')), julianday(t.created_at), 0) DESC, t.id DESC
        LIMIT 2000`,
     )
-    .all(...params);
+    .all(...params) as any[];
+  rows.sort((a, b) => getTripayTxEpochMs(b) - getTripayTxEpochMs(a) || Number(b.id) - Number(a.id));
   res.json(rows);
 });
 
@@ -1054,9 +1075,11 @@ financeRouter.get('/reconciliation/queue', requireAuth, (_req, res) => {
        FROM tripay_transactions t
        LEFT JOIN invoices i ON i.id = t.matched_invoice_id
        LEFT JOIN customers c ON c.id = t.matched_customer_id
-       ORDER BY t.id DESC LIMIT 2000`,
+       ORDER BY COALESCE(julianday(NULLIF(t.paid_time, '')), julianday(NULLIF(t.created_time, '')), julianday(t.created_at), 0) DESC, t.id DESC
+       LIMIT 2000`,
     )
-    .all();
+    .all() as any[];
+  transactions.sort((a, b) => getTripayTxEpochMs(b) - getTripayTxEpochMs(a) || Number(b.id) - Number(a.id));
 
   const history = db
     .prepare(
@@ -1635,9 +1658,10 @@ financeRouter.get('/reports/tripay-billing', requireAuth, (req, res) => {
         FROM tripay_transactions t
         LEFT JOIN invoices i ON i.id = t.matched_invoice_id
         ${where}
-        ORDER BY activity_time DESC, t.id DESC`,
+        ORDER BY COALESCE(julianday(NULLIF(t.paid_time, '')), julianday(NULLIF(t.created_time, '')), julianday(t.created_at), 0) DESC, t.id DESC`,
     )
     .all(...params) as any[];
+  rows.sort((a, b) => parseTimestampEpochMs(b.tx_time) - parseTimestampEpochMs(a.tx_time) || Number(b.id) - Number(a.id));
 
   const paidRows = rows.filter((r) => r.status === 'PAID');
   const unreconciledPaidRows = paidRows.filter((r) => !r.journal_id);

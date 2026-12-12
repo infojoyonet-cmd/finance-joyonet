@@ -217,7 +217,7 @@ export default function AppearanceSettingsView({ appearance, onUpdated }: Appear
           <div>
             <h2 className="text-lg font-semibold text-slate-900">Editor Tampilan &amp; Tata Letak Semua Fitur</h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Sesuaikan identitas kuitansi, tema warna global, skala teks, gaya tabel/kartu, tata letak dashboard, hingga label &amp; visibilitas menu semua fitur.
+              Sesuaikan identitas perusahaan, tema warna global, skala teks, gaya tabel/kartu, tata letak dashboard, hingga label &amp; visibilitas menu semua fitur.
             </p>
           </div>
         </div>
@@ -255,10 +255,10 @@ export default function AppearanceSettingsView({ appearance, onUpdated }: Appear
       </div>
 
       {/* Sub-Navigasi 4 Tab Rapi */}
-      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl w-fit">
+      <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl w-full sm:w-fit">
         {[
           { key: 'theme' as EditorTab, label: 'Tema & Gaya Global', icon: Palette },
-          { key: 'identity' as EditorTab, label: 'Identitas & Kuitansi', icon: Building2 },
+          { key: 'identity' as EditorTab, label: 'Identitas Perusahaan', icon: Building2 },
           { key: 'dashboard' as EditorTab, label: 'Dashboard Utama', icon: LayoutGrid },
           { key: 'features' as EditorTab, label: 'Menu & Pengaturan Fitur', icon: ListChecks },
         ].map((tab) => {
@@ -298,9 +298,9 @@ export default function AppearanceSettingsView({ appearance, onUpdated }: Appear
         {activeTab === 'identity' && (
           <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <div className="border-b border-slate-100 pb-3">
-              <h3 className="text-sm font-semibold text-slate-900">Identitas Aplikasi, Logo &amp; Kuitansi Resmi</h3>
+              <h3 className="text-sm font-semibold text-slate-900">Identitas Aplikasi &amp; Logo Perusahaan</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Ditampilkan pada sidebar, halaman login, judul browser, dan cetakan kuitansi internal/pelanggan.
+                Ditampilkan pada sidebar, halaman login, dan judul browser.
               </p>
             </div>
 
@@ -377,7 +377,7 @@ export default function AppearanceSettingsView({ appearance, onUpdated }: Appear
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Nomor Telepon Resmi (Kuitansi)</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Nomor Telepon Perusahaan</label>
                 <input
                   type="text"
                   value={form.company_phone}
@@ -387,7 +387,7 @@ export default function AppearanceSettingsView({ appearance, onUpdated }: Appear
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Alamat Kantor (Kuitansi)</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Alamat Kantor</label>
                 <input
                   type="text"
                   value={form.company_address}
@@ -399,16 +399,6 @@ export default function AppearanceSettingsView({ appearance, onUpdated }: Appear
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-700 mb-1">Catatan Kaki Kuitansi Resmi</label>
-                <input
-                  type="text"
-                  value={form.receipt_footer}
-                  onChange={(e) => setForm({ ...form, receipt_footer: e.target.value })}
-                  placeholder="Terima kasih atas pembayaran tepat waktu."
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
-                />
-              </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Jatuh Tempo Default (Hari)</label>
                 <input

@@ -298,6 +298,19 @@ export default function App() {
     document.title = `${appTitle} — ${companyTitle}`;
   }, [appearance.app_name, appearance.company_name]);
 
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.remove('font-scale-compact', 'font-scale-large');
+    if (appearance.font_scale === 'compact') {
+      root.classList.add('font-scale-compact');
+    } else if (appearance.font_scale === 'large') {
+      root.classList.add('font-scale-large');
+    }
+    return () => {
+      root.classList.remove('font-scale-compact', 'font-scale-large');
+    };
+  }, [appearance.font_scale]);
+
   const navigateTo = (tab: NavKey | string, ctx?: Omit<NavContext, 'nonce'>) => {
     setActiveNav(tab as NavKey);
     setNavContext({ ...(ctx || {}), nonce: Date.now() });
@@ -700,25 +713,25 @@ export default function App() {
   const totalAlerts = alerts.unmatched + alerts.pendingManual;
 
   const navLabelMap: Record<NavKey, string> = {
-    dashboard: labelFor('dashboard', 'Dashboard Manajemen'),
-    customers: labelFor('customers', 'Database Pelanggan & Kelompok'),
-    invoices: labelFor('invoices', 'Tagihan BayarInternet (Upload Tagihan)'),
-    transactions: labelFor('transactions', 'Transaksi All Tagihan, Tripay & Manual'),
-    tripay: labelFor('tripay', 'Integrasi API Tripay & Settlement Bank'),
-    reconciliation: labelFor('reconciliation', 'Rekonsiliasi Transaksi Tripay'),
-    methods: 'Metode Pembayaran & Biaya Admin',
+    dashboard: labelFor('dashboard', 'Dashboard'),
+    customers: labelFor('customers', 'Pelanggan & Kelompok'),
+    invoices: labelFor('invoices', 'Tagihan BayarInternet'),
+    transactions: labelFor('transactions', 'Transaksi'),
+    tripay: labelFor('tripay', 'Integrasi & Settlement Tripay'),
+    reconciliation: labelFor('reconciliation', 'Rekonsiliasi Tripay'),
+    methods: 'Metode Pembayaran',
     'manual-payments': labelFor(
       'manual-payments',
-      user.role === 'KASIR' ? 'Pembayaran Manual Kasir' : 'Antrian Verifikasi Pembayaran Manual',
+      user.role === 'KASIR' ? 'Bayar Manual Kasir' : 'Verifikasi Manual',
     ),
-    expenses: labelFor('expenses', 'Pengeluaran & Aset Tetap'),
-    accounting: labelFor('accounting', 'Chart of Accounts & Jurnal'),
-    reports: labelFor('reports', 'Laporan Keuangan Lengkap'),
-    ai: labelFor('ai', 'Integrasi AI Keuangan'),
-    users: labelFor('users', 'Manajemen Pengguna & Hak Akses'),
-    audit: labelFor('audit', 'Audit Trail & Backup Database'),
-    appearance: 'Editor Tampilan & Pengaturan Semua Fitur',
-    qa: labelFor('qa', 'Pengujian Akuntansi Wajib'),
+    expenses: labelFor('expenses', 'Pengeluaran & Aset'),
+    accounting: labelFor('accounting', 'COA & Jurnal'),
+    reports: labelFor('reports', 'Laporan Keuangan'),
+    ai: labelFor('ai', 'Analisis AI'),
+    users: labelFor('users', 'Pengguna & Hak Akses'),
+    audit: labelFor('audit', 'Audit & Backup'),
+    appearance: 'Tampilan & Pengaturan',
+    qa: labelFor('qa', 'Pengujian Sistem'),
   };
 
   const mainBgClass =
@@ -729,12 +742,6 @@ export default function App() {
       : appearance.main_bg_theme === 'cool'
       ? 'bg-sky-50/40'
       : 'bg-slate-50';
-  const fontScaleClass =
-    appearance.font_scale === 'compact'
-      ? 'font-scale-compact'
-      : appearance.font_scale === 'large'
-      ? 'font-scale-large'
-      : '';
   const radiusClass =
     appearance.card_radius === 'sharp'
       ? 'card-radius-sharp'
@@ -743,49 +750,64 @@ export default function App() {
       : '';
   const shadowClass = appearance.card_shadow === 'soft' ? 'card-shadow-soft' : '';
 
+  const mobileQuickItems = [
+    { key: 'dashboard' as NavKey, label: 'Ringkas', icon: LayoutDashboard, visible: true },
+    { key: 'customers' as NavKey, label: 'Pelanggan', icon: Users, visible: isNavVisible('customers', isSuper || Boolean(perms.manage_customers) || Boolean(perms.manage_invoices)) },
+    { key: 'invoices' as NavKey, label: 'Tagihan', icon: FileText, visible: isNavVisible('invoices', isSuper || Boolean(perms.manage_invoices)) },
+    { key: 'transactions' as NavKey, label: 'Transaksi', icon: ArrowLeftRight, visible: isNavVisible('transactions', isSuper || Boolean(perms.manage_invoices) || Boolean(perms.reconcile_payments) || Boolean(perms.record_manual_bank) || Boolean(perms.verify_manual_payments)) },
+  ].filter((x) => x.visible);
+
   return (
-    <div className={`min-h-screen flex ${mainBgClass} ${fontScaleClass} ${radiusClass} ${shadowClass}`}>
-      {/* Sidebar Desktop (collapsible) */}
+    <div className={`min-h-screen flex ${mainBgClass} ${radiusClass} ${shadowClass}`}>
+      {/* Sidebar Desktop (collapsible ke rail ikon ramping) */}
       <aside
         className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r transition-all duration-200 z-20 ${themeStyle.aside} ${
-          sidebarCollapsed ? 'lg:w-0 lg:overflow-hidden lg:border-r-0 lg:pointer-events-none' : 'lg:w-64'
+          sidebarCollapsed ? 'lg:w-[70px]' : 'lg:w-64'
         }`}
       >
-        <div className={`h-16 px-4 flex items-center justify-between gap-2 border-b ${themeStyle.border} shrink-0`}>
-          <div className="flex items-center gap-2.5 min-w-0">
-            {appearance.company_logo_data_url ? (
-              <img
-                src={appearance.company_logo_data_url}
-                alt={appearance.company_name}
-                className="w-8 h-8 rounded-lg object-contain bg-white p-0.5 shrink-0 border border-slate-200/40"
-              />
-            ) : (
-              <div className={`w-8 h-8 rounded-lg ${themeStyle.logoBox} flex items-center justify-center shrink-0`}>
-                <Building2 className="w-4 h-4" />
+        <div
+          className={`h-16 flex items-center border-b ${themeStyle.border} shrink-0 ${
+            sidebarCollapsed ? 'px-2 justify-center' : 'px-4 justify-between gap-2'
+          }`}
+        >
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-2.5 min-w-0">
+              {appearance.company_logo_data_url ? (
+                <img
+                  src={appearance.company_logo_data_url}
+                  alt={appearance.company_name}
+                  className="w-8 h-8 rounded-lg object-contain bg-white p-0.5 shrink-0 border border-slate-200/40"
+                />
+              ) : (
+                <div className={`w-8 h-8 rounded-lg ${themeStyle.logoBox} flex items-center justify-center shrink-0`}>
+                  <Building2 className="w-4 h-4" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <div className={`text-sm font-semibold ${themeStyle.title} truncate`}>{appearance.app_name}</div>
+                <div className={`text-[11px] ${themeStyle.subtitle} truncate`}>{appearance.company_name}</div>
               </div>
-            )}
-            <div className="min-w-0">
-              <div className={`text-sm font-semibold ${themeStyle.title} truncate`}>{appearance.app_name}</div>
-              <div className={`text-[11px] ${themeStyle.subtitle} truncate`}>{appearance.company_name}</div>
             </div>
-          </div>
+          )}
           <button
             type="button"
             onClick={toggleSidebarCollapsed}
-            title="Sembunyikan Sidebar"
-            className={`p-1.5 rounded-lg ${themeStyle.idle} shrink-0`}
+            title={sidebarCollapsed ? 'Perluas Sidebar' : 'Perkecil ke Mode Ikon'}
+            className={`p-2 rounded-lg ${themeStyle.idle} shrink-0`}
           >
-            <PanelLeftClose className="w-4 h-4" />
+            {sidebarCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        <nav className={`flex-1 overflow-y-auto py-4 ${sidebarCollapsed ? 'px-2 space-y-2' : 'px-3 space-y-5'}`}>
           {navGroups.map((group) => {
             const visibleItems = group.items.filter((i) => i.visible);
             if (visibleItems.length === 0) return null;
             return (
               <div key={group.label}>
-                <div className={`px-3 mb-1.5 text-[11px] font-medium ${themeStyle.groupLabel}`}>{group.label}</div>
+                {!sidebarCollapsed && (
+                  <div className={`px-3 mb-1.5 text-[11px] font-medium ${themeStyle.groupLabel}`}>{group.label}</div>
+                )}
                 <div className="space-y-0.5">
                   {visibleItems.map((item) => {
                     const Icon = item.icon;
@@ -800,13 +822,14 @@ export default function App() {
                       <button
                         key={item.key}
                         onClick={() => navigateTo(item.key)}
-                        className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors text-left ${
-                          active ? activeItemClass : themeStyle.idle
-                        }`}
+                        title={sidebarCollapsed ? item.label : undefined}
+                        className={`w-full flex items-center rounded-lg text-xs font-medium transition-colors relative ${
+                          sidebarCollapsed ? 'justify-center p-2.5' : 'gap-2.5 px-3 py-2 text-left'
+                        } ${active ? activeItemClass : themeStyle.idle}`}
                       >
                         <Icon className="w-4 h-4 shrink-0" />
-                        <span className="truncate flex-1">{item.label}</span>
-                        {badgeCount > 0 && (
+                        {!sidebarCollapsed && <span className="truncate flex-1">{item.label}</span>}
+                        {!sidebarCollapsed && badgeCount > 0 && (
                           <span
                             className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-full shrink-0 ${
                               active ? 'bg-white/25 text-white' : 'bg-amber-500 text-white'
@@ -814,6 +837,9 @@ export default function App() {
                           >
                             {badgeCount > 99 ? '99+' : badgeCount}
                           </span>
+                        )}
+                        {sidebarCollapsed && badgeCount > 0 && (
+                          <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400" />
                         )}
                       </button>
                     );
@@ -824,13 +850,19 @@ export default function App() {
           })}
         </nav>
 
-        <div className={`p-3.5 border-t ${themeStyle.border} text-xs flex items-center justify-between gap-2`}>
-          <div className="min-w-0">
-            <div className={`font-medium ${themeStyle.title} truncate`}>{user.full_name}</div>
-            <div className={`${themeStyle.subtitle} mt-0.5 truncate`}>
-              {user.role.replace('_', ' ')} · @{user.username}
+        <div
+          className={`p-3 border-t ${themeStyle.border} text-xs flex items-center ${
+            sidebarCollapsed ? 'justify-center' : 'justify-between gap-2'
+          }`}
+        >
+          {!sidebarCollapsed && (
+            <div className="min-w-0">
+              <div className={`font-medium ${themeStyle.title} truncate`}>{user.full_name}</div>
+              <div className={`${themeStyle.subtitle} mt-0.5 truncate`}>
+                {user.role.replace('_', ' ')} · @{user.username}
+              </div>
             </div>
-          </div>
+          )}
           <button
             type="button"
             onClick={openSelfProfileModal}
@@ -920,34 +952,24 @@ export default function App() {
       )}
 
       {/* Main Content */}
-      <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarCollapsed ? 'lg:pl-0' : 'lg:pl-64'}`}>
+      <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarCollapsed ? 'lg:pl-[70px]' : 'lg:pl-64'}`}>
         {/* Top Bar */}
-        <header className={`h-16 border-b px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 ${headerStyle.bar}`}>
+        <header className={`h-14 sm:h-16 border-b px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 ${headerStyle.bar}`}>
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
               className={`lg:hidden p-1.5 rounded-lg ${headerStyle.icon}`}
+              aria-label="Buka Menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            {sidebarCollapsed && (
-              <button
-                type="button"
-                onClick={toggleSidebarCollapsed}
-                title="Tampilkan Sidebar"
-                className={`hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium border rounded-lg shrink-0 ${headerStyle.actionBtn}`}
-              >
-                <PanelLeftOpen className="w-4 h-4" />
-                Menu
-              </button>
-            )}
-            <div className={`text-sm sm:text-[15px] font-semibold truncate ${headerStyle.title}`}>
+            <div className={`text-sm sm:text-base font-semibold truncate ${headerStyle.title}`}>
               {navLabelMap[activeNav]}
             </div>
           </div>
 
           {/* Global Search Desktop */}
-          <div className="relative hidden md:block w-72 lg:w-96 group">
+          <div className="relative hidden md:block w-48 md:w-56 lg:w-80 xl:w-96 group">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 transition-colors" />
             <input
               type="text"
@@ -1080,7 +1102,7 @@ export default function App() {
                 )}
               </button>
               {showNotif && (
-                <div className="absolute right-0 mt-2 w-80 bg-white text-slate-900 border border-slate-200 rounded-xl shadow-lg p-3 z-50 space-y-2">
+                <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-16 sm:top-auto sm:mt-2 w-auto sm:w-80 max-h-[75dvh] overflow-y-auto bg-white text-slate-900 border border-slate-200 rounded-xl shadow-lg p-3 z-50 space-y-2">
                   <div className="text-xs font-semibold text-slate-900 pb-1.5 border-b border-slate-100 flex items-center justify-between gap-2">
                     <span>
                       Notifikasi ({alerts.unmatched} Tripay · {alerts.pendingManual} Manual)
@@ -1248,7 +1270,7 @@ export default function App() {
 
         {/* Page Viewport */}
         <main
-          className={`flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto ${
+          className={`flex-1 p-4 pb-20 lg:pb-8 sm:p-6 max-w-[1440px] w-full mx-auto ${
             appearance.table_density === 'compact' ? 'table-compact' : ''
           } ${appearance.table_zebra === false ? 'no-zebra' : ''}`}
         >
@@ -1360,6 +1382,39 @@ export default function App() {
             />
           )}
         </main>
+
+        {/* Mobile Quick Bottom Navigation */}
+        <nav
+          aria-label="Navigasi Cepat Mobile"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur border-t border-slate-200 px-1.5 py-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] flex items-center justify-around"
+        >
+          {mobileQuickItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeNav === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => navigateTo(item.key)}
+                className={`flex flex-col items-center justify-center py-1 px-2 rounded-lg text-[11px] font-medium min-w-[56px] transition-colors ${
+                  active ? 'text-blue-700 bg-blue-50/80' : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <Icon className="w-4 h-4 mb-0.5" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="flex flex-col items-center justify-center py-1 px-2 rounded-lg text-[11px] font-medium min-w-[56px] text-slate-500 hover:text-slate-900 relative"
+          >
+            <Menu className="w-4 h-4 mb-0.5" />
+            <span>Lainnya</span>
+            {totalAlerts > 0 && <span className="absolute top-1 right-2.5 w-1.5 h-1.5 rounded-full bg-amber-500" />}
+          </button>
+        </nav>
       </div>
 
       {/* MODAL UBAH KATA SANDI SAYA (TERSEDIA UNTUK SEMUA PERAN) */}
@@ -1370,7 +1425,7 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4 shadow-xl"
+            className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-xl"
           >
             <div className="flex items-start justify-between border-b border-slate-100 pb-3">
               <div>
@@ -1490,7 +1545,7 @@ export default function App() {
       {/* ==================== MODAL PERINGATAN AUTO-LOGOUT ==================== */}
       {idleWarningSeconds !== null && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-6 space-y-4 shadow-xl">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-xl">
             <div className="flex items-start gap-3">
               <div className="w-9 h-9 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center shrink-0">
                 <Clock className="w-4 h-4" />

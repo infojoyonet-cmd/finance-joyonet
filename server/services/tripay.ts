@@ -483,7 +483,7 @@ export async function syncTripayTransactions(options: {
     let keepPaging = true;
     let consecutiveKnownPages = 0;
 
-    while (keepPaging && page <= 100) {
+    while (keepPaging && page <= 400) {
       const url = new URL(`${cfg.baseUrl}/merchant/transactions`);
       url.searchParams.set('page', String(page));
       url.searchParams.set('per_page', String(perPage));

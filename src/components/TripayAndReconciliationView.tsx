@@ -14,6 +14,7 @@ import {
 import {
   AppearanceConfig,
   apiFetch,
+  formatBillingPeriodID,
   formatDateID,
   formatDateTimeID,
   formatRp,
@@ -22,6 +23,7 @@ import {
   parseSpreadsheetFile,
 } from '../lib/api.ts';
 import PaginationBar from './PaginationBar.tsx';
+import RowActionsMenu from './RowActionsMenu.tsx';
 import SearchableCustomerSelect from './SearchableCustomerSelect.tsx';
 
 interface TripayAndReconciliationViewProps {
@@ -96,6 +98,7 @@ export default function TripayAndReconciliationView({
 
   // Reconciliation queue
   const [reconFilter, setReconFilter] = useState('NEEDS_ACTION');
+  const [reconPeriod, setReconPeriod] = useState('ALL');
   const [reconSearch, setReconSearch] = useState('');
   const [reconPage, setReconPage] = useState(1);
   const [reconPageSize, setReconPageSize] = useState(() => Number(appearance?.feature_prefs?.default_page_size || 25));
@@ -265,7 +268,7 @@ export default function TripayAndReconciliationView({
       const res = await apiFetch('/api/tripay/sync', {
         method: 'POST',
         body: JSON.stringify({
-          mode: 'INCREMENTAL',
+          mode: syncRangeStart || syncRangeEnd ? 'MANUAL_RETRY' : 'INCREMENTAL',
           periodDays: 30,
           startDate: syncRangeStart || undefined,
           endDate: syncRangeEnd || undefined,
@@ -322,7 +325,7 @@ export default function TripayAndReconciliationView({
     }
   };
 
-  const applySyncPreset = (preset: 'TODAY' | '2D' | '7D' | 'MONTH' | 'CUTOFF') => {
+  const applySyncPreset = (preset: 'TODAY' | '2D' | '7D' | 'MONTH' | '3M' | 'CUTOFF') => {
     const today = getJakartaTodayYmd();
     const shiftJakarta = (days: number) => {
       const [y, m, d] = today.split('-').map(Number);
@@ -337,6 +340,9 @@ export default function TripayAndReconciliationView({
       setSyncRangeEnd(today);
     } else if (preset === '7D') {
       setSyncRangeStart(shiftJakarta(-6));
+      setSyncRangeEnd(today);
+    } else if (preset === '3M') {
+      setSyncRangeStart(shiftJakarta(-90));
       setSyncRangeEnd(today);
     } else if (preset === 'CUTOFF' && (cutoffStartDate || config?.syncStartDate)) {
       setSyncRangeStart(cutoffStartDate || config?.syncStartDate);
@@ -459,27 +465,78 @@ export default function TripayAndReconciliationView({
     }
   };
 
-  const allReconTx = useMemo(() => reconData.transactions || [], [reconData.transactions]);
-  const actionableCount = useMemo(() => allReconTx.filter(isActionableRecon).length, [allReconTx]);
-  const countByStatus = useMemo(
-    () => new Map<string, number>((reconData.counts || []).map((c: any) => [c.reconciliation_status, c.count])),
-    [reconData.counts],
-  );
+  const allReconTx = useMemo(() => {
+    const list = Array.isArray(reconData.transactions) ? [...reconData.transactions] : [];
+    const parseMs = (raw: unknown) => {
+      const s = String(raw || '').trim();
+      if (!s) return 0;
+      const norm = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(s) ? `${s.replace(' ', 'T')}Z` : s;
+      const ms = Date.parse(norm);
+      return Number.isFinite(ms) ? ms : 0;
+    };
+    list.sort((a: any, b: any) => {
+      const bMs = parseMs(b.paid_time) || parseMs(b.created_time) || parseMs(b.created_at);
+      const aMs = parseMs(a.paid_time) || parseMs(a.created_time) || parseMs(a.created_at);
+      if (bMs !== aMs) return bMs - aMs;
+      return Number(b.id || 0) - Number(a.id || 0);
+    });
+    return list;
+  }, [reconData.transactions]);
+  const getTxJakartaYm = (t: any): string => {
+    const raw = String(t.paid_time || t.created_time || t.created_at || '').trim();
+    if (!raw) return '';
+    if (/^\d{4}-\d{2}/.test(raw) && !raw.includes('T')) return raw.slice(0, 7);
+    const dt = new Date(raw);
+    if (Number.isNaN(dt.getTime())) return raw.slice(0, 7);
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+    }).format(dt);
+  };
+
+  const availableReconMonths = useMemo(() => {
+    const countsMap = new Map<string, number>();
+    for (const t of allReconTx) {
+      const ym = getTxJakartaYm(t);
+      if (/^\d{4}-\d{2}$/.test(ym)) {
+        countsMap.set(ym, (countsMap.get(ym) || 0) + 1);
+      }
+    }
+    return Array.from(countsMap.entries())
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([ym, count]) => ({ ym, count }));
+  }, [allReconTx]);
+
+  const monthScopedReconTx = useMemo(() => {
+    if (reconPeriod === 'ALL') return allReconTx;
+    return allReconTx.filter((t: any) => getTxJakartaYm(t) === reconPeriod);
+  }, [allReconTx, reconPeriod]);
+
+  const actionableCount = useMemo(() => monthScopedReconTx.filter(isActionableRecon).length, [monthScopedReconTx]);
+  const countByStatus = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of monthScopedReconTx) {
+      const st = String(t.reconciliation_status || '');
+      map.set(st, (map.get(st) || 0) + 1);
+    }
+    return map;
+  }, [monthScopedReconTx]);
 
   const filteredReconTx = useMemo(() => {
     const byStatus =
       reconFilter === 'NEEDS_ACTION'
-        ? allReconTx.filter(isActionableRecon)
+        ? monthScopedReconTx.filter(isActionableRecon)
         : reconFilter === 'ALL'
-        ? allReconTx
-        : allReconTx.filter((t: any) => t.reconciliation_status === reconFilter);
+        ? monthScopedReconTx
+        : monthScopedReconTx.filter((t: any) => t.reconciliation_status === reconFilter);
     const q = reconSearch.trim().toLowerCase();
     if (!q) return byStatus;
     return byStatus.filter((t: any) => {
       const hay = `${t.reference || ''} ${t.merchant_ref || ''} ${t.customer_name || ''} ${t.matched_invoice_number || ''} ${t.matched_customer_name || ''}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [allReconTx, reconFilter, reconSearch]);
+  }, [monthScopedReconTx, reconFilter, reconSearch]);
 
   const pagedReconTx = useMemo(
     () => filteredReconTx.slice((reconPage - 1) * reconPageSize, reconPage * reconPageSize),
@@ -810,6 +867,13 @@ export default function TripayAndReconciliationView({
                     >
                       Bulan Ini
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => applySyncPreset('3M')}
+                      className="px-2 py-1 text-[11px] font-medium border border-slate-200 bg-white rounded hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      3 Bulan
+                    </button>
                     {(cutoffStartDate || config?.syncStartDate) && (
                       <button
                         type="button"
@@ -993,7 +1057,7 @@ export default function TripayAndReconciliationView({
               { key: 'OVERPAID', label: `Bayar Lebih (${countByStatus.get('OVERPAID') || 0})` },
               { key: 'DUPLICATE', label: `Duplikat (${countByStatus.get('DUPLICATE') || 0})` },
               { key: 'AUTO_MATCHED', label: `Cocok Otomatis (${countByStatus.get('AUTO_MATCHED') || 0})` },
-              { key: 'ALL', label: `Semua (${allReconTx.length})` },
+              { key: 'ALL', label: `Semua (${monthScopedReconTx.length})` },
             ].map((pill) => (
               <button
                 key={pill.key}
@@ -1014,38 +1078,62 @@ export default function TripayAndReconciliationView({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-sm font-semibold text-slate-900">
                 Antrian Rekonsiliasi: {RECON_LABELS[reconFilter] || reconFilter}
+                {reconPeriod !== 'ALL' && (
+                  <span className="ml-1.5 text-xs font-normal text-slate-500">
+                    ({formatBillingPeriodID(reconPeriod)})
+                  </span>
+                )}
               </h3>
-              <div className="relative w-full sm:w-72">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={reconSearch}
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <select
+                  value={reconPeriod}
                   onChange={(e) => {
-                    setReconSearch(e.target.value);
+                    setReconPeriod(e.target.value);
                     setReconPage(1);
                   }}
-                  placeholder="Cari ref Tripay, merchant ref, nama..."
-                  className="w-full pl-8 pr-7 py-1.5 text-xs border border-slate-200 rounded-lg"
-                />
-                {reconSearch && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReconSearch('');
+                  className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-800"
+                  title="Filter bulan transaksi Tripay"
+                >
+                  <option value="ALL">Semua Bulan ({allReconTx.length})</option>
+                  {availableReconMonths.map((m) => (
+                    <option key={m.ym} value={m.ym}>
+                      {formatBillingPeriodID(m.ym)} ({m.count})
+                    </option>
+                  ))}
+                </select>
+                <div className="relative flex-1 sm:w-72">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={reconSearch}
+                    onChange={(e) => {
+                      setReconSearch(e.target.value);
                       setReconPage(1);
                     }}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
-                    title="Kosongkan pencarian"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
+                    placeholder="Cari ref Tripay, merchant ref, nama..."
+                    className="w-full pl-8 pr-7 py-1.5 text-xs border border-slate-200 rounded-lg"
+                  />
+                  {reconSearch && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setReconSearch('');
+                        setReconPage(1);
+                      }}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      title="Kosongkan pencarian"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs sm:text-[13px]">
                 <thead>
                   <tr className="border-b border-slate-200 text-slate-500 text-left text-xs">
+                    <th className="py-2.5 px-3 font-medium whitespace-nowrap">Waktu Transaksi</th>
                     <th className="py-2.5 px-3 font-medium whitespace-nowrap">Reference / Merchant Ref</th>
                     <th className="py-2.5 px-3 font-medium whitespace-nowrap">Pelanggan Tripay</th>
                     <th className="py-2.5 px-3 font-medium whitespace-nowrap">Tagihan Terkait</th>
@@ -1058,13 +1146,21 @@ export default function TripayAndReconciliationView({
                 <tbody className="divide-y divide-slate-100">
                   {pagedReconTx.length === 0 ? (
                     <tr>
-                      <td colSpan={canReconcile ? 7 : 6} className="py-8 text-center text-slate-400">
+                      <td colSpan={canReconcile ? 8 : 7} className="py-8 text-center text-slate-400">
                         Tidak ada transaksi pada kategori {RECON_LABELS[reconFilter] || reconFilter}.
                       </td>
                     </tr>
                   ) : (
                     pagedReconTx.map((t: any) => (
                       <tr key={t.id}>
+                        <td className="py-2.5 px-3 whitespace-nowrap text-xs">
+                          <div className="font-mono text-slate-800 tabular-nums">
+                            {formatDateTimeID(t.paid_time || t.created_time || t.created_at)}
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {t.paid_time ? 'Waktu Bayar' : 'Waktu Dibuat'}
+                          </div>
+                        </td>
                         <td className="py-2.5 px-3 whitespace-nowrap">
                           <div className="font-mono font-medium text-slate-900">{t.reference}</div>
                           <div className="font-mono text-xs text-slate-500">{t.merchant_ref || '-'}</div>
@@ -1106,8 +1202,9 @@ export default function TripayAndReconciliationView({
                         {canReconcile && (
                           <td className="py-2.5 px-3 text-right whitespace-nowrap">
                             {!t.journal_id && t.status === 'PAID' ? (
-                              <div className="flex items-center justify-end gap-2">
+                              <div className="inline-flex items-center justify-end gap-1.5">
                                 <button
+                                  type="button"
                                   onClick={() => {
                                     setConfirmTx(t);
                                     setConfirmInvoiceIds(t.matched_invoice_id ? [Number(t.matched_invoice_id)] : []);
@@ -1115,16 +1212,36 @@ export default function TripayAndReconciliationView({
                                     setConfirmInvoiceSearch('');
                                     setConfirmNotes('');
                                   }}
-                                  className="px-2.5 py-1 bg-slate-900 text-white rounded text-xs font-medium hover:bg-slate-800"
+                                  className="px-2.5 py-1 bg-slate-900 text-white rounded-md text-[11px] font-medium hover:bg-slate-800"
                                 >
-                                  Cocokkan Manual
+                                  Cocokkan
                                 </button>
-                                <button
-                                  onClick={() => handleFlagStatus(t.id, 'DUPLICATE')}
-                                  className="text-xs text-red-600 hover:underline"
-                                >
-                                  Duplikat
-                                </button>
+                                <RowActionsMenu
+                                  triggerTitle={`Tandai status ${t.reference}`}
+                                  items={[
+                                    {
+                                      key: 'verify',
+                                      label: 'Tandai Perlu Verifikasi',
+                                      icon: <ShieldAlert className="w-3.5 h-3.5" />,
+                                      tone: 'warning',
+                                      onClick: () => handleFlagStatus(t.id, 'NEEDS_VERIFICATION'),
+                                    },
+                                    {
+                                      key: 'unidentified',
+                                      label: 'Tandai Belum Teridentifikasi',
+                                      icon: <ShieldAlert className="w-3.5 h-3.5" />,
+                                      onClick: () => handleFlagStatus(t.id, 'UNIDENTIFIED'),
+                                    },
+                                    {
+                                      key: 'duplicate',
+                                      label: 'Tandai Duplikat',
+                                      icon: <Trash2 className="w-3.5 h-3.5" />,
+                                      tone: 'danger',
+                                      confirmLabel: 'Yakin tandai duplikat?',
+                                      onClick: () => handleFlagStatus(t.id, 'DUPLICATE'),
+                                    },
+                                  ]}
+                                />
                               </div>
                             ) : (
                               <span className="text-emerald-700 text-xs inline-flex items-center justify-end gap-1">
@@ -1342,7 +1459,7 @@ export default function TripayAndReconciliationView({
       {/* MODAL SETTLEMENT CLEARING TRIPAY -> BANK */}
       {showSettleModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900">Catat Settlement Dana Tripay ke Bank</h3>
             <p className="text-xs text-slate-500">
               Memindahkan saldo dari akun Clearing Tripay (1105) ke rekening Bank tujuan serta membebankan biaya penarikan ke akun beban yang dipilih.
@@ -1364,7 +1481,7 @@ export default function TripayAndReconciliationView({
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Nominal Cair Bruto (Rp)</label>
                   <input
@@ -1388,7 +1505,7 @@ export default function TripayAndReconciliationView({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Biaya Penarikan / Transfer (Rp)</label>
                   <input
@@ -1465,7 +1582,7 @@ export default function TripayAndReconciliationView({
       {/* MODAL PRATINJAU PEMBERSIHAN DATA TRIPAY DI LUAR PERIODE */}
       {prunePreview && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900">Bersihkan Data Tripay di Luar Periode</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
               Sistem akan menghapus transaksi Tripay yang berada di luar rentang{' '}

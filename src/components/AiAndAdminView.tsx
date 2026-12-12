@@ -36,6 +36,7 @@ import {
   getSessionToken,
 } from '../lib/api.ts';
 import PaginationBar from './PaginationBar.tsx';
+import RowActionsMenu from './RowActionsMenu.tsx';
 
 interface AiAndAdminViewProps {
   initialSubTab?: 'ai' | 'users' | 'audit' | 'qa';
@@ -871,7 +872,7 @@ export default function AiAndAdminView({
               <h3 className="text-sm font-semibold text-slate-900">
                 Histori Hasil Analisis Keuangan AI ({filteredAiAnalyses.length})
               </h3>
-              <div className="relative w-64">
+              <div className="relative w-full sm:w-64">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -991,7 +992,7 @@ export default function AiAndAdminView({
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-64">
+              <div className="relative w-full sm:w-64">
                 <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
@@ -1078,47 +1079,45 @@ export default function AiAndAdminView({
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         {canManageTarget ? (
-                          <div className="inline-flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingUser(u);
-                                setEditUserForm({
-                                  full_name: u.full_name,
-                                  email: u.email,
-                                  role: u.role,
-                                  password: '',
-                                });
-                              }}
-                              className="px-2.5 py-1 border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                              Edit / Sandi
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setPermModalUser(u);
-                                setPermDraft({ ...(u.permissions || {}) });
-                              }}
-                              className="px-2.5 py-1 border border-indigo-200 bg-indigo-50/70 rounded-lg text-indigo-800 hover:bg-indigo-100 inline-flex items-center gap-1"
-                            >
-                              <Shield className="w-3 h-3" />
-                              Hak Akses
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                u.is_active ? setConfirmDeactivateUser(u) : handleToggleUserActive(u)
-                              }
-                              className={`px-2.5 py-1 rounded-lg border ${
-                                u.is_active
-                                  ? 'border-rose-200 text-rose-700 hover:bg-rose-50'
-                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                              }`}
-                            >
-                              {u.is_active ? 'Nonaktifkan' : 'Aktifkan'}
-                            </button>
+                          <div className="inline-flex items-center justify-end">
+                            <RowActionsMenu
+                              triggerLabel="Kelola"
+                              triggerTitle={`Kelola akun ${u.full_name}`}
+                              items={[
+                                {
+                                  key: 'edit',
+                                  label: 'Edit Profil / Sandi',
+                                  icon: <Edit3 className="w-3.5 h-3.5" />,
+                                  onClick: () => {
+                                    setEditingUser(u);
+                                    setEditUserForm({
+                                      full_name: u.full_name,
+                                      email: u.email,
+                                      role: u.role,
+                                      password: '',
+                                    });
+                                  },
+                                },
+                                {
+                                  key: 'perms',
+                                  label: 'Atur Hak Akses',
+                                  icon: <Shield className="w-3.5 h-3.5" />,
+                                  tone: 'primary',
+                                  onClick: () => {
+                                    setPermModalUser(u);
+                                    setPermDraft({ ...(u.permissions || {}) });
+                                  },
+                                },
+                                {
+                                  key: 'toggle',
+                                  label: u.is_active ? 'Nonaktifkan Akun' : 'Aktifkan Akun',
+                                  icon: u.is_active ? <XCircle className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />,
+                                  tone: u.is_active ? 'danger' : 'success',
+                                  onClick: () =>
+                                    u.is_active ? setConfirmDeactivateUser(u) : handleToggleUserActive(u),
+                                },
+                              ]}
+                            />
                           </div>
                         ) : (
                           <span className="text-[11px] text-slate-400 italic">{lockLabel}</span>
@@ -1645,7 +1644,7 @@ export default function AiAndAdminView({
       {/* ==================== MODAL TAMBAH PENGGUNA ==================== */}
       {showUserModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900">Tambah Pengguna Baru</h3>
             <form onSubmit={handleCreateUser} className="space-y-3">
               <div>
@@ -1658,7 +1657,7 @@ export default function AiAndAdminView({
                   className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Username</label>
                   <input
@@ -1680,7 +1679,7 @@ export default function AiAndAdminView({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Role</label>
                   <select
@@ -1723,7 +1722,7 @@ export default function AiAndAdminView({
       {/* ==================== MODAL EDIT PROFIL / ROLE / RESET SANDI ==================== */}
       {editingUser && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900">Edit Pengguna @{editingUser.username}</h3>
             <form onSubmit={handleSaveEditUser} className="space-y-3">
               <div>
@@ -1846,7 +1845,7 @@ export default function AiAndAdminView({
       {/* ==================== MODAL GANTI SANDI SENDIRI ==================== */}
       {showOwnPwModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900">Ganti Kata Sandi Saya</h3>
             <form onSubmit={handleChangeOwnPassword} className="space-y-3">
               <div>
@@ -1897,7 +1896,7 @@ export default function AiAndAdminView({
       {/* ==================== MODAL KONFIRMASI NONAKTIFKAN USER ==================== */}
       {confirmDeactivateUser && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900">Nonaktifkan Akun Pengguna?</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
               Pengguna <strong>{confirmDeactivateUser.full_name} (@{confirmDeactivateUser.username})</strong> tidak akan bisa masuk ke sistem sampai diaktifkan kembali.
@@ -1937,7 +1936,7 @@ export default function AiAndAdminView({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
               <div>
                 <span className="text-slate-500 block">Pengguna</span>
                 <strong className="text-slate-900">{auditDetailItem.username}</strong>
@@ -1981,7 +1980,7 @@ export default function AiAndAdminView({
       {/* ==================== MODAL KONFIRMASI RESTORE BACKUP ==================== */}
       {restoreTarget && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4 shadow-xl">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-xl">
             <div className="flex items-start justify-between">
               <h3 className="text-base font-semibold text-slate-900">Konfirmasi Pemulihan (Restore) Database</h3>
               <button
@@ -2020,7 +2019,7 @@ export default function AiAndAdminView({
       {/* ==================== MODAL KONFIRMASI HAPUS BACKUP ==================== */}
       {deleteBackupTarget && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-6 space-y-4 shadow-xl">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-xl">
             <h3 className="text-base font-semibold text-slate-900">Hapus Snapshot Backup?</h3>
             <p className="text-xs text-slate-600 leading-relaxed">
               File <span className="font-mono font-semibold text-slate-900">{deleteBackupTarget}</span> akan dihapus permanen dari penyimpanan server.

@@ -35,6 +35,7 @@ import {
   getJakartaTodayYmd,
 } from '../lib/api.ts';
 import PaginationBar from './PaginationBar.tsx';
+import RowActionsMenu from './RowActionsMenu.tsx';
 
 interface AccountingAndReportsViewProps {
   initialSubTab?: 'coa' | 'journals' | 'reports';
@@ -1076,25 +1077,28 @@ export default function AccountingAndReportsView({
                           </td>
                           <td className="py-2 px-2">{c.is_active ? 'Aktif' : 'Nonaktif'}</td>
                           {(canManageCoa || canViewReports) && (
-                            <td className="py-2 px-2 text-right space-x-2 whitespace-nowrap">
-                              {canViewReports && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedGlCoaId(String(c.id));
-                                    setReportType('general-ledger');
-                                    setSubTab('reports');
-                                  }}
-                                  className="text-sky-700 hover:underline font-medium"
-                                  title={`Lihat Buku Besar akun ${c.code}`}
-                                >
-                                  Buku Besar
-                                </button>
-                              )}
-                              {canManageCoa && (
-                                <>
-                                  <button
-                                    onClick={() => {
+                            <td className="py-2 px-2 text-right whitespace-nowrap">
+                              <RowActionsMenu
+                                triggerTitle={`Aksi akun ${c.code}`}
+                                items={[
+                                  {
+                                    key: 'gl',
+                                    label: 'Lihat Buku Besar',
+                                    icon: <BookOpen className="w-3.5 h-3.5" />,
+                                    tone: 'primary',
+                                    hidden: !canViewReports,
+                                    onClick: () => {
+                                      setSelectedGlCoaId(String(c.id));
+                                      setReportType('general-ledger');
+                                      setSubTab('reports');
+                                    },
+                                  },
+                                  {
+                                    key: 'edit',
+                                    label: 'Ubah Akun COA',
+                                    icon: <Settings2 className="w-3.5 h-3.5" />,
+                                    hidden: !canManageCoa,
+                                    onClick: () => {
                                       setEditingCoa(c);
                                       setCoaForm({
                                         code: c.code,
@@ -1106,16 +1110,17 @@ export default function AccountingAndReportsView({
                                         opening_balance: String(c.opening_balance || 0),
                                       });
                                       setShowCoaModal(true);
-                                    }}
-                                    className="text-slate-700 hover:underline"
-                                  >
-                                    Ubah
-                                  </button>
-                                  <button onClick={() => handleToggleCoaActive(c)} className="text-amber-700 hover:underline">
-                                    {c.is_active ? 'Nonaktifkan' : 'Aktifkan'}
-                                  </button>
-                                </>
-                              )}
+                                    },
+                                  },
+                                  {
+                                    key: 'toggle',
+                                    label: c.is_active ? 'Nonaktifkan Akun' : 'Aktifkan Akun',
+                                    tone: c.is_active ? 'warning' : 'success',
+                                    hidden: !canManageCoa,
+                                    onClick: () => handleToggleCoaActive(c),
+                                  },
+                                ]}
+                              />
                             </td>
                           )}
                         </tr>
@@ -1831,35 +1836,53 @@ export default function AccountingAndReportsView({
       {subTab === 'reports' && (
         <div className="space-y-4">
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 no-print">
-            {/* Grouped report tabs */}
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mr-1">
-                  Akuntansi Inti:
-                </span>
-                {CORE_REPORTS.map(([key, label]) => (
-                  <button
-                    key={key}
-                    onClick={() => setReportType(key)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                      reportType === key
-                        ? 'bg-slate-900 text-white border-slate-900'
-                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+            {/* Pemilih 12 Laporan Keuangan (Dropdown Terkelompok + Akses Cepat Inti) */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                <label
+                  htmlFor="report-type-select"
+                  className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap"
+                >
+                  Jenis Laporan:
+                </label>
+                <select
+                  id="report-type-select"
+                  value={reportType}
+                  onChange={(e) => setReportType(e.target.value as ReportType)}
+                  className="w-full sm:w-80 px-3 py-2 text-xs font-medium border border-slate-300 rounded-lg bg-slate-50 focus:bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-900/20"
+                >
+                  <optgroup label="Akuntansi Inti (1–6)">
+                    {CORE_REPORTS.map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </optgroup>
+                  <optgroup label="Operasional ISP & Pembayaran (7–12)">
+                    {ISP_REPORTS.map(([key, label]) => (
+                      <option key={key} value={key}>
+                        {label}
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
               </div>
+
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mr-1">
-                  Operasional ISP:
-                </span>
-                {ISP_REPORTS.map(([key, label]) => (
+                <span className="text-[11px] text-slate-400 mr-0.5 hidden sm:inline">Akses Cepat:</span>
+                {(
+                  [
+                    ['income-statement', 'Laba Rugi'],
+                    ['balance-sheet', 'Neraca'],
+                    ['cash-flow', 'Arus Kas'],
+                    ['receivables', 'Piutang'],
+                  ] as Array<[ReportType, string]>
+                ).map(([key, label]) => (
                   <button
                     key={key}
+                    type="button"
                     onClick={() => setReportType(key)}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                    className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
                       reportType === key
                         ? 'bg-slate-900 text-white border-slate-900'
                         : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
@@ -1874,7 +1897,7 @@ export default function AccountingAndReportsView({
             <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-slate-100">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 {reportType !== 'receivables' && reportType !== 'fixed-assets' && (
-                  <div className="flex items-center gap-1 mr-1">
+                  <div className="flex flex-wrap items-center gap-1 mr-1">
                     <button
                       type="button"
                       onClick={() => applyPreset('this-month')}
@@ -2036,13 +2059,13 @@ export default function AccountingAndReportsView({
           </div>
 
           {/* REPORT CANVAS */}
-          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-            <div className="border-b border-slate-200 pb-4 flex items-center justify-between">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-5">
+            <div className="border-b border-slate-200 pb-4 flex flex-wrap items-start justify-between gap-2">
               <div>
                 <div className="text-xs text-slate-500">Sistem Akuntansi Double-Entry ISP</div>
                 <h3 className="text-lg font-semibold text-slate-900 mt-0.5">{REPORT_TITLES[reportType]}</h3>
               </div>
-              <div className="text-xs text-slate-500 text-right tabular-nums">
+              <div className="text-xs text-slate-500 sm:text-right tabular-nums">
                 {reportType === 'balance-sheet'
                   ? `Per Tanggal: ${formatDateID(endDate)}`
                   : reportType === 'receivables' || reportType === 'fixed-assets'
@@ -2920,10 +2943,10 @@ export default function AccountingAndReportsView({
       {/* MODAL COA */}
       {showCoaModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900">{editingCoa ? 'Ubah Akun COA' : 'Tambah Akun COA'}</h3>
             <form onSubmit={handleSaveCoa} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Kode Akun</label>
                   <input
@@ -2967,7 +2990,7 @@ export default function AccountingAndReportsView({
                   className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Sub Kelompok</label>
                   <input
@@ -3003,10 +3026,10 @@ export default function AccountingAndReportsView({
       {/* MODAL JURNAL MANUAL */}
       {showJrnModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-3xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-3xl p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
             <h3 className="text-base font-semibold text-slate-900">Buat Jurnal Manual (Double-Entry)</h3>
             <form onSubmit={handleCreateManualJournal} className="space-y-3">
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Tanggal</label>
                   <input
@@ -3042,7 +3065,10 @@ export default function AccountingAndReportsView({
 
               <div className="space-y-2 pt-2">
                 {jrnForm.lines.map((line, idx) => (
-                  <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                  <div
+                    key={idx}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center p-2.5 sm:p-0 bg-slate-50 sm:bg-transparent border border-slate-200 sm:border-0 rounded-lg sm:rounded-none"
+                  >
                     <select
                       required
                       value={line.coa_id}
@@ -3051,7 +3077,7 @@ export default function AccountingAndReportsView({
                         next[idx].coa_id = e.target.value;
                         setJrnForm({ ...jrnForm, lines: next });
                       }}
-                      className="col-span-4 px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                      className="sm:col-span-4 w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
                     >
                       <option value="">Pilih Akun...</option>
                       {coaList
@@ -3071,7 +3097,7 @@ export default function AccountingAndReportsView({
                         next[idx].description = e.target.value;
                         setJrnForm({ ...jrnForm, lines: next });
                       }}
-                      className="col-span-3 px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                      className="sm:col-span-3 w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
                     />
                     <input
                       type="number"
@@ -3084,7 +3110,7 @@ export default function AccountingAndReportsView({
                         if (Number(e.target.value) > 0) next[idx].credit = '';
                         setJrnForm({ ...jrnForm, lines: next });
                       }}
-                      className="col-span-2 px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg text-right font-mono"
+                      className="sm:col-span-2 w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-right font-mono"
                     />
                     <input
                       type="number"
@@ -3097,7 +3123,7 @@ export default function AccountingAndReportsView({
                         if (Number(e.target.value) > 0) next[idx].debit = '';
                         setJrnForm({ ...jrnForm, lines: next });
                       }}
-                      className="col-span-2 px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg text-right font-mono"
+                      className="sm:col-span-2 w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-right font-mono"
                     />
                     {jrnForm.lines.length > 2 && (
                       <button
@@ -3105,7 +3131,8 @@ export default function AccountingAndReportsView({
                         onClick={() =>
                           setJrnForm({ ...jrnForm, lines: jrnForm.lines.filter((_, i) => i !== idx) })
                         }
-                        className="col-span-1 text-red-600 flex justify-center"
+                        className="sm:col-span-1 text-red-600 flex justify-end sm:justify-center py-1"
+                        title="Hapus baris"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -3127,7 +3154,7 @@ export default function AccountingAndReportsView({
               </div>
 
               <div
-                className={`p-3 rounded-lg border text-xs flex justify-between font-mono ${
+                className={`p-3 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 font-mono ${
                   jrnBalanced ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-amber-50 border-amber-200 text-amber-800'
                 }`}
               >
@@ -3156,10 +3183,10 @@ export default function AccountingAndReportsView({
       {/* MODAL TAMBAH METODE PEMBAYARAN */}
       {showPmModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900">Tambah Metode Pembayaran Baru</h3>
             <form onSubmit={handleCreatePaymentMethod} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Kode Unik</label>
                   <input

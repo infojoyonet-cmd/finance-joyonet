@@ -9,7 +9,6 @@ import {
   Eye,
   HardDrive,
   Plus,
-  Printer,
   Receipt,
   Search,
   Tags,
@@ -30,7 +29,7 @@ import {
 } from '../lib/api.ts';
 import PaginationBar from './PaginationBar.tsx';
 import ProofPreviewModal, { ProofPreviewTarget } from './ProofPreviewModal.tsx';
-import ReceiptModal, { ReceiptData } from './ReceiptModal.tsx';
+import RowActionsMenu from './RowActionsMenu.tsx';
 import SearchableCustomerSelect from './SearchableCustomerSelect.tsx';
 
 interface ManualPaymentsAndExpensesViewProps {
@@ -80,6 +79,7 @@ export default function ManualPaymentsAndExpensesView({
   const [manualPayments, setManualPayments] = useState<any[]>([]);
   const [pendingManualRows, setPendingManualRows] = useState<any[]>([]);
   const [mpSearch, setMpSearch] = useState('');
+  const [mpPeriodFilter, setMpPeriodFilter] = useState('ALL');
   const [mpMethodFilter, setMpMethodFilter] = useState('ALL');
   const [mpStatusFilter, setMpStatusFilter] = useState(userRole === 'KASIR' ? 'ALL' : 'MENUNGGU_VERIFIKASI');
   const [mpPage, setMpPage] = useState(1);
@@ -185,9 +185,8 @@ export default function ManualPaymentsAndExpensesView({
     description: '',
   });
 
-  // Shared preview & receipt modals
+  // Shared preview modal
   const [proofModal, setProofModal] = useState<ProofPreviewTarget | null>(null);
-  const [receiptModal, setReceiptModal] = useState<ReceiptData | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
@@ -202,7 +201,6 @@ export default function ManualPaymentsAndExpensesView({
       setEditAssetTarget(null);
       setDisposeAssetTarget(null);
       setProofModal(null);
-      setReceiptModal(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -215,6 +213,7 @@ export default function ManualPaymentsAndExpensesView({
   const loadAll = async () => {
     try {
       const mpQs = new URLSearchParams();
+      if (mpPeriodFilter !== 'ALL') mpQs.set('period', mpPeriodFilter);
       if (mpMethodFilter !== 'ALL') mpQs.set('methodCode', mpMethodFilter);
       if (mpStatusFilter !== 'ALL') mpQs.set('status', mpStatusFilter);
       if (mpSearch) mpQs.set('search', mpSearch);
@@ -249,7 +248,7 @@ export default function ManualPaymentsAndExpensesView({
   useEffect(() => {
     setMpPage(1);
     loadAll();
-  }, [mpMethodFilter, mpStatusFilter, mpSearch]);
+  }, [mpPeriodFilter, mpMethodFilter, mpStatusFilter, mpSearch]);
 
   const cashBankCoa = useMemo(() => coaList.filter((c) => c.code.startsWith('110') && c.is_active), [coaList]);
   const payableCoa = useMemo(
@@ -1039,6 +1038,24 @@ export default function ManualPaymentsAndExpensesView({
                   className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
+              <div className="flex items-center gap-1">
+                <input
+                  type="month"
+                  value={mpPeriodFilter === 'ALL' ? '' : mpPeriodFilter}
+                  onChange={(e) => setMpPeriodFilter(e.target.value || 'ALL')}
+                  className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-slate-700"
+                  title="Filter bulan tagihan / pembayaran"
+                />
+                {mpPeriodFilter !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setMpPeriodFilter('ALL')}
+                    className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50 text-slate-600 hover:bg-slate-100 whitespace-nowrap"
+                  >
+                    Semua Bulan
+                  </button>
+                )}
+              </div>
               <select
                 value={mpMethodFilter}
                 onChange={(e) => setMpMethodFilter(e.target.value)}
@@ -1129,8 +1146,46 @@ export default function ManualPaymentsAndExpensesView({
                         </span>
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {mp.proof_data_url && (
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {canVerifyManual && mp.verification_status === 'MENUNGGU_VERIFIKASI' ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={verifyingMpId === mp.id}
+                                onClick={() => handleVerifyManualPayment(mp.id, true)}
+                                className="px-2.5 py-1 bg-emerald-700 text-white rounded-md text-[11px] font-medium hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
+                              >
+                                <Check className="w-3 h-3" />
+                                Sah
+                              </button>
+                              <RowActionsMenu
+                                triggerTitle={`Aksi ${mp.payment_number}`}
+                                items={[
+                                  {
+                                    key: 'proof',
+                                    label: 'Lihat Bukti Transfer',
+                                    icon: <Eye className="w-3.5 h-3.5" />,
+                                    hidden: !mp.proof_data_url,
+                                    onClick: () =>
+                                      setProofModal({
+                                        title: `Bukti Pembayaran ${mp.payment_number}`,
+                                        subtitle: `${mp.customer_name} · ${mp.payment_method_name} · ${formatRp(mp.amount)}`,
+                                        dataUrl: mp.proof_data_url,
+                                      }),
+                                  },
+                                  {
+                                    key: 'reject',
+                                    label: 'Tolak Pembayaran',
+                                    icon: <X className="w-3.5 h-3.5" />,
+                                    tone: 'danger',
+                                    disabled: verifyingMpId === mp.id,
+                                    confirmLabel: 'Yakin tolak pembayaran?',
+                                    onClick: () => handleVerifyManualPayment(mp.id, false),
+                                  },
+                                ]}
+                              />
+                            </>
+                          ) : mp.proof_data_url ? (
                             <button
                               type="button"
                               onClick={() =>
@@ -1140,64 +1195,16 @@ export default function ManualPaymentsAndExpensesView({
                                   dataUrl: mp.proof_data_url,
                                 })
                               }
-                              className="px-2 py-1 text-[11px] font-medium border border-slate-200 rounded text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1"
+                              className="px-2 py-1 text-[11px] font-medium border border-slate-200 rounded-md text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1"
                             >
                               <Eye className="w-3 h-3" />
                               Bukti
                             </button>
-                          )}
-                          {mp.verification_status === 'TERVERIFIKASI' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setReceiptModal({
-                                  source: 'MANUAL',
-                                  receiptNumber: mp.payment_number,
-                                  paidAt: mp.payment_date,
-                                  customerName: mp.customer_name,
-                                  customerCode:
-                                    mp.customer_code && !String(mp.customer_code).startsWith('AUTO-')
-                                      ? mp.customer_code
-                                      : '',
-                                  invoiceNumbers: mp.invoice_summary || mp.invoice_number || '-',
-                                  methodName: mp.payment_method_name,
-                                  grossAmount: Number(mp.amount || 0),
-                                  netAmount: Number(mp.amount || 0),
-                                  verifiedBy: mp.verified_by_name || mp.received_by_name,
-                                  reference: mp.reference_number,
-                                  notes: mp.notes,
-                                })
-                              }
-                              className="px-2 py-1 text-[11px] font-medium border border-slate-200 rounded text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1"
-                            >
-                              <Printer className="w-3 h-3" />
-                              Kuitansi
-                            </button>
-                          )}
-                          {canVerifyManual && mp.verification_status === 'MENUNGGU_VERIFIKASI' ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={verifyingMpId === mp.id}
-                                onClick={() => handleVerifyManualPayment(mp.id, true)}
-                                className="px-2.5 py-1 bg-emerald-700 text-white rounded text-xs font-medium hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
-                              >
-                                <Check className="w-3 h-3" />
-                                Sah
-                              </button>
-                              <button
-                                type="button"
-                                disabled={verifyingMpId === mp.id}
-                                onClick={() => handleVerifyManualPayment(mp.id, false)}
-                                className="px-2.5 py-1 bg-red-50 text-red-700 border border-red-200 rounded text-xs font-medium hover:bg-red-100 disabled:opacity-50 inline-flex items-center gap-1"
-                              >
-                                <X className="w-3 h-3" />
-                                Tolak
-                              </button>
-                            </>
                           ) : mp.journal_id ? (
                             <span className="text-slate-400 font-mono text-[11px]">#{mp.journal_id}</span>
-                          ) : null}
+                          ) : (
+                            <span className="text-slate-300">-</span>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1402,7 +1409,7 @@ export default function ManualPaymentsAndExpensesView({
                           {formatRp(e.amount)}
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                          <div className="flex items-center justify-end gap-1.5">
+                          <div className="inline-flex items-center justify-end gap-1.5">
                             {isUnpaidBill && (
                               <button
                                 type="button"
@@ -1415,51 +1422,49 @@ export default function ManualPaymentsAndExpensesView({
                                     notes: '',
                                   });
                                 }}
-                                className="px-2 py-1 text-[11px] font-medium bg-emerald-700 text-white rounded hover:bg-emerald-800 inline-flex items-center gap-1"
+                                className="px-2 py-1 text-[11px] font-medium bg-emerald-700 text-white rounded-md hover:bg-emerald-800 inline-flex items-center gap-1"
                               >
                                 <Check className="w-3 h-3" />
                                 Bayar
                               </button>
                             )}
-                            {e.proof_data_url && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setProofModal({
-                                    title: `Nota Pengeluaran ${e.expense_number}`,
-                                    subtitle: `${e.category_name} · ${formatRp(e.amount)}`,
-                                    dataUrl: e.proof_data_url,
-                                  })
-                                }
-                                className="px-2 py-1 text-[11px] border border-slate-200 rounded text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1"
-                              >
-                                <Eye className="w-3 h-3" />
-                                Nota
-                              </button>
-                            )}
-                            {!isCancelled && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => duplicateExpenseToModal(e)}
-                                  title="Salin sebagai pengeluaran bulan baru"
-                                  className="px-2 py-1 text-[11px] border border-slate-200 rounded text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1"
-                                >
-                                  <Copy className="w-3 h-3" />
-                                  Salin
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => {
+                            <RowActionsMenu
+                              triggerTitle={`Aksi pengeluaran ${e.expense_number}`}
+                              items={[
+                                {
+                                  key: 'proof',
+                                  label: 'Lihat Nota / Bukti',
+                                  icon: <Eye className="w-3.5 h-3.5" />,
+                                  hidden: !e.proof_data_url,
+                                  onClick: () =>
+                                    setProofModal({
+                                      title: `Nota Pengeluaran ${e.expense_number}`,
+                                      subtitle: `${e.category_name} · ${formatRp(e.amount)}`,
+                                      dataUrl: e.proof_data_url,
+                                    }),
+                                },
+                                {
+                                  key: 'copy',
+                                  label: 'Salin ke Bulan Baru',
+                                  icon: <Copy className="w-3.5 h-3.5" />,
+                                  hidden: isCancelled,
+                                  onClick: () => duplicateExpenseToModal(e),
+                                },
+                                {
+                                  key: 'cancel',
+                                  label: 'Batalkan Pengeluaran',
+                                  icon: <Ban className="w-3.5 h-3.5" />,
+                                  tone: 'danger',
+                                  hidden: isCancelled,
+                                  onClick: () => {
                                     setCancelExpTarget(e);
                                     setCancelReason('');
-                                  }}
-                                  className="px-2 py-1 text-[11px] text-red-700 border border-red-200 bg-red-50 rounded hover:bg-red-100 inline-flex items-center gap-1"
-                                >
-                                  <Ban className="w-3 h-3" />
-                                  Batal
-                                </button>
-                              </>
+                                  },
+                                },
+                              ]}
+                            />
+                            {!isUnpaidBill && !e.proof_data_url && isCancelled && (
+                              <span className="text-slate-300">-</span>
                             )}
                           </div>
                         </td>
@@ -1538,7 +1543,7 @@ export default function ManualPaymentsAndExpensesView({
                     ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Nominal (Rp)</label>
                   <input
@@ -1769,40 +1774,42 @@ export default function ManualPaymentsAndExpensesView({
                           {isDisposed ? formatRp(0) : formatRp(bookValue)}
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                          {!isDisposed && (
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditAssetTarget(fa);
-                                  setEditAssetForm({
-                                    name: fa.name,
-                                    useful_life_months: String(fa.useful_life_months),
-                                    salvage_value: String(fa.salvage_value || 0),
-                                  });
-                                }}
-                                className="px-2 py-1 text-[11px] border border-slate-200 rounded text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1"
-                              >
-                                <Edit3 className="w-3 h-3" />
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setDisposeAssetTarget(fa);
-                                  setDisposeAssetForm({
-                                    disposal_date: getJakartaTodayYmd(),
-                                    sale_amount: '0',
-                                    cash_coa_id: cashBankCoa[0] ? String(cashBankCoa[0].id) : '',
-                                    reason: '',
-                                  });
-                                }}
-                                className="px-2 py-1 text-[11px] text-red-700 border border-red-200 bg-red-50 rounded hover:bg-red-100 inline-flex items-center gap-1"
-                              >
-                                <Trash2 className="w-3 h-3" />
-                                Lepas
-                              </button>
-                            </div>
+                          {!isDisposed ? (
+                            <RowActionsMenu
+                              triggerTitle={`Aksi aset ${fa.asset_code}`}
+                              items={[
+                                {
+                                  key: 'edit',
+                                  label: 'Edit Aset Tetap',
+                                  icon: <Edit3 className="w-3.5 h-3.5" />,
+                                  onClick: () => {
+                                    setEditAssetTarget(fa);
+                                    setEditAssetForm({
+                                      name: fa.name,
+                                      useful_life_months: String(fa.useful_life_months),
+                                      salvage_value: String(fa.salvage_value || 0),
+                                    });
+                                  },
+                                },
+                                {
+                                  key: 'dispose',
+                                  label: 'Lepas / Hapus Buku',
+                                  icon: <Trash2 className="w-3.5 h-3.5" />,
+                                  tone: 'danger',
+                                  onClick: () => {
+                                    setDisposeAssetTarget(fa);
+                                    setDisposeAssetForm({
+                                      disposal_date: getJakartaTodayYmd(),
+                                      sale_amount: '0',
+                                      cash_coa_id: cashBankCoa[0] ? String(cashBankCoa[0].id) : '',
+                                      reason: '',
+                                    });
+                                  },
+                                },
+                              ]}
+                            />
+                          ) : (
+                            <span className="text-slate-300">-</span>
                           )}
                         </td>
                       </tr>
@@ -1818,7 +1825,7 @@ export default function ManualPaymentsAndExpensesView({
       {/* MODAL PEMBAYARAN MANUAL (MULTI-INVOICE) */}
       {showMpModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
             <h3 className="text-base font-semibold text-slate-900">Catat Pembayaran Manual</h3>
             <form onSubmit={handleCreateManualPayment} className="space-y-3">
               <div>
@@ -1878,7 +1885,7 @@ export default function ManualPaymentsAndExpensesView({
                   </div>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Metode Pembayaran</label>
                   <select
@@ -1908,7 +1915,7 @@ export default function ManualPaymentsAndExpensesView({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Nominal Diterima (Rp)</label>
                   <input
@@ -1980,7 +1987,7 @@ export default function ManualPaymentsAndExpensesView({
       {/* MODAL PENGELUARAN / TAGIHAN VENDOR */}
       {showExpModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
             <h3 className="text-base font-semibold text-slate-900">Catat Pengeluaran / Pembelian Aset / Tagihan Vendor</h3>
             <form onSubmit={handleCreateExpense} className="space-y-3">
               {/* Payment mode switch */}
@@ -2005,7 +2012,7 @@ export default function ManualPaymentsAndExpensesView({
                 </button>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Kategori</label>
                   <select
@@ -2085,7 +2092,7 @@ export default function ManualPaymentsAndExpensesView({
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Deskripsi Pengeluaran</label>
                   <input
@@ -2109,7 +2116,7 @@ export default function ManualPaymentsAndExpensesView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Nominal (Rp)</label>
                   <input
@@ -2185,7 +2192,7 @@ export default function ManualPaymentsAndExpensesView({
               </label>
 
               {expForm.is_fixed_asset && (
-                <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Umur Manfaat (Bulan)</label>
                     <input
@@ -2245,7 +2252,7 @@ export default function ManualPaymentsAndExpensesView({
       {/* MODAL PELUNASAN HUTANG VENDOR */}
       {payBillTarget && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4 shadow-xl">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-xl">
             <h3 className="text-base font-semibold text-slate-900">Pelunasan Hutang Vendor</h3>
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1">
               <div className="font-mono font-semibold text-slate-900">{payBillTarget.expense_number}</div>
@@ -2271,7 +2278,7 @@ export default function ManualPaymentsAndExpensesView({
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Tanggal Bayar</label>
                   <input
@@ -2445,28 +2452,31 @@ export default function ManualPaymentsAndExpensesView({
                       </td>
                       <td className="py-2 px-3 text-slate-600">{c.is_fixed_asset ? 'Aset Tetap' : 'Beban'}</td>
                       <td className="py-2 px-3">{c.is_active ? 'Aktif' : 'Nonaktif'}</td>
-                      <td className="py-2 px-3 text-right space-x-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingCat(c);
-                            setCatForm({
-                              name: c.name,
-                              is_fixed_asset: Boolean(c.is_fixed_asset),
-                              default_coa_id: String(c.default_coa_id),
-                            });
-                          }}
-                          className="text-sky-700 hover:underline font-medium"
-                        >
-                          Ubah
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleToggleCategoryActive(c)}
-                          className="text-amber-700 hover:underline font-medium"
-                        >
-                          {c.is_active ? 'Nonaktifkan' : 'Aktifkan'}
-                        </button>
+                      <td className="py-2 px-3 text-right whitespace-nowrap">
+                        <RowActionsMenu
+                          triggerTitle={`Aksi kategori ${c.name}`}
+                          items={[
+                            {
+                              key: 'edit',
+                              label: 'Ubah Kategori',
+                              icon: <Edit3 className="w-3.5 h-3.5" />,
+                              onClick: () => {
+                                setEditingCat(c);
+                                setCatForm({
+                                  name: c.name,
+                                  is_fixed_asset: Boolean(c.is_fixed_asset),
+                                  default_coa_id: String(c.default_coa_id),
+                                });
+                              },
+                            },
+                            {
+                              key: 'toggle',
+                              label: c.is_active ? 'Nonaktifkan' : 'Aktifkan',
+                              tone: c.is_active ? 'warning' : 'success',
+                              onClick: () => handleToggleCategoryActive(c),
+                            },
+                          ]}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -2480,7 +2490,7 @@ export default function ManualPaymentsAndExpensesView({
       {/* MODAL INPUT ASET TETAP LAMA (SALDO AWAL) */}
       {showOpeningAssetModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900">Daftarkan Aset Tetap Lama (Saldo Awal)</h3>
             <p className="text-xs text-slate-500">
               Mencatat perangkat/aset yang sudah dimiliki sebelumnya tanpa memotong saldo kas saat ini (lawan akun Modal Pemilik).
@@ -2497,7 +2507,7 @@ export default function ManualPaymentsAndExpensesView({
                   className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Akun COA Aset</label>
                   <select
@@ -2524,7 +2534,7 @@ export default function ManualPaymentsAndExpensesView({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Harga Perolehan (Rp)</label>
                   <input
@@ -2549,7 +2559,7 @@ export default function ManualPaymentsAndExpensesView({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Umur Manfaat (Bulan)</label>
                   <input
@@ -2592,7 +2602,7 @@ export default function ManualPaymentsAndExpensesView({
       {/* MODAL EDIT ASET TETAP */}
       {editAssetTarget && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900">Ubah Parameter Aset {editAssetTarget.asset_code}</h3>
             <form onSubmit={handleUpdateAsset} className="space-y-3">
               <div>
@@ -2605,7 +2615,7 @@ export default function ManualPaymentsAndExpensesView({
                   className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Umur Manfaat (Bulan)</label>
                   <input
@@ -2648,7 +2658,7 @@ export default function ManualPaymentsAndExpensesView({
       {/* MODAL PELEPASAN / HAPUS BUKU ASET TETAP */}
       {disposeAssetTarget && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4 shadow-xl">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4 shadow-xl">
             <h3 className="text-base font-semibold text-slate-900">Pelepasan / Hapus Buku Aset</h3>
             <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs space-y-1">
               <div className="font-semibold text-slate-900">
@@ -2668,7 +2678,7 @@ export default function ManualPaymentsAndExpensesView({
               </div>
             </div>
             <form onSubmit={handleDisposeAsset} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Tanggal Pelepasan</label>
                   <input
@@ -2736,7 +2746,6 @@ export default function ManualPaymentsAndExpensesView({
       )}
 
       <ProofPreviewModal proof={proofModal} onClose={() => setProofModal(null)} />
-      <ReceiptModal receipt={receiptModal} appearance={appearance} onClose={() => setReceiptModal(null)} />
     </div>
   );
 }
