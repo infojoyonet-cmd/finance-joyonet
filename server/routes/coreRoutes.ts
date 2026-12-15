@@ -703,6 +703,7 @@ coreRouter.get('/customer-groups/:id/detail', requireAuth, (req, res) => {
   const activePayouts = feePayouts.filter((p) => p.expense_status === 'TERCATAT');
   const paidFeeCustomerCount = activePayouts.reduce((s, p) => s + Number(p.paid_customer_count || 0), 0);
   const paidFeeAmount = roundMoney(activePayouts.reduce((s, p) => s + Number(p.total_fee_amount || 0), 0));
+  const paidAdminFeeAmount = roundMoney(activePayouts.reduce((s, p) => s + Number(p.admin_fee || 0), 0));
 
   const totalBilled = roundMoney(invoices.reduce((s, r) => s + Number(r.amount || 0), 0));
   const totalPaid = roundMoney(invoices.reduce((s, r) => s + Number(r.paid_amount || 0), 0));
@@ -736,9 +737,10 @@ coreRouter.get('/customer-groups/:id/detail', requireAuth, (req, res) => {
     unpaid_invoice_count: invoices.filter((r) => r.status !== 'Lunas').length,
     fee_per_paid_customer: feePerCust,
     total_fee: totalFee,
-    net_revenue_after_fee: roundMoney(totalPaid - totalFee),
+    net_revenue_after_fee: roundMoney(totalPaid - totalFee - paidAdminFeeAmount),
     paid_fee_customer_count: paidFeeCustomerCount,
     paid_fee_amount: paidFeeAmount,
+    paid_admin_fee_amount: paidAdminFeeAmount,
     remaining_fee_customer_count: remainingFeeCustomerCount,
     remaining_fee_amount: remainingFeeAmount,
     fee_status: feeStatus,
@@ -909,7 +911,18 @@ coreRouter.post('/customer-groups/:id/pay-fee', requireAuth, requirePermission('
         throw new Error('Total pembayaran fee harus lebih dari Rp0.');
       }
 
+      const adminFee =
+        body.admin_fee !== undefined && body.admin_fee !== ''
+          ? roundMoney(Number(body.admin_fee))
+          : 0;
+      if (!Number.isFinite(adminFee) || adminFee < 0) {
+        throw new Error('Nominal admin transfer tidak boleh bernilai negatif.');
+      }
+
+      const totalDisbursed = roundMoney(totalFeeAmount + adminFee);
+
       const feeCoa = getCoaByCode(db, '5110');
+      const adminCoa = adminFee > 0 ? getCoaByCode(db, '5109') : null;
       const feeCategory = db
         .prepare(`SELECT id FROM expense_categories WHERE name = 'Fee Izin Kelompok Pelanggan' LIMIT 1`)
         .get() as { id: number } | undefined;
@@ -924,8 +937,34 @@ coreRouter.post('/customer-groups/:id/pay-fee', requireAuth, requirePermission('
         expNumber = `${expNumber}-${Math.floor(10 + Math.random() * 89)}`;
       }
 
-      const vendorName = recipientName || `Pengurus ${group.name}`;
-      const descText = `Fee Izin Kelompok ${group.name} (${billingPeriod}) · ${targetCount} pel. x Rp${feePerCust.toLocaleString('id-ID')}${notes ? ` — ${notes}` : ''}`;
+      const vendorName = recipientName || `Ketua ${group.name}`;
+      const adminLabel = adminFee > 0 ? ` + Admin Transfer Rp${adminFee.toLocaleString('id-ID')}` : '';
+      const descText = `Fee Izin ${group.name} (${billingPeriod}) · ${targetCount} pel. x Rp${feePerCust.toLocaleString('id-ID')}${adminLabel}${notes ? ` — ${notes}` : ''}`;
+
+      const journalLines = [
+        {
+          coaId: feeCoa.id,
+          debit: totalFeeAmount,
+          credit: 0,
+          description: `Beban Fee Izin ${group.name} (${billingPeriod})`,
+        },
+        ...(adminFee > 0 && adminCoa
+          ? [
+              {
+                coaId: adminCoa.id,
+                debit: adminFee,
+                credit: 0,
+                description: `Admin transfer pembayaran fee ${group.name} (${billingPeriod})`,
+              },
+            ]
+          : []),
+        {
+          coaId: sourceCoa.id,
+          debit: 0,
+          credit: totalDisbursed,
+          description: `Pembayaran fee ${group.name}${adminFee > 0 ? ' + admin transfer' : ''} via ${sourceCoa.name}`,
+        },
+      ];
 
       const journalId = createJournal(db, {
         journalDate: paymentDate,
@@ -935,20 +974,7 @@ coreRouter.post('/customer-groups/:id/pay-fee', requireAuth, requirePermission('
         createdBy: req.user!.id,
         approvedBy: req.user!.id,
         prefix: 'FEE',
-        lines: [
-          {
-            coaId: feeCoa.id,
-            debit: totalFeeAmount,
-            credit: 0,
-            description: `Beban Fee Izin Kelompok ${group.name} (${billingPeriod})`,
-          },
-          {
-            coaId: sourceCoa.id,
-            debit: 0,
-            credit: totalFeeAmount,
-            description: `Pembayaran fee izin ${group.name} via ${sourceCoa.name}`,
-          },
-        ],
+        lines: journalLines,
       });
 
       const expInfo = db
@@ -963,7 +989,7 @@ coreRouter.post('/customer-groups/:id/pay-fee', requireAuth, requirePermission('
           expNumber,
           feeCategory.id,
           descText,
-          totalFeeAmount,
+          totalDisbursed,
           paymentDate,
           accPeriod,
           sourceCoa.id,
@@ -980,9 +1006,9 @@ coreRouter.post('/customer-groups/:id/pay-fee', requireAuth, requirePermission('
       const payoutInfo = db
         .prepare(
           `INSERT INTO customer_group_fee_payouts (
-            group_id, billing_period, paid_customer_count, fee_per_customer, total_fee_amount,
+            group_id, billing_period, paid_customer_count, fee_per_customer, total_fee_amount, admin_fee,
             payment_date, source_coa_id, expense_id, journal_id, recipient_name, notes, created_by
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           groupId,
@@ -990,6 +1016,7 @@ coreRouter.post('/customer-groups/:id/pay-fee', requireAuth, requirePermission('
           targetCount,
           feePerCust,
           totalFeeAmount,
+          adminFee,
           paymentDate,
           sourceCoa.id,
           expenseId,
@@ -1005,7 +1032,7 @@ coreRouter.post('/customer-groups/:id/pay-fee', requireAuth, requirePermission('
         action: 'PAY_GROUP_FEE',
         entityType: 'customer_group_fee_payouts',
         entityId: Number(payoutInfo.lastInsertRowid),
-        summary: `Membayar fee kelompok "${group.name}" (${billingPeriod}): ${targetCount} pel. x Rp${feePerCust.toLocaleString('id-ID')} = Rp${totalFeeAmount.toLocaleString('id-ID')} (${expNumber})`,
+        summary: `Membayar fee "${group.name}" (${billingPeriod}): ${targetCount} pel. x Rp${feePerCust.toLocaleString('id-ID')} = Rp${totalFeeAmount.toLocaleString('id-ID')}${adminLabel} (${expNumber})`,
         ipAddress: req.ip,
       });
 
@@ -1017,6 +1044,8 @@ coreRouter.post('/customer-groups/:id/pay-fee', requireAuth, requirePermission('
         paid_customer_count: targetCount,
         fee_per_customer: feePerCust,
         total_fee_amount: totalFeeAmount,
+        admin_fee: adminFee,
+        total_disbursed: totalDisbursed,
       };
     })();
 

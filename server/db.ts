@@ -65,6 +65,7 @@ export function initializeSchema(database: Database.Database) {
       paid_customer_count INTEGER NOT NULL CHECK (paid_customer_count > 0),
       fee_per_customer REAL NOT NULL CHECK (fee_per_customer >= 0),
       total_fee_amount REAL NOT NULL CHECK (total_fee_amount > 0),
+      admin_fee REAL NOT NULL DEFAULT 0 CHECK (admin_fee >= 0),
       payment_date TEXT NOT NULL,
       source_coa_id INTEGER NOT NULL REFERENCES coa_accounts(id),
       expense_id INTEGER NOT NULL REFERENCES expenses(id),
@@ -397,6 +398,11 @@ export function initializeSchema(database: Database.Database) {
   const grpCols = database.prepare(`PRAGMA table_info(customer_groups)`).all() as Array<{ name: string }>;
   if (!grpCols.some((c) => c.name === 'fee_per_paid_customer')) {
     database.exec(`ALTER TABLE customer_groups ADD COLUMN fee_per_paid_customer REAL NOT NULL DEFAULT 5000`);
+  }
+
+  const payoutCols = database.prepare(`PRAGMA table_info(customer_group_fee_payouts)`).all() as Array<{ name: string }>;
+  if (!payoutCols.some((c) => c.name === 'admin_fee')) {
+    database.exec(`ALTER TABLE customer_group_fee_payouts ADD COLUMN admin_fee REAL NOT NULL DEFAULT 0`);
   }
 
   seedInitialReferenceData(database);

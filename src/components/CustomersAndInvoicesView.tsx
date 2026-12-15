@@ -7,6 +7,7 @@ import {
   Edit2,
   Eye,
   FileSpreadsheet,
+  FileText,
   FolderInput,
   FolderKanban,
   Info,
@@ -24,8 +25,6 @@ import {
 import {
   AppearanceConfig,
   apiFetch,
-  exportAoaToCsv,
-  exportAoaToExcel,
   exportToCsv,
   exportToExcel,
   formatBillingPeriodID,
@@ -36,6 +35,7 @@ import {
   getJakartaTodayYmd,
   parseSpreadsheetFile,
 } from '../lib/api.ts';
+import { exportInternalFeeRecapPdf, exportKadokanFeeRecapPdf } from '../lib/pdfReports.ts';
 import PaginationBar from './PaginationBar.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
 
@@ -153,6 +153,7 @@ export default function CustomersAndInvoicesView({
     fee_per_paid_customer: '5000',
   });
   const [editingGroupId, setEditingGroupId] = useState<number | null>(null);
+  const [showGroupForm, setShowGroupForm] = useState(false);
   const [groupDetail, setGroupDetail] = useState<any>(null);
   const [groupDetailLoading, setGroupDetailLoading] = useState(false);
   const [groupInvoiceFilter, setGroupInvoiceFilter] = useState<'ALL' | 'PAID' | 'UNPAID'>('ALL');
@@ -168,6 +169,7 @@ export default function CustomersAndInvoicesView({
     payment_date: getJakartaTodayYmd(),
     paid_customer_count: '',
     fee_per_customer: '5000',
+    admin_fee: '0',
     recipient_name: '',
     notes: '',
   });
@@ -436,6 +438,7 @@ export default function CustomersAndInvoicesView({
       }
       setGroupForm({ name: '', category_type: 'ODP', description: '', fee_per_paid_customer: '5000' });
       setEditingGroupId(null);
+      setShowGroupForm(false);
       loadAll();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
@@ -467,10 +470,10 @@ export default function CustomersAndInvoicesView({
       setGroupDetail(detail);
       const feeStr = String(detail.group?.fee_per_paid_customer ?? 5000);
       setGroupFeePerCustInput(feeStr);
-      setGroupRecapNote(String(detail.group?.description || ''));
+      setGroupRecapNote('');
       const initialNotes: Record<number, string> = {};
       for (const c of detail.customers || []) {
-        initialNotes[c.id] = String(c.default_note || '');
+        initialNotes[c.id] = '';
       }
       setGroupCustomerNotes(initialNotes);
 
@@ -488,8 +491,9 @@ export default function CustomersAndInvoicesView({
         payment_date: getJakartaTodayYmd(),
         paid_customer_count: String(Math.max(0, Number(detail.summary?.remaining_fee_customer_count || 0))),
         fee_per_customer: feeStr,
-        recipient_name: `Pengurus ${detail.group?.name || ''}`.trim(),
-        notes: detail.group?.description || '',
+        admin_fee: '0',
+        recipient_name: `Ketua ${detail.group?.name || ''}`.trim(),
+        notes: '',
       });
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
@@ -516,13 +520,16 @@ export default function CustomersAndInvoicesView({
           payment_date: payFeeForm.payment_date,
           paid_customer_count: Number(payFeeForm.paid_customer_count || 0),
           fee_per_customer: Number(payFeeForm.fee_per_customer || 0),
+          admin_fee: Number(payFeeForm.admin_fee || 0),
           recipient_name: payFeeForm.recipient_name,
           notes: payFeeForm.notes,
         }),
       });
+      const adminText =
+        Number(res.admin_fee || 0) > 0 ? ` + Admin Transfer ${formatRp(res.admin_fee)}` : '';
       setFeedback({
         type: 'ok',
-        text: `Pembayaran fee ${groupDetail.group.name} (${formatBillingPeriodID(activePeriod)}) sebesar ${formatRp(res.total_fee_amount)} tercatat di Pengeluaran (${res.expense_number}) & Jurnal #${res.journal_id}.`,
+        text: `Pembayaran fee ${groupDetail.group.name} (${formatBillingPeriodID(activePeriod)}) sebesar ${formatRp(res.total_fee_amount)}${adminText} tercatat di Pengeluaran (${res.expense_number}) & Jurnal #${res.journal_id}.`,
       });
       setShowPayFeeForm(false);
       await Promise.all([handleOpenGroupDetail(groupDetail.group.id, activePeriod), loadAll()]);
@@ -541,7 +548,7 @@ export default function CustomersAndInvoicesView({
     return parsed;
   };
 
-  const handleExportGroupCustomerRecap = (format: 'xlsx' | 'csv') => {
+  const handleExportKadokanPdf = () => {
     if (!groupDetail) return;
     const { group, summary, customers: groupCusts = [] } = groupDetail;
     const feeRate = getActiveFeePerCustomer();
@@ -551,140 +558,73 @@ export default function CustomersAndInvoicesView({
     const totalFee = paidCount * feeRate;
     const periodLabel =
       summary?.period && summary.period !== 'ALL' ? formatBillingPeriodID(summary.period) : 'Semua Bulan';
-    const noteHeader = groupRecapNote.trim();
-
-    const sortedCusts = [...groupCusts].sort((a: any, b: any) => {
-      if (Boolean(a.is_paid) !== Boolean(b.is_paid)) return a.is_paid ? -1 : 1;
-      return String(a.name || '').localeCompare(String(b.name || ''), 'id');
-    });
-
-    const aoa: any[][] = [
-      ['REKAP PEMBAYARAN KELOMPOK PELANGGAN'],
-      ['Kelompok', group.name],
-      ['Rekap Bulan', periodLabel],
-      ...(noteHeader ? [['Keterangan', noteHeader]] : []),
-      [],
-      ['Total Pelanggan', totalCust],
-      ['Belum Bayar', unpaidCount],
-      ['Sudah Bayar', `${paidCount} x ${formatRp(feeRate)} = ${formatRp(totalFee)}`],
-      [],
-      ['No', 'Nama Pelanggan', 'Status', 'Keterangan'],
-      ...sortedCusts.map((c: any, idx: number) => [
-        idx + 1,
-        c.name,
-        c.is_paid ? 'Sudah Bayar' : 'Belum Bayar',
-        (groupCustomerNotes[c.id] ?? c.default_note ?? '').trim(),
-      ]),
-    ];
-
-    const slug = String(group.name || 'kelompok').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
     const periodSlug = summary?.period && summary.period !== 'ALL' ? summary.period : 'semua-bulan';
-    const filename = `rekap-kelompok-${slug}-${periodSlug}.${format}`;
-    if (format === 'xlsx') {
-      exportAoaToExcel(aoa, filename, `Rekap ${periodLabel}`, [22, 34, 28, 34]);
-    } else {
-      exportAoaToCsv(aoa, filename);
-    }
+
+    exportKadokanFeeRecapPdf({
+      companyName: appearance?.company_name,
+      companyAddress: appearance?.company_address,
+      companyPhone: appearance?.company_phone,
+      kadokanName: group.name,
+      periodLabel,
+      periodSlug,
+      recapNote: groupRecapNote.trim(),
+      totalCustomers: totalCust,
+      paidCustomersCount: paidCount,
+      unpaidCustomersCount: unpaidCount,
+      feePerCustomer: feeRate,
+      totalFee,
+      customers: groupCusts.map((c: any) => ({
+        name: c.name,
+        is_paid: Boolean(c.is_paid),
+        note: (groupCustomerNotes[c.id] || '').trim(),
+      })),
+    });
   };
 
-  const handleExportGroupInternalRecap = () => {
+  const handleExportInternalPdf = () => {
     if (!groupDetail) return;
-    const { group, summary, customers: groupCusts = [], invoices: groupInvs = [] } = groupDetail;
+    const { group, summary, customers: groupCusts = [], feePayouts = [] } = groupDetail;
     const feeRate = getActiveFeePerCustomer();
     const paidCount = Number(summary?.paid_customer_count || 0);
     const unpaidCount = Number(summary?.unpaid_customer_count || 0);
     const totalCust = Number(summary?.customer_count || groupCusts.length);
     const totalFee = paidCount * feeRate;
     const totalPaid = Number(summary?.total_paid || 0);
-    const netRevenue = totalPaid - totalFee;
+    const paidAdminFee = Number(summary?.paid_admin_fee_amount || 0);
+    const netRevenue = totalPaid - totalFee - paidAdminFee;
     const periodLabel =
       summary?.period && summary.period !== 'ALL' ? formatBillingPeriodID(summary.period) : 'Semua Bulan';
-    const noteHeader = groupRecapNote.trim();
-
-    const aoa: any[][] = [
-      ['REKAP INTERNAL KELOMPOK PELANGGAN'],
-      ['Kelompok', `${group.name} (${group.category_type})`],
-      ['Periode', periodLabel],
-      ...(noteHeader ? [['Keterangan Rekap', noteHeader]] : []),
-      [],
-      ['RINGKASAN INTERNAL', 'Nilai'],
-      ['Total Pelanggan', totalCust],
-      ['Sudah Bayar (Pelanggan)', paidCount],
-      ['Belum Bayar (Pelanggan)', unpaidCount],
-      ['Nominal Tagihan Bruto', Number(summary?.total_billed || 0)],
-      ['Sudah Dibayar Pelanggan', totalPaid],
-      ['Belum Dibayar Pelanggan', Number(summary?.total_unpaid || 0)],
-      [`Potongan Fee Izin (${paidCount} x ${formatRp(feeRate)})`, totalFee],
-      ['Pendapatan Bersih Setelah Fee', netRevenue],
-      ['Fee Sudah Dicatat/Dibayar', Number(summary?.paid_fee_amount || 0)],
-      ['Sisa Fee Belum Dibayar', Math.max(0, totalFee - Number(summary?.paid_fee_amount || 0))],
-      [],
-      ['RINCIAN PER PELANGGAN'],
-      [
-        'No',
-        'Nama Pelanggan',
-        'Paket',
-        'Status Bayar',
-        'Nominal Tagihan',
-        'Sudah Bayar',
-        'Belum Bayar',
-        'Potongan Fee',
-        'Netto (Setelah Fee)',
-        'Keterangan',
-      ],
-      ...groupCusts.map((c: any, idx: number) => {
-        const feeDed = c.is_paid ? feeRate : 0;
-        const paidAmt = Number(c.total_paid || 0);
-        return [
-          idx + 1,
-          c.name,
-          c.internet_package || '-',
-          c.is_paid ? 'Sudah Bayar' : 'Belum Bayar',
-          Number(c.total_billed || 0),
-          paidAmt,
-          Number(c.total_unpaid || 0),
-          feeDed,
-          paidAmt - feeDed,
-          (groupCustomerNotes[c.id] ?? c.default_note ?? '').trim(),
-        ];
-      }),
-      [],
-      ['RINCIAN INVOICE'],
-      [
-        'No. Invoice',
-        'Nama Pelanggan',
-        'Bulan Tagihan',
-        'Nominal',
-        'Sudah Bayar',
-        'Belum Bayar',
-        'Potongan Fee',
-        'Netto (Setelah Fee)',
-        'Status',
-        'Jatuh Tempo',
-        'Keterangan',
-      ],
-      ...groupInvs.map((inv: any) => {
-        const feeDed = inv.status === 'Lunas' ? feeRate : 0;
-        const paidAmt = Number(inv.paid_amount || 0);
-        return [
-          inv.invoice_number,
-          inv.customer_name_snapshot,
-          formatBillingPeriodID(inv.billing_period),
-          Number(inv.amount || 0),
-          paidAmt,
-          Number(inv.remaining_amount || 0),
-          feeDed,
-          paidAmt - feeDed,
-          inv.status,
-          inv.due_date,
-          (groupCustomerNotes[inv.customer_id] ?? inv.notes ?? '').trim(),
-        ];
-      }),
-    ];
-
-    const slug = String(group.name || 'kelompok').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
     const periodSlug = summary?.period && summary.period !== 'ALL' ? summary.period : 'semua-bulan';
-    exportAoaToExcel(aoa, `rekap-internal-${slug}-${periodSlug}.xlsx`, 'Rekap Internal');
+
+    exportInternalFeeRecapPdf({
+      companyName: appearance?.company_name,
+      companyAddress: appearance?.company_address,
+      companyPhone: appearance?.company_phone,
+      kadokanName: group.name,
+      periodLabel,
+      periodSlug,
+      recapNote: groupRecapNote.trim(),
+      totalCustomers: totalCust,
+      paidCustomersCount: paidCount,
+      unpaidCustomersCount: unpaidCount,
+      feePerCustomer: feeRate,
+      totalFee,
+      totalBilled: Number(summary?.total_billed || 0),
+      totalPaid,
+      totalUnpaid: Number(summary?.total_unpaid || 0),
+      paidFeeAmount: Number(summary?.paid_fee_amount || 0),
+      paidAdminFeeAmount: paidAdminFee,
+      netRevenue,
+      customers: groupCusts.map((c: any) => ({
+        name: c.name,
+        is_paid: Boolean(c.is_paid),
+        total_billed: Number(c.total_billed || 0),
+        total_paid: Number(c.total_paid || 0),
+        total_unpaid: Number(c.total_unpaid || 0),
+        note: (groupCustomerNotes[c.id] || '').trim(),
+      })),
+      payouts: feePayouts,
+    });
   };
 
   const allPagedSelected =
@@ -1569,89 +1509,122 @@ export default function CustomersAndInvoicesView({
 
       {/* SUBTAB 2: KELOMPOK PELANGGAN */}
       {subTab === 'groups' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="space-y-4">
           {canManageCustomers && (
-            <form onSubmit={handleSaveGroup} className="bg-white border border-slate-200 rounded-xl p-5 space-y-4 h-fit">
-              <h3 className="text-sm font-semibold text-slate-900">
-                {editingGroupId ? 'Ubah Kelompok Pelanggan' : 'Buat Kelompok Baru (Opsional)'}
-              </h3>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Nama Kelompok</label>
-                <input
-                  type="text"
-                  required
-                  value={groupForm.name}
-                  onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })}
-                  placeholder="Contoh: ODP-Pasar-01 / Cluster Melati"
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Kategori Pengelompokan</label>
-                <select
-                  value={groupForm.category_type}
-                  onChange={(e) => setGroupForm({ ...groupForm, category_type: e.target.value })}
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                >
-                  <option value="ODP">Berdasarkan ODP</option>
-                  <option value="Perumahan">Berdasarkan Perumahan</option>
-                  <option value="Wilayah">Berdasarkan Wilayah</option>
-                  <option value="Desa">Berdasarkan Desa</option>
-                  <option value="Cluster">Berdasarkan Cluster</option>
-                  <option value="Lainnya">Kategori Lainnya</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Fee Izin per Pelanggan Lunas (Rp)
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  step={500}
-                  value={groupForm.fee_per_paid_customer}
-                  onChange={(e) => setGroupForm({ ...groupForm, fee_per_paid_customer: e.target.value })}
-                  placeholder="5000"
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
-                />
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Dipotong untuk setiap pelanggan lunas pada bulan berjalan (isi 0 jika tanpa fee).
-                </p>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">Keterangan (Opsional)</label>
-                <textarea
-                  rows={2}
-                  value={groupForm.description}
-                  onChange={(e) => setGroupForm({ ...groupForm, description: e.target.value })}
-                  placeholder="Catatan izin lingkungan / pengurus kelompok..."
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
-                />
-              </div>
-              <div className="flex gap-2">
+            <div className="bg-white border border-slate-200 rounded-xl px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <FolderKanban className="w-4 h-4 text-slate-500" />
+                  <span className="text-xs font-semibold text-slate-800">
+                    {editingGroupId ? 'Ubah Kelompok' : 'Kelola / Buat Kelompok Baru'}
+                  </span>
+                  <span className="text-[11px] text-slate-400 hidden sm:inline">
+                    (Dipakai saat menambah atau mengubah data kelompok)
+                  </span>
+                </div>
                 <button
-                  type="submit"
-                  className="flex-1 py-2 px-4 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800"
-                >
-                  {editingGroupId ? 'Simpan Perubahan' : 'Simpan Kelompok'}
-                </button>
-                {editingGroupId && (
-                  <button
-                    type="button"
-                    onClick={() => {
+                  type="button"
+                  onClick={() => {
+                    if (showGroupForm && editingGroupId) {
                       setEditingGroupId(null);
                       setGroupForm({ name: '', category_type: 'ODP', description: '', fee_per_paid_customer: '5000' });
-                    }}
-                    className="py-2 px-3 border border-slate-200 text-xs rounded-lg"
-                  >
-                    Batal
-                  </button>
-                )}
+                    }
+                    setShowGroupForm((v) => !v);
+                  }}
+                  className="px-3 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 inline-flex items-center gap-1.5"
+                >
+                  {showGroupForm ? (
+                    <>
+                      <X className="w-3.5 h-3.5" />
+                      Tutup Form
+                    </>
+                  ) : (
+                    <>
+                      <Plus className="w-3.5 h-3.5" />
+                      Buat Kelompok
+                    </>
+                  )}
+                </button>
               </div>
-            </form>
+
+              {(showGroupForm || editingGroupId !== null) && (
+                <form
+                  onSubmit={handleSaveGroup}
+                  className="mt-3 pt-3 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end"
+                >
+                  <div className="lg:col-span-3">
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">Nama</label>
+                    <input
+                      type="text"
+                      required
+                      value={groupForm.name}
+                      onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })}
+                      placeholder="Contoh: Kadokan RT 04 / ODP-01"
+                      className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg"
+                    />
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">Kategori</label>
+                    <select
+                      value={groupForm.category_type}
+                      onChange={(e) => setGroupForm({ ...groupForm, category_type: e.target.value })}
+                      className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="ODP">Berdasarkan ODP</option>
+                      <option value="Perumahan">Berdasarkan Perumahan</option>
+                      <option value="Wilayah">Berdasarkan Wilayah</option>
+                      <option value="Desa">Berdasarkan Desa</option>
+                      <option value="Cluster">Berdasarkan Cluster</option>
+                      <option value="Lainnya">Kategori Lainnya</option>
+                    </select>
+                  </div>
+                  <div className="lg:col-span-2">
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">Fee / Pel. Lunas (Rp)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step={500}
+                      value={groupForm.fee_per_paid_customer}
+                      onChange={(e) => setGroupForm({ ...groupForm, fee_per_paid_customer: e.target.value })}
+                      placeholder="5000"
+                      className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div className="lg:col-span-3">
+                    <label className="block text-[11px] font-medium text-slate-700 mb-1">Keterangan</label>
+                    <input
+                      type="text"
+                      value={groupForm.description}
+                      onChange={(e) => setGroupForm({ ...groupForm, description: e.target.value })}
+                      placeholder="Catatan singkat (opsional)..."
+                      className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg"
+                    />
+                  </div>
+                  <div className="lg:col-span-2 flex gap-1.5">
+                    <button
+                      type="submit"
+                      className="flex-1 py-1.5 px-3 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      {editingGroupId ? 'Simpan' : 'Tambah'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingGroupId(null);
+                        setShowGroupForm(false);
+                        setGroupForm({ name: '', category_type: 'ODP', description: '', fee_per_paid_customer: '5000' });
+                      }}
+                      className="py-1.5 px-2.5 border border-slate-200 text-xs rounded-lg hover:bg-slate-50"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
           )}
 
-          <div className={`${canManageCustomers ? 'lg:col-span-2' : 'lg:col-span-3'} bg-white border border-slate-200 rounded-xl p-5 space-y-4`}>
+          <div className="w-full bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900">Daftar Kelompok, Rekap Bulanan & Fee Izin</h3>
@@ -1763,6 +1736,7 @@ export default function CustomersAndInvoicesView({
                                   hidden: !canManageCustomers,
                                   onClick: () => {
                                     setEditingGroupId(g.id);
+                                    setShowGroupForm(true);
                                     setGroupForm({
                                       name: g.name,
                                       category_type: g.category_type,
@@ -2384,7 +2358,7 @@ export default function CustomersAndInvoicesView({
                       </div>
                     </div>
 
-                    {/* CONFIG FEE, KETERANGAN OPSIONAL & ACTION EXPORTS */}
+                    {/* CONFIG FEE, KETERANGAN & ACTION PDF EXPORTS */}
                     <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-3">
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                         <div>
@@ -2402,13 +2376,13 @@ export default function CustomersAndInvoicesView({
                         </div>
                         <div className="md:col-span-2">
                           <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                            Keterangan Rekap Kelompok & Internal (Opsional)
+                            Keterangan
                           </label>
                           <input
                             type="text"
                             value={groupRecapNote}
                             onChange={(e) => setGroupRecapNote(e.target.value)}
-                            placeholder="Contoh: Izin jalur RT 04 — Ditransfer tiap awal bulan (opsional)"
+                            placeholder="Kosongkan atau isi keterangan untuk laporan PDF..."
                             className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
                           />
                         </div>
@@ -2418,34 +2392,34 @@ export default function CustomersAndInvoicesView({
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => handleExportGroupCustomerRecap('xlsx')}
+                            onClick={handleExportKadokanPdf}
                             className="px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 inline-flex items-center gap-1.5"
                           >
-                            <Download className="w-3.5 h-3.5" />
-                            Download Rekap Kelompok (.xlsx)
+                            <FileText className="w-3.5 h-3.5" />
+                            Download Rekap PDF
                           </button>
                           <button
                             type="button"
-                            onClick={() => handleExportGroupCustomerRecap('csv')}
-                            className="px-3 py-1.5 text-xs font-medium border border-emerald-300 bg-white text-emerald-800 rounded-lg hover:bg-emerald-50 inline-flex items-center gap-1.5"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            Rekap Kelompok (.csv)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleExportGroupInternalRecap}
+                            onClick={handleExportInternalPdf}
                             className="px-3 py-1.5 text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded-lg hover:bg-slate-100 inline-flex items-center gap-1.5"
                           >
-                            <FileSpreadsheet className="w-3.5 h-3.5" />
-                            Export Rekap Internal (.xlsx)
+                            <FileText className="w-3.5 h-3.5" />
+                            Export Rekap Internal (PDF)
                           </button>
                         </div>
 
                         {canManageExpenses && (
                           <button
                             type="button"
-                            onClick={() => setShowPayFeeForm((v) => !v)}
+                            onClick={() => {
+                              if (!showPayFeeForm) {
+                                setPayFeeForm((prev) => ({
+                                  ...prev,
+                                  fee_per_customer: String(activeFeeRate),
+                                }));
+                              }
+                              setShowPayFeeForm((v) => !v);
+                            }}
                             disabled={!isSpecificMonth || remainingFeeCustCount <= 0}
                             className="px-3 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-45 inline-flex items-center gap-1.5"
                             title={
@@ -2466,7 +2440,7 @@ export default function CustomersAndInvoicesView({
                         )}
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        * <strong>Download Rekap Kelompok</strong> hanya menyertakan ringkasan jumlah, perhitungan fee ({paidCustCount} × {formatRp(activeFeeRate)} = {formatRp(computedTotalFee)}), nama pelanggan, status (Sudah Bayar / Belum Bayar), serta keterangan opsional — <strong>tanpa nominal tagihan</strong>.
+                        * <strong>Download Rekap PDF</strong> menghasilkan laporan rapi berjudul <strong>REKAP PEMBAYARAN FEE KADOKAN</strong> tanpa nominal tagihan (hanya jumlah pelanggan, rincian fee {paidCustCount} × {formatRp(activeFeeRate)} = {formatRp(computedTotalFee)}, nama pelanggan, status bayar, dan keterangan).
                       </p>
                     </div>
 
@@ -2478,7 +2452,7 @@ export default function CustomersAndInvoicesView({
                       >
                         <div className="flex items-center justify-between">
                           <h4 className="text-sm font-semibold text-amber-950">
-                            Catat Pembayaran Fee Izin — {formatBillingPeriodID(groupDetail.summary.period)}
+                            Catat Pembayaran Fee Kadokan — {formatBillingPeriodID(groupDetail.summary.period)}
                           </h4>
                           <button
                             type="button"
@@ -2549,41 +2523,71 @@ export default function CustomersAndInvoicesView({
                           </div>
                           <div>
                             <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                              Penerima / Pengurus Kelompok
+                              Admin Transfer (Rp)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              step={500}
+                              value={payFeeForm.admin_fee}
+                              onChange={(e) => setPayFeeForm({ ...payFeeForm, admin_fee: e.target.value })}
+                              placeholder="0"
+                              className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-mono"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                              Penerima / Ketua
                             </label>
                             <input
                               type="text"
                               value={payFeeForm.recipient_name}
                               onChange={(e) => setPayFeeForm({ ...payFeeForm, recipient_name: e.target.value })}
-                              placeholder={`Pengurus ${groupDetail.group.name}`}
+                              placeholder={`Ketua ${groupDetail.group.name}`}
                               className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
                             />
                           </div>
-                          <div>
+                          <div className="sm:col-span-2 lg:col-span-3">
                             <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                              Keterangan Pengeluaran (Opsional)
+                              Keterangan
                             </label>
                             <input
                               type="text"
                               value={payFeeForm.notes}
                               onChange={(e) => setPayFeeForm({ ...payFeeForm, notes: e.target.value })}
-                              placeholder="Catatan bukti transfer / izin..."
+                              placeholder="Kosongkan atau isi catatan bukti transfer..."
                               className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
                             />
                           </div>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-amber-200">
                           <div className="text-xs text-amber-950">
-                            Total dicatat:{' '}
-                            <strong className="font-mono">
-                              {Number(payFeeForm.paid_customer_count || 0)} ×{' '}
-                              {formatRp(Number(payFeeForm.fee_per_customer || 0))} ={' '}
-                              {formatRp(
-                                Number(payFeeForm.paid_customer_count || 0) * Number(payFeeForm.fee_per_customer || 0),
+                            <div>
+                              Fee:{' '}
+                              <strong className="font-mono">
+                                {Number(payFeeForm.paid_customer_count || 0)} ×{' '}
+                                {formatRp(Number(payFeeForm.fee_per_customer || 0))} ={' '}
+                                {formatRp(
+                                  Number(payFeeForm.paid_customer_count || 0) * Number(payFeeForm.fee_per_customer || 0),
+                                )}
+                              </strong>
+                              {Number(payFeeForm.admin_fee || 0) > 0 && (
+                                <>
+                                  {' · '}Admin Transfer:{' '}
+                                  <strong className="font-mono">{formatRp(Number(payFeeForm.admin_fee || 0))}</strong>
+                                </>
                               )}
-                            </strong>
+                              {' · '}Total Keluar Kas/Bank:{' '}
+                              <strong className="font-mono">
+                                {formatRp(
+                                  Number(payFeeForm.paid_customer_count || 0) *
+                                    Number(payFeeForm.fee_per_customer || 0) +
+                                    Number(payFeeForm.admin_fee || 0),
+                                )}
+                              </strong>
+                            </div>
                             <span className="block text-[11px] text-amber-800">
-                              Otomatis masuk Pengeluaran (Fee Izin Kelompok Pelanggan) & Jurnal (Debit 5110 Beban Fee Izin Kelompok).
+                              Otomatis masuk Pengeluaran & Jurnal (Debit 5110 Beban Fee{Number(payFeeForm.admin_fee || 0) > 0 ? ', Debit 5109 Admin Transfer' : ''}, Kredit Kas/Bank).
                             </span>
                           </div>
                           <button
@@ -2631,7 +2635,7 @@ export default function CustomersAndInvoicesView({
                                 <th className="py-2 px-3 font-medium text-right">Sudah Bayar</th>
                                 <th className="py-2 px-3 font-medium text-right">Potongan Fee</th>
                                 <th className="py-2 px-3 font-medium text-right">Netto</th>
-                                <th className="py-2 px-3 font-medium">Keterangan (Opsional untuk Internal & Ekspor)</th>
+                                <th className="py-2 px-3 font-medium">Keterangan</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
@@ -2678,7 +2682,7 @@ export default function CustomersAndInvoicesView({
                                             [c.id]: e.target.value,
                                           }))
                                         }
-                                        placeholder="Opsional..."
+                                        placeholder="Isi keterangan..."
                                         className="w-full min-w-[160px] px-2 py-1 text-[11px] border border-slate-200 rounded bg-white"
                                       />
                                     </td>
@@ -2795,8 +2799,9 @@ export default function CustomersAndInvoicesView({
                               <th className="py-2 px-3 font-medium">Periode</th>
                               <th className="py-2 px-3 font-medium">Pengeluaran & Jurnal</th>
                               <th className="py-2 px-3 font-medium">Sumber Kas/Bank</th>
-                              <th className="py-2 px-3 font-medium text-right">Rincian Fee</th>
-                              <th className="py-2 px-3 font-medium text-right">Total</th>
+                              <th className="py-2 px-3 font-medium text-right">Fee</th>
+                              <th className="py-2 px-3 font-medium text-right">Admin Tf</th>
+                              <th className="py-2 px-3 font-medium text-right">Total Keluar</th>
                               <th className="py-2 px-3 font-medium">Penerima & Keterangan</th>
                               <th className="py-2 px-3 font-medium">Status</th>
                             </tr>
@@ -2804,43 +2809,53 @@ export default function CustomersAndInvoicesView({
                           <tbody className="divide-y divide-slate-100">
                             {(groupDetail.feePayouts || []).length === 0 ? (
                               <tr>
-                                <td colSpan={8} className="py-6 text-center text-slate-400">
+                                <td colSpan={9} className="py-6 text-center text-slate-400">
                                   Belum ada catatan pembayaran fee untuk kelompok & periode ini.
                                 </td>
                               </tr>
                             ) : (
-                              (groupDetail.feePayouts || []).map((p: any) => (
-                                <tr key={p.id} className="hover:bg-slate-50">
-                                  <td className="py-2 px-3 font-mono">{formatDateID(p.payment_date)}</td>
-                                  <td className="py-2 px-3">{formatBillingPeriodID(p.billing_period)}</td>
-                                  <td className="py-2 px-3 font-mono">
-                                    <div className="text-slate-900 font-medium">{p.expense_number}</div>
-                                    <div className="text-[11px] text-slate-500">{p.journal_number}</div>
-                                  </td>
-                                  <td className="py-2 px-3 text-slate-700">
-                                    {p.source_coa_code} · {p.source_coa_name}
-                                  </td>
-                                  <td className="py-2 px-3 text-right font-mono tabular-nums">
-                                    {p.paid_customer_count} × {formatRp(p.fee_per_customer)}
-                                  </td>
-                                  <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
-                                    {formatRp(p.total_fee_amount)}
-                                  </td>
-                                  <td className="py-2 px-3">
-                                    <div className="font-medium text-slate-900">{p.recipient_name || '-'}</div>
-                                    {p.notes && <div className="text-[11px] text-slate-500">{p.notes}</div>}
-                                  </td>
-                                  <td className="py-2 px-3">
-                                    <span
-                                      className={`font-medium ${
-                                        p.expense_status === 'TERCATAT' ? 'text-emerald-700' : 'text-slate-400 line-through'
-                                      }`}
-                                    >
-                                      {p.expense_status}
-                                    </span>
-                                  </td>
-                                </tr>
-                              ))
+                              (groupDetail.feePayouts || []).map((p: any) => {
+                                const feeTotal = Number(p.total_fee_amount || 0);
+                                const adminFeeVal = Number(p.admin_fee || 0);
+                                return (
+                                  <tr key={p.id} className="hover:bg-slate-50">
+                                    <td className="py-2 px-3 font-mono">{formatDateID(p.payment_date)}</td>
+                                    <td className="py-2 px-3">{formatBillingPeriodID(p.billing_period)}</td>
+                                    <td className="py-2 px-3 font-mono">
+                                      <div className="text-slate-900 font-medium">{p.expense_number}</div>
+                                      <div className="text-[11px] text-slate-500">{p.journal_number}</div>
+                                    </td>
+                                    <td className="py-2 px-3 text-slate-700">
+                                      {p.source_coa_code} · {p.source_coa_name}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums">
+                                      <div>{formatRp(feeTotal)}</div>
+                                      <div className="text-[10px] text-slate-400">
+                                        {p.paid_customer_count} × {formatRp(p.fee_per_customer)}
+                                      </div>
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700">
+                                      {adminFeeVal > 0 ? formatRp(adminFeeVal) : '-'}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
+                                      {formatRp(feeTotal + adminFeeVal)}
+                                    </td>
+                                    <td className="py-2 px-3">
+                                      <div className="font-medium text-slate-900">{p.recipient_name || '-'}</div>
+                                      {p.notes && <div className="text-[11px] text-slate-500">{p.notes}</div>}
+                                    </td>
+                                    <td className="py-2 px-3">
+                                      <span
+                                        className={`font-medium ${
+                                          p.expense_status === 'TERCATAT' ? 'text-emerald-700' : 'text-slate-400 line-through'
+                                        }`}
+                                      >
+                                        {p.expense_status}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                );
+                              })
                             )}
                           </tbody>
                         </table>
