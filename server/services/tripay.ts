@@ -807,21 +807,85 @@ export function pruneTripayOutsidePeriod(params: {
 }
 
 let pollingTimer: NodeJS.Timeout | null = null;
+let pollingBootTimeout: NodeJS.Timeout | null = null;
+let pollingTickInFlight = false;
+
+function parseSqliteUtcMs(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  const s = String(raw).trim();
+  const iso = s.includes('T') ? (s.endsWith('Z') ? s : `${s}Z`) : `${s.replace(' ', 'T')}Z`;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+async function runAutoSyncIfDue() {
+  if (pollingTickInFlight) return;
+  pollingTickInFlight = true;
+  try {
+    const cfg = getTripayConfig();
+    if (!cfg.pollingEnabled || !cfg.apiKey) return;
+
+    const db = getDb();
+    const lastAuto = db
+      .prepare(
+        `SELECT id, started_at
+         FROM tripay_sync_logs
+         WHERE sync_type = 'AUTO'
+         ORDER BY id DESC
+         LIMIT 1`,
+      )
+      .get() as { id: number; started_at: string } | undefined;
+
+    const intervalMs = cfg.pollingMinutes * 60 * 1000;
+    const lastRunMs = lastAuto ? parseSqliteUtcMs(lastAuto.started_at) : 0;
+    const elapsedMs = Date.now() - lastRunMs;
+
+    if (!lastAuto || !lastRunMs || elapsedMs >= intervalMs) {
+      await syncTripayTransactions({ mode: 'AUTO', triggeredBy: 'AUTO_SCHEDULER' });
+    }
+  } catch {
+    // Errors are recorded in tripay_sync_logs
+  } finally {
+    pollingTickInFlight = false;
+  }
+}
 
 export function rescheduleTripayPolling() {
   if (pollingTimer) {
     clearInterval(pollingTimer);
     pollingTimer = null;
   }
+  if (pollingBootTimeout) {
+    clearTimeout(pollingBootTimeout);
+    pollingBootTimeout = null;
+  }
+
+  try {
+    if (!isTripaySyncActive) {
+      getDb()
+        .prepare(
+          `UPDATE tripay_sync_logs
+           SET status = 'ERROR',
+               error_message = COALESCE(NULLIF(error_message, ''), 'Proses terhenti karena restart server.'),
+               finished_at = COALESCE(finished_at, datetime('now'))
+           WHERE status = 'RUNNING'`,
+        )
+        .run();
+    }
+  } catch {
+    // non-fatal housekeeping
+  }
+
   const cfg = getTripayConfig();
   if (!cfg.pollingEnabled || !cfg.apiKey) return;
 
-  const intervalMs = cfg.pollingMinutes * 60 * 1000;
-  pollingTimer = setInterval(async () => {
-    try {
-      await syncTripayTransactions({ mode: 'AUTO', triggeredBy: 'AUTO_SCHEDULER' });
-    } catch {
-      // Errors are recorded in tripay_sync_logs
-    }
-  }, intervalMs);
+  // Catch up shortly after boot/config save if the scheduled time elapsed during restart
+  pollingBootTimeout = setTimeout(() => {
+    void runAutoSyncIfDue();
+  }, 5000);
+
+  // Check every 15s against the persisted last AUTO run in SQLite so restarts never reset the countdown
+  pollingTimer = setInterval(() => {
+    void runAutoSyncIfDue();
+  }, 15_000);
 }
