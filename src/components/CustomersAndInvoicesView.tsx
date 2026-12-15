@@ -35,7 +35,13 @@ import {
   getJakartaTodayYmd,
   parseSpreadsheetFile,
 } from '../lib/api.ts';
-import { exportInternalFeeRecapPdf, exportKadokanFeeRecapPdf } from '../lib/pdfReports.ts';
+import {
+  exportInternalFeeRecapPdf,
+  exportKadokanFeeRecapPdf,
+  KadokanInternalPdfParams,
+  KadokanRecapPdfParams,
+} from '../lib/pdfReports.ts';
+import KadokanRecapPreviewModal from './KadokanRecapPreviewModal.tsx';
 import PaginationBar from './PaginationBar.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
 
@@ -173,6 +179,7 @@ export default function CustomersAndInvoicesView({
     recipient_name: '',
     notes: '',
   });
+  const [recapPreviewMode, setRecapPreviewMode] = useState<'kadokan' | 'internal' | null>(null);
 
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -188,6 +195,10 @@ export default function CustomersAndInvoicesView({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      if (recapPreviewMode) {
+        setRecapPreviewMode(null);
+        return;
+      }
       setShowCustModal(false);
       setCustomerDetail(null);
       setCreditTarget(null);
@@ -196,7 +207,7 @@ export default function CustomersAndInvoicesView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [recapPreviewMode]);
 
   const loadMetaSummary = async () => {
     try {
@@ -548,8 +559,8 @@ export default function CustomersAndInvoicesView({
     return parsed;
   };
 
-  const handleExportKadokanPdf = () => {
-    if (!groupDetail) return;
+  const buildKadokanPdfParams = (): KadokanRecapPdfParams | null => {
+    if (!groupDetail) return null;
     const { group, summary, customers: groupCusts = [] } = groupDetail;
     const feeRate = getActiveFeePerCustomer();
     const paidCount = Number(summary?.paid_customer_count || 0);
@@ -560,7 +571,7 @@ export default function CustomersAndInvoicesView({
       summary?.period && summary.period !== 'ALL' ? formatBillingPeriodID(summary.period) : 'Semua Bulan';
     const periodSlug = summary?.period && summary.period !== 'ALL' ? summary.period : 'semua-bulan';
 
-    exportKadokanFeeRecapPdf({
+    return {
       companyName: appearance?.company_name,
       companyAddress: appearance?.company_address,
       companyPhone: appearance?.company_phone,
@@ -578,11 +589,11 @@ export default function CustomersAndInvoicesView({
         is_paid: Boolean(c.is_paid),
         note: (groupCustomerNotes[c.id] || '').trim(),
       })),
-    });
+    };
   };
 
-  const handleExportInternalPdf = () => {
-    if (!groupDetail) return;
+  const buildInternalPdfParams = (): KadokanInternalPdfParams | null => {
+    if (!groupDetail) return null;
     const { group, summary, customers: groupCusts = [], feePayouts = [] } = groupDetail;
     const feeRate = getActiveFeePerCustomer();
     const paidCount = Number(summary?.paid_customer_count || 0);
@@ -596,7 +607,7 @@ export default function CustomersAndInvoicesView({
       summary?.period && summary.period !== 'ALL' ? formatBillingPeriodID(summary.period) : 'Semua Bulan';
     const periodSlug = summary?.period && summary.period !== 'ALL' ? summary.period : 'semua-bulan';
 
-    exportInternalFeeRecapPdf({
+    return {
       companyName: appearance?.company_name,
       companyAddress: appearance?.company_address,
       companyPhone: appearance?.company_phone,
@@ -624,7 +635,17 @@ export default function CustomersAndInvoicesView({
         note: (groupCustomerNotes[c.id] || '').trim(),
       })),
       payouts: feePayouts,
-    });
+    };
+  };
+
+  const handleExportKadokanPdf = () => {
+    const params = buildKadokanPdfParams();
+    if (params) exportKadokanFeeRecapPdf(params);
+  };
+
+  const handleExportInternalPdf = () => {
+    const params = buildInternalPdfParams();
+    if (params) exportInternalFeeRecapPdf(params);
   };
 
   const allPagedSelected =
@@ -2303,7 +2324,10 @@ export default function CustomersAndInvoicesView({
                         )}
                         <button
                           type="button"
-                          onClick={() => setGroupDetail(null)}
+                          onClick={() => {
+                            setRecapPreviewMode(null);
+                            setGroupDetail(null);
+                          }}
                           className="p-1.5 text-slate-500 hover:text-slate-900 border border-slate-200 rounded-lg"
                           aria-label="Tutup modal"
                         >
@@ -2392,19 +2416,19 @@ export default function CustomersAndInvoicesView({
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={handleExportKadokanPdf}
+                            onClick={() => setRecapPreviewMode('kadokan')}
                             className="px-3 py-1.5 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 inline-flex items-center gap-1.5"
                           >
-                            <FileText className="w-3.5 h-3.5" />
-                            Download Rekap PDF
+                            <Eye className="w-3.5 h-3.5" />
+                            Preview &amp; Download Rekap PDF
                           </button>
                           <button
                             type="button"
-                            onClick={handleExportInternalPdf}
+                            onClick={() => setRecapPreviewMode('internal')}
                             className="px-3 py-1.5 text-xs font-medium border border-slate-300 bg-white text-slate-800 rounded-lg hover:bg-slate-100 inline-flex items-center gap-1.5"
                           >
-                            <FileText className="w-3.5 h-3.5" />
-                            Export Rekap Internal (PDF)
+                            <Eye className="w-3.5 h-3.5" />
+                            Preview Rekap Internal (PDF)
                           </button>
                         </div>
 
@@ -2440,7 +2464,7 @@ export default function CustomersAndInvoicesView({
                         )}
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        * <strong>Download Rekap PDF</strong> menghasilkan laporan rapi berjudul <strong>REKAP PEMBAYARAN FEE KADOKAN</strong> tanpa nominal tagihan (hanya jumlah pelanggan, rincian fee {paidCustCount} × {formatRp(activeFeeRate)} = {formatRp(computedTotalFee)}, nama pelanggan, status bayar, dan keterangan).
+                        * Klik tombol <strong>Preview</strong> untuk memeriksa tampilan laporan <strong>REKAP PEMBAYARAN FEE KADOKAN</strong> sebelum mengunduh PDF (tanpa nominal tagihan: hanya jumlah pelanggan, rincian fee {paidCustCount} × {formatRp(activeFeeRate)} = {formatRp(computedTotalFee)}, nama pelanggan, status bayar, dan keterangan).
                       </p>
                     </div>
 
@@ -2868,6 +2892,29 @@ export default function CustomersAndInvoicesView({
           </div>
         </div>
       )}
+
+      {/* MODAL PREVIEW HASIL REKAP SEBELUM DOWNLOAD PDF */}
+      {recapPreviewMode && groupDetail && (() => {
+        const kadokanData = buildKadokanPdfParams();
+        const internalData = buildInternalPdfParams();
+        if (!kadokanData || !internalData) return null;
+        return (
+          <KadokanRecapPreviewModal
+            mode={recapPreviewMode}
+            onChangeMode={setRecapPreviewMode}
+            onClose={() => setRecapPreviewMode(null)}
+            onDownload={(targetMode) => {
+              if (targetMode === 'kadokan') {
+                handleExportKadokanPdf();
+              } else {
+                handleExportInternalPdf();
+              }
+            }}
+            kadokanData={kadokanData}
+            internalData={internalData}
+          />
+        );
+      })()}
     </div>
   );
 }
