@@ -357,6 +357,50 @@ export function initializeSchema(database: Database.Database) {
       locked_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS other_incomes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      income_number TEXT NOT NULL UNIQUE,
+      description TEXT NOT NULL,
+      payer_name TEXT DEFAULT '',
+      amount REAL NOT NULL CHECK (amount > 0),
+      transaction_date TEXT NOT NULL,
+      accounting_period TEXT NOT NULL,
+      destination_coa_id INTEGER NOT NULL REFERENCES coa_accounts(id),
+      revenue_coa_id INTEGER NOT NULL REFERENCES coa_accounts(id),
+      source_channel TEXT NOT NULL DEFAULT 'MANUAL',
+      notes TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'TERCATAT' CHECK (status IN ('TERCATAT', 'DIBATALKAN')),
+      journal_id INTEGER REFERENCES journals(id),
+      reversal_journal_id INTEGER REFERENCES journals(id),
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS telegram_pending_drafts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      token TEXT NOT NULL UNIQUE,
+      chat_id TEXT NOT NULL,
+      telegram_user_id TEXT NOT NULL,
+      telegram_username TEXT DEFAULT '',
+      raw_text TEXT NOT NULL DEFAULT '',
+      parsed_json TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      resolved_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS telegram_bot_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL,
+      telegram_user_id TEXT DEFAULT '',
+      telegram_username TEXT DEFAULT '',
+      message_text TEXT DEFAULT '',
+      action_taken TEXT NOT NULL DEFAULT 'INFO',
+      status TEXT NOT NULL DEFAULT 'OK',
+      detail TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customer_id);
     CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status);
     CREATE INDEX IF NOT EXISTS idx_tripay_status ON tripay_transactions(status, reconciliation_status);
@@ -365,6 +409,8 @@ export function initializeSchema(database: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_journal_lines_coa ON journal_lines(coa_id);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_group_fee_payouts ON customer_group_fee_payouts(group_id, billing_period);
+    CREATE INDEX IF NOT EXISTS idx_other_incomes_period ON other_incomes(accounting_period, transaction_date DESC);
+    CREATE INDEX IF NOT EXISTS idx_telegram_logs_created ON telegram_bot_logs(created_at DESC);
   `);
 
   // Safe incremental column migration for existing DBs
@@ -567,6 +613,8 @@ export function seedInitialReferenceData(database: Database.Database) {
     ['ai_provider', 'GEMINI', 0],
     ['ai_model', 'gemini-4-hydrogen', 0],
     ['ai_max_tokens_per_run', '2000', 0],
+    ['telegram_enabled', 'false', 0],
+    ['telegram_allowed_chat_ids', '', 0],
     ['auto_backup_enabled', 'true', 0],
     ['company_name', 'Perwira Media ISP', 0],
     [

@@ -1,0 +1,955 @@
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import type Database from 'better-sqlite3';
+import { logAudit, type RolePermissions } from '../auth.ts';
+import { getDb } from '../db.ts';
+import { decryptSecret } from '../security.ts';
+import { createJournal, getCoaByCode, getJakartaCurrentMonthYm, getJakartaTodayYmd, roundMoney } from './accounting.ts';
+import { getAiConfig } from './ai.ts';
+
+export type ParsedEntryType = 'PENGELUARAN' | 'PEMASUKAN_UMUM' | 'PEMBAYARAN_PELANGGAN';
+
+export interface ParsedTransactionDraft {
+  entry_type: ParsedEntryType;
+  description: string;
+  amount: number;
+  transaction_date: string;
+  payment_status: 'LUNAS' | 'BELUM_DIBAYAR';
+  due_date: string;
+  party_name: string;
+  cash_coa_id: number | null;
+  category_id: number | null;
+  target_coa_id: number | null;
+  customer_id: number | null;
+  invoice_ids: number[];
+  payment_method_id: number | null;
+  reference_number: string;
+  notes: string;
+  confidence_note: string;
+}
+
+export interface CommitTransactionItem {
+  entry_type: ParsedEntryType;
+  description: string;
+  amount: number;
+  transaction_date?: string;
+  payment_status?: 'LUNAS' | 'BELUM_DIBAYAR';
+  due_date?: string;
+  party_name?: string;
+  cash_coa_id?: number | null;
+  category_id?: number | null;
+  target_coa_id?: number | null;
+  customer_id?: number | null;
+  invoice_ids?: number[];
+  payment_method_id?: number | null;
+  reference_number?: string;
+  notes?: string;
+  proof_filename?: string;
+  proof_data_url?: string;
+}
+
+export interface CommittedTransactionResult {
+  entry_type: ParsedEntryType;
+  id: number;
+  ref_number: string;
+  journal_id?: number;
+  amount: number;
+  description: string;
+  status: string;
+}
+
+function getSettingSecret(key: string): string {
+  const db = getDb();
+  const row = db
+    .prepare(`SELECT value_encrypted FROM app_settings WHERE key = ?`)
+    .get(key) as { value_encrypted: string | null } | undefined;
+  return row?.value_encrypted ? decryptSecret(row.value_encrypted) : '';
+}
+
+function isValidYmd(v: unknown): v is string {
+  return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
+}
+
+function inferBankCoaId(
+  textHint: string,
+  cashCoas: Array<{ id: number; code: string; name: string }>,
+): number | null {
+  const q = textHint.toLowerCase();
+  if (q.includes('bca')) {
+    const bca = cashCoas.find((c) => c.code === '1102' || c.name.toLowerCase().includes('bca'));
+    if (bca) return bca.id;
+  }
+  if (q.includes('mandiri')) {
+    const m = cashCoas.find((c) => c.code === '1103' || c.name.toLowerCase().includes('mandiri'));
+    if (m) return m.id;
+  }
+  if (q.includes('bri')) {
+    const bri = cashCoas.find((c) => c.code === '1104' || c.name.toLowerCase().includes('bri'));
+    if (bri) return bri.id;
+  }
+  if (q.includes('tunai') || q.includes('cash') || q.includes('kas')) {
+    const kas = cashCoas.find((c) => c.code === '1101' || c.name.toLowerCase().includes('tunai'));
+    if (kas) return kas.id;
+  }
+  const fallbackKas = cashCoas.find((c) => c.code === '1101') || cashCoas[0];
+  return fallbackKas ? fallbackKas.id : null;
+}
+
+function inferManualPaymentMethodId(
+  textHint: string,
+  methods: Array<{ id: number; code: string; name: string }>,
+): number | null {
+  const q = textHint.toLowerCase();
+  if (q.includes('bca')) {
+    const m = methods.find((p) => p.code.includes('BCA') || p.name.toLowerCase().includes('bca'));
+    if (m) return m.id;
+  }
+  if (q.includes('mandiri')) {
+    const m = methods.find((p) => p.code.includes('MANDIRI') || p.name.toLowerCase().includes('mandiri'));
+    if (m) return m.id;
+  }
+  if (q.includes('bri')) {
+    const m = methods.find((p) => p.code.includes('BRI') || p.name.toLowerCase().includes('bri'));
+    if (m) return m.id;
+  }
+  if (q.includes('transfer') || q.includes('tf') || q.includes('bank')) {
+    const m = methods.find((p) => p.code !== 'CASH');
+    if (m) return m.id;
+  }
+  const cash = methods.find((p) => p.code === 'CASH') || methods[0];
+  return cash ? cash.id : null;
+}
+
+export async function parseTransactionsWithAi(params: {
+  text: string;
+  imageBase64?: string;
+  imageMimeType?: string;
+}): Promise<{
+  items: ParsedTransactionDraft[];
+  provider: string;
+  model: string;
+}> {
+  const cleanText = String(params.text || '').trim();
+  const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
+  if (!cleanText && !hasImage) {
+    throw new Error('Masukkan teks transaksi atau lampirkan foto nota/bukti transfer terlebih dahulu.');
+  }
+
+  const cfg = getAiConfig();
+  if (!cfg.enabled) {
+    throw new Error('Modul AI sedang dinonaktifkan oleh Superadmin.');
+  }
+
+  const db = getDb();
+  const todayYmd = getJakartaTodayYmd();
+
+  const cashCoas = db
+    .prepare(
+      `SELECT id, code, name
+       FROM coa_accounts
+       WHERE is_active = 1 AND code LIKE '110%' AND code != '1105'
+       ORDER BY code ASC`,
+    )
+    .all() as Array<{ id: number; code: string; name: string }>;
+
+  const revenueCoas = db
+    .prepare(
+      `SELECT id, code, name, category
+       FROM coa_accounts
+       WHERE is_active = 1 AND (category = 'PENDAPATAN' OR code IN ('3101', '3102'))
+       ORDER BY code ASC`,
+    )
+    .all() as Array<{ id: number; code: string; name: string; category: string }>;
+
+  const expenseCategories = db
+    .prepare(
+      `SELECT ec.id, ec.name, ec.default_coa_id, ec.is_fixed_asset, c.code as coa_code, c.name as coa_name
+       FROM expense_categories ec
+       JOIN coa_accounts c ON c.id = ec.default_coa_id
+       WHERE ec.is_active = 1
+       ORDER BY ec.name ASC`,
+    )
+    .all() as Array<{
+    id: number;
+    name: string;
+    default_coa_id: number;
+    is_fixed_asset: number;
+    coa_code: string;
+    coa_name: string;
+  }>;
+
+  const manualMethods = db
+    .prepare(
+      `SELECT id, code, name, default_coa_id
+       FROM payment_methods
+       WHERE channel_type = 'MANUAL' AND is_active = 1
+       ORDER BY id ASC`,
+    )
+    .all() as Array<{ id: number; code: string; name: string; default_coa_id: number | null }>;
+
+  // Fetch active/unpaid customers for accurate matching (limit to keep prompt compact)
+  const customers = db
+    .prepare(
+      `SELECT c.id, c.customer_code, c.name, c.package_price,
+              COALESCE(SUM(CASE WHEN i.status NOT IN ('Lunas', 'Dibatalkan') THEN i.remaining_amount ELSE 0 END), 0) as unpaid_total
+       FROM customers c
+       LEFT JOIN invoices i ON i.customer_id = c.id
+       GROUP BY c.id
+       ORDER BY unpaid_total DESC, c.name ASC
+       LIMIT 250`,
+    )
+    .all() as Array<{
+    id: number;
+    customer_code: string;
+    name: string;
+    package_price: number;
+    unpaid_total: number;
+  }>;
+
+  const systemInstruction = `Anda adalah asisten akuntansi ISP Perwira Media.
+Tugas Anda mengekstrak 1 atau beberapa transaksi keuangan dari pesan teks Bahasa Indonesia dan/atau foto nota/struk/bukti transfer menjadi JSON terstruktur.
+
+TANGGAL HARI INI (Asia/Jakarta): ${todayYmd}
+
+KLASIFIKASI TIPE TRANSAKSI (entry_type):
+1. "PENGELUARAN": Pembelian, pembayaran tagihan vendor, biaya operasional (listrik, bensin, bandwidth, gaji, konsumsi, servis, beli perangkat/kabel, fee, pajak, dll), atau hutang vendor ("belum dibayar" / "tempo").
+2. "PEMBAYARAN_PELANGGAN": Pelanggan internet membayar tagihan bulanan/langganan WiFi mereka (nama pelanggan cocok dengan daftar pelanggan, atau jelas menyebut bayar tagihan/internet/langganan).
+3. "PEMASUKAN_UMUM": Pemasukan kas/bank di luar pembayaran tagihan rutin pelanggan (misal biaya pasang baru/instalasi, jual router/perangkat, pendapatan jasa setting, pendapatan lain-lain, atau tambahan modal).
+
+ATURAN PARSING:
+- Angka Indonesia: "50rb" = 50000, "1.5jt" / "1,5 juta" = 1500000, "250k" = 250000, "Rp 185.000" = 185000. Selalu isi angka positif bersih (tanpa titik/Rp).
+- Tanggal: jika tidak disebut, pakai ${todayYmd}. Jika "kemarin", kurangi 1 hari dari ${todayYmd}. Format wajib YYYY-MM-DD.
+- Jika satu kalimat/foto berisi lebih dari 1 transaksi, pisahkan menjadi beberapa item dalam array "items".
+- Pilih ID dari daftar referensi berikut (jangan mengarang ID):
+  * Akun Kas/Bank (cash_coa_id): ${JSON.stringify(cashCoas)}
+  * Kategori Pengeluaran (category_id, untuk PENGELUARAN): ${JSON.stringify(expenseCategories.map((c) => ({ id: c.id, name: c.name, coa: `${c.coa_code} ${c.coa_name}` })))}
+  * Akun Pendapatan/Modal (target_coa_id, untuk PEMASUKAN_UMUM): ${JSON.stringify(revenueCoas)}
+  * Metode Bayar Manual (payment_method_id, untuk PEMBAYARAN_PELANGGAN): ${JSON.stringify(manualMethods.map((m) => ({ id: m.id, code: m.code, name: m.name })))}
+  * Daftar Pelanggan (customer_id, untuk PEMBAYARAN_PELANGGAN): ${JSON.stringify(customers.map((c) => ({ id: c.id, name: c.name, tagihan_belum_bayar: c.unpaid_total })))}
+- Untuk PENGELUARAN: default payment_status = "LUNAS" kecuali eksplisit disebut hutang / tempo / belum dibayar ("BELUM_DIBAYAR").
+- Untuk PEMASUKAN_UMUM: isi target_coa_id dari daftar Akun Pendapatan/Modal (mis. pasang baru -> 4102, jual perangkat -> 4103, lain-lain -> 4109).
+- Jika bank tidak disebut, pilih 1101 Kas Tunai untuk tunai/cash atau tebak paling sesuai dan jelaskan singkat di confidence_note.`;
+
+  const userPrompt = cleanText
+    ? `Ekstrak transaksi dari input berikut:\n"""\n${cleanText}\n"""`
+    : 'Ekstrak transaksi dari foto nota / struk / bukti transfer terlampir.';
+
+  let rawJsonText = '';
+  let usedModel = cfg.model;
+
+  if (cfg.provider === 'GEMINI') {
+    if (!process.env.GEMINI_API_KEY) {
+      throw new Error('GEMINI_API_KEY belum tersedia di environment server.');
+    }
+    const ai = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    usedModel = cfg.model.startsWith('gemini-') ? cfg.model : 'gemini-4-hydrogen';
+
+    const parts: any[] = [];
+    if (hasImage) {
+      parts.push({
+        inlineData: {
+          mimeType: params.imageMimeType!,
+          data: params.imageBase64!,
+        },
+      });
+    }
+    parts.push({ text: userPrompt });
+
+    const response = await ai.models.generateContent({
+      model: usedModel,
+      contents: { parts },
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            items: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  entry_type: {
+                    type: Type.STRING,
+                    description: 'One of PENGELUARAN, PEMASUKAN_UMUM, or PEMBAYARAN_PELANGGAN',
+                  },
+                  description: { type: Type.STRING },
+                  amount: { type: Type.NUMBER },
+                  transaction_date: { type: Type.STRING },
+                  payment_status: { type: Type.STRING, description: 'LUNAS or BELUM_DIBAYAR' },
+                  due_date: { type: Type.STRING },
+                  party_name: { type: Type.STRING },
+                  cash_coa_id: { type: Type.NUMBER },
+                  category_id: { type: Type.NUMBER },
+                  target_coa_id: { type: Type.NUMBER },
+                  customer_id: { type: Type.NUMBER },
+                  payment_method_id: { type: Type.NUMBER },
+                  reference_number: { type: Type.STRING },
+                  notes: { type: Type.STRING },
+                  confidence_note: { type: Type.STRING },
+                },
+                required: ['entry_type', 'description', 'amount'],
+              },
+            },
+          },
+          required: ['items'],
+        },
+      },
+    });
+    rawJsonText = (response.text ?? '{"items":[]}').trim();
+  } else {
+    const openaiKey = process.env.OPENAI_API_KEY || getSettingSecret('openai_api_key');
+    if (!openaiKey) {
+      throw new Error('API Key OpenAI belum diisi di menu Pengaturan AI.');
+    }
+    usedModel = cfg.model.startsWith('gpt-') ? cfg.model : 'gpt-4o-mini';
+
+    const contentParts: any[] = [{ type: 'text', text: userPrompt }];
+    if (hasImage) {
+      contentParts.push({
+        type: 'image_url',
+        image_url: { url: `data:${params.imageMimeType};base64,${params.imageBase64}` },
+      });
+    }
+
+    const response = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${openaiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: usedModel,
+        response_format: { type: 'json_object' },
+        messages: [
+          {
+            role: 'system',
+            content:
+              systemInstruction +
+              '\nBalas HANYA JSON object berbentuk {"items":[{entry_type,description,amount,transaction_date,payment_status,due_date,party_name,cash_coa_id,category_id,target_coa_id,customer_id,payment_method_id,reference_number,notes,confidence_note}]}.',
+          },
+          { role: 'user', content: contentParts },
+        ],
+      }),
+    });
+    const json = (await response.json()) as any;
+    if (!response.ok) {
+      throw new Error(json?.error?.message || `OpenAI API error (${response.status})`);
+    }
+    rawJsonText = String(json?.choices?.[0]?.message?.content || '{"items":[]}').trim();
+  }
+
+  let parsedPayload: any = { items: [] };
+  try {
+    parsedPayload = JSON.parse(rawJsonText);
+  } catch {
+    const match = rawJsonText.match(/\{[\s\S]*\}/);
+    if (match) parsedPayload = JSON.parse(match[0]);
+  }
+
+  const rawItems: any[] = Array.isArray(parsedPayload?.items)
+    ? parsedPayload.items
+    : Array.isArray(parsedPayload)
+    ? parsedPayload
+    : [];
+
+  if (rawItems.length === 0) {
+    throw new Error('AI tidak menemukan transaksi yang dapat dicatat dari input tersebut. Coba sebutkan nominal & keterangan lebih jelas.');
+  }
+
+  const cashCoaSet = new Set(cashCoas.map((c) => c.id));
+  const revCoaSet = new Set(revenueCoas.map((c) => c.id));
+  const catMap = new Map(expenseCategories.map((c) => [c.id, c]));
+  const methodSet = new Set(manualMethods.map((m) => m.id));
+  const customerMap = new Map(customers.map((c) => [c.id, c]));
+
+  const defaultExpenseCat =
+    expenseCategories.find((c) => c.name.toLowerCase().includes('operasional lainnya')) || expenseCategories[0];
+  const defaultRevCoa =
+    revenueCoas.find((c) => c.code === '4109') ||
+    revenueCoas.find((c) => c.category === 'PENDAPATAN') ||
+    revenueCoas[0];
+
+  const items: ParsedTransactionDraft[] = [];
+
+  for (const raw of rawItems) {
+    const entryType: ParsedEntryType =
+      raw.entry_type === 'PEMASUKAN_UMUM' || raw.entry_type === 'PEMBAYARAN_PELANGGAN'
+        ? raw.entry_type
+        : 'PENGELUARAN';
+
+    const amount = roundMoney(Number(raw.amount || 0));
+    if (amount <= 0) continue;
+
+    const txDate = isValidYmd(raw.transaction_date) ? raw.transaction_date.trim() : todayYmd;
+    const dueDate = isValidYmd(raw.due_date) ? raw.due_date.trim() : '';
+    const desc = String(raw.description || '').trim() || 'Transaksi via AI';
+    const partyName = String(raw.party_name || '').trim();
+    const combinedHint = `${cleanText} ${desc} ${partyName} ${raw.notes || ''}`;
+
+    const resolvedCashCoaId =
+      raw.cash_coa_id && cashCoaSet.has(Number(raw.cash_coa_id))
+        ? Number(raw.cash_coa_id)
+        : inferBankCoaId(combinedHint, cashCoas);
+
+    if (entryType === 'PENGELUARAN') {
+      const cat =
+        (raw.category_id && catMap.get(Number(raw.category_id))) || defaultExpenseCat;
+      const paymentStatus = raw.payment_status === 'BELUM_DIBAYAR' ? 'BELUM_DIBAYAR' : 'LUNAS';
+      items.push({
+        entry_type: 'PENGELUARAN',
+        description: desc,
+        amount,
+        transaction_date: txDate,
+        payment_status: paymentStatus,
+        due_date: paymentStatus === 'BELUM_DIBAYAR' ? dueDate : '',
+        party_name: partyName,
+        cash_coa_id: resolvedCashCoaId,
+        category_id: cat ? cat.id : null,
+        target_coa_id: cat ? cat.default_coa_id : null,
+        customer_id: null,
+        invoice_ids: [],
+        payment_method_id: null,
+        reference_number: '',
+        notes: String(raw.notes || '').trim(),
+        confidence_note: String(raw.confidence_note || '').trim(),
+      });
+    } else if (entryType === 'PEMBAYARAN_PELANGGAN') {
+      let matchedCust = raw.customer_id ? customerMap.get(Number(raw.customer_id)) : undefined;
+      if (!matchedCust && partyName) {
+        const needle = partyName.toLowerCase();
+        matchedCust =
+          customers.find((c) => c.name.toLowerCase() === needle) ||
+          customers.find((c) => c.name.toLowerCase().includes(needle) || needle.includes(c.name.toLowerCase()));
+      }
+
+      if (!matchedCust) {
+        // Fallback smoothly to PEMASUKAN_UMUM if customer cannot be resolved
+        const fallbackRev =
+          raw.target_coa_id && revCoaSet.has(Number(raw.target_coa_id))
+            ? Number(raw.target_coa_id)
+            : defaultRevCoa?.id ?? null;
+        items.push({
+          entry_type: 'PEMASUKAN_UMUM',
+          description: desc,
+          amount,
+          transaction_date: txDate,
+          payment_status: 'LUNAS',
+          due_date: '',
+          party_name: partyName,
+          cash_coa_id: resolvedCashCoaId,
+          category_id: null,
+          target_coa_id: fallbackRev,
+          customer_id: null,
+          invoice_ids: [],
+          payment_method_id: null,
+          reference_number: String(raw.reference_number || '').trim(),
+          notes: String(raw.notes || '').trim(),
+          confidence_note:
+            String(raw.confidence_note || '').trim() ||
+            'Pelanggan tidak ditemukan di daftar, dialihkan ke Pemasukan Umum (bisa diubah manual).',
+        });
+        continue;
+      }
+
+      const unpaidInvoices = db
+        .prepare(
+          `SELECT id, remaining_amount
+           FROM invoices
+           WHERE customer_id = ? AND status NOT IN ('Lunas', 'Dibatalkan') AND remaining_amount > 0
+           ORDER BY billing_period ASC, id ASC`,
+        )
+        .all(matchedCust.id) as Array<{ id: number; remaining_amount: number }>;
+
+      const selectedInvIds: number[] = [];
+      let accum = 0;
+      for (const inv of unpaidInvoices) {
+        if (accum >= amount - 0.01) break;
+        selectedInvIds.push(inv.id);
+        accum = roundMoney(accum + Number(inv.remaining_amount || 0));
+      }
+
+      const methodId =
+        raw.payment_method_id && methodSet.has(Number(raw.payment_method_id))
+          ? Number(raw.payment_method_id)
+          : inferManualPaymentMethodId(combinedHint, manualMethods);
+
+      items.push({
+        entry_type: 'PEMBAYARAN_PELANGGAN',
+        description: desc,
+        amount,
+        transaction_date: txDate,
+        payment_status: 'LUNAS',
+        due_date: '',
+        party_name: matchedCust.name,
+        cash_coa_id: resolvedCashCoaId,
+        category_id: null,
+        target_coa_id: null,
+        customer_id: matchedCust.id,
+        invoice_ids: selectedInvIds,
+        payment_method_id: methodId,
+        reference_number: String(raw.reference_number || '').trim(),
+        notes: String(raw.notes || desc).trim(),
+        confidence_note: String(raw.confidence_note || '').trim(),
+      });
+    } else {
+      const targetRev =
+        raw.target_coa_id && revCoaSet.has(Number(raw.target_coa_id))
+          ? Number(raw.target_coa_id)
+          : combinedHint.toLowerCase().includes('pasang') || combinedHint.toLowerCase().includes('instalasi')
+          ? revenueCoas.find((c) => c.code === '4102')?.id ?? defaultRevCoa?.id ?? null
+          : combinedHint.toLowerCase().includes('router') || combinedHint.toLowerCase().includes('perangkat')
+          ? revenueCoas.find((c) => c.code === '4103')?.id ?? defaultRevCoa?.id ?? null
+          : defaultRevCoa?.id ?? null;
+
+      items.push({
+        entry_type: 'PEMASUKAN_UMUM',
+        description: desc,
+        amount,
+        transaction_date: txDate,
+        payment_status: 'LUNAS',
+        due_date: '',
+        party_name: partyName,
+        cash_coa_id: resolvedCashCoaId,
+        category_id: null,
+        target_coa_id: targetRev,
+        customer_id: null,
+        invoice_ids: [],
+        payment_method_id: null,
+        reference_number: String(raw.reference_number || '').trim(),
+        notes: String(raw.notes || '').trim(),
+        confidence_note: String(raw.confidence_note || '').trim(),
+      });
+    }
+  }
+
+  if (items.length === 0) {
+    throw new Error('Nominal transaksi harus lebih dari 0.');
+  }
+
+  return {
+    items,
+    provider: cfg.provider,
+    model: usedModel,
+  };
+}
+
+export function commitParsedTransactions(params: {
+  items: CommitTransactionItem[];
+  actorId: number;
+  actorUsername: string;
+  actorRole: string;
+  actorPermissions: Partial<RolePermissions> | Record<string, boolean>;
+  sourceChannel: 'WEB_AI' | 'TELEGRAM' | 'MANUAL';
+  telegramMeta?: string;
+}): CommittedTransactionResult[] {
+  const db = getDb();
+  const isSuper = params.actorRole === 'SUPERADMIN';
+  const perms = params.actorPermissions as Record<string, boolean | undefined>;
+  const canExpenses = isSuper || Boolean(perms.manage_expenses);
+  const canCash = isSuper || Boolean(perms.record_manual_cash);
+  const canBank = isSuper || Boolean(perms.record_manual_bank);
+
+  if (!Array.isArray(params.items) || params.items.length === 0) {
+    throw new Error('Tidak ada item transaksi untuk disimpan.');
+  }
+
+  const results: CommittedTransactionResult[] = [];
+  const todayYmd = getJakartaTodayYmd();
+
+  db.transaction(() => {
+    params.items.forEach((item, index) => {
+      const amount = roundMoney(Number(item.amount));
+      const desc = String(item.description || '').trim();
+      const txDate = isValidYmd(item.transaction_date) ? item.transaction_date.trim() : todayYmd;
+      const accPeriod = txDate.slice(0, 7);
+      const uniqueSuffix = `${Date.now().toString().slice(-4)}${index}`;
+
+      if (!desc || amount <= 0) {
+        throw new Error(`Item #${index + 1}: deskripsi dan nominal > 0 wajib diisi.`);
+      }
+
+      if (item.entry_type === 'PENGELUARAN') {
+        if (!canExpenses) {
+          throw new Error('Anda tidak memiliki izin mencatat pengeluaran.');
+        }
+        const cat = db
+          .prepare(`SELECT * FROM expense_categories WHERE id = ? AND is_active = 1`)
+          .get(Number(item.category_id)) as any;
+        if (!cat) {
+          throw new Error(`Item #${index + 1}: kategori pengeluaran tidak valid.`);
+        }
+
+        const isUnpaidBill = item.payment_status === 'BELUM_DIBAYAR';
+        const paymentStatus = isUnpaidBill ? 'BELUM_DIBAYAR' : 'LUNAS';
+        const isFixedAsset = Boolean(cat.is_fixed_asset);
+        let targetCoaId = Number(item.target_coa_id || cat.default_coa_id);
+        if (isFixedAsset) {
+          const targetCoa = db.prepare(`SELECT id, code, category FROM coa_accounts WHERE id = ?`).get(targetCoaId) as any;
+          if (!targetCoa || (targetCoa.category !== 'ASET' && !String(targetCoa.code || '').startsWith('12'))) {
+            targetCoaId = getCoaByCode(db, '1201').id;
+          }
+        }
+
+        const sourceCoaId = isUnpaidBill
+          ? getCoaByCode(db, '2101').id
+          : Number(item.cash_coa_id || getCoaByCode(db, '1101').id);
+
+        if (!isUnpaidBill) {
+          const srcCoa = db.prepare(`SELECT id, code, is_active FROM coa_accounts WHERE id = ?`).get(sourceCoaId) as any;
+          if (!srcCoa || !srcCoa.is_active || !String(srcCoa.code || '').startsWith('110')) {
+            throw new Error(`Item #${index + 1}: rekening Kas/Bank sumber dana tidak valid.`);
+          }
+        }
+
+        const expNumber = `EXP-${accPeriod.replace('-', '')}-${uniqueSuffix}`;
+        const vendorName = String(item.party_name || '').trim();
+        const dueDate = isUnpaidBill && isValidYmd(item.due_date) ? item.due_date.trim() : '';
+
+        const journalId = createJournal(db, {
+          journalDate: txDate,
+          referenceType: isFixedAsset ? 'ASSET_PURCHASE' : isUnpaidBill ? 'VENDOR_BILL' : 'EXPENSE',
+          referenceCode: expNumber,
+          description: `${isFixedAsset ? 'Pembelian Aset Tetap' : isUnpaidBill ? 'Tagihan Vendor (Hutang)' : 'Pengeluaran'}: ${desc}${vendorName ? ` · ${vendorName}` : ''}`,
+          createdBy: params.actorId,
+          approvedBy: params.actorId,
+          prefix: isUnpaidBill ? 'AP' : 'EXP',
+          lines: [
+            { coaId: targetCoaId, debit: amount, credit: 0, description: desc },
+            {
+              coaId: sourceCoaId,
+              debit: 0,
+              credit: amount,
+              description: isUnpaidBill ? `Hutang tagihan ${expNumber}` : `Pembayaran ${expNumber}`,
+            },
+          ],
+        });
+
+        const info = db
+          .prepare(
+            `INSERT INTO expenses (
+              expense_number, category_id, description, amount, transaction_date, accounting_period,
+              source_coa_id, target_coa_id, is_fixed_asset, payment_status, due_date, vendor_name, paid_at,
+              proof_filename, proof_data_url, journal_id, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            expNumber,
+            cat.id,
+            desc,
+            amount,
+            txDate,
+            accPeriod,
+            sourceCoaId,
+            targetCoaId,
+            isFixedAsset ? 1 : 0,
+            paymentStatus,
+            dueDate,
+            vendorName,
+            isUnpaidBill ? '' : txDate,
+            String(item.proof_filename || ''),
+            String(item.proof_data_url || ''),
+            journalId,
+            params.actorId,
+          );
+        const expId = Number(info.lastInsertRowid);
+
+        if (isFixedAsset) {
+          const accumCoaId = getCoaByCode(db, '1290').id;
+          const deprExpCoaId = getCoaByCode(db, '5108').id;
+          const monthlyDepr = roundMoney(amount / 36);
+          const assetCode = `AST-${accPeriod.replace('-', '')}-${expId}`;
+          db.prepare(
+            `INSERT INTO fixed_assets (
+              asset_code, name, expense_id, acquisition_date, acquisition_cost, useful_life_months,
+              salvage_value, monthly_depreciation, asset_coa_id, accum_depr_coa_id, expense_depr_coa_id
+            ) VALUES (?, ?, ?, ?, ?, 36, 0, ?, ?, ?, ?)`,
+          ).run(assetCode, desc, expId, txDate, amount, monthlyDepr, targetCoaId, accumCoaId, deprExpCoaId);
+        }
+
+        logAudit(db, {
+          userId: params.actorId,
+          username: params.actorUsername,
+          action: 'CREATE_EXPENSE',
+          entityType: 'expenses',
+          entityId: expId,
+          summary: `[${params.sourceChannel}${params.telegramMeta ? ` ${params.telegramMeta}` : ''}] Mencatat pengeluaran ${expNumber} Rp${amount.toLocaleString('id-ID')} (${desc})`,
+        });
+
+        results.push({
+          entry_type: 'PENGELUARAN',
+          id: expId,
+          ref_number: expNumber,
+          journal_id: journalId,
+          amount,
+          description: desc,
+          status: paymentStatus,
+        });
+      } else if (item.entry_type === 'PEMASUKAN_UMUM') {
+        if (!canExpenses) {
+          throw new Error('Anda tidak memiliki izin mencatat pemasukan umum ke buku besar.');
+        }
+
+        const destCoaId = Number(item.cash_coa_id || getCoaByCode(db, '1101').id);
+        const destCoa = db.prepare(`SELECT id, code, name, is_active FROM coa_accounts WHERE id = ?`).get(destCoaId) as any;
+        if (!destCoa || !destCoa.is_active || !String(destCoa.code || '').startsWith('110') || destCoa.code === '1105') {
+          throw new Error(`Item #${index + 1}: rekening Kas/Bank penerima tidak valid.`);
+        }
+
+        const revCoaId = Number(item.target_coa_id || getCoaByCode(db, '4109').id);
+        const revCoa = db.prepare(`SELECT id, code, category, is_active FROM coa_accounts WHERE id = ?`).get(revCoaId) as any;
+        if (!revCoa || !revCoa.is_active || (revCoa.category !== 'PENDAPATAN' && !['3101', '3102'].includes(revCoa.code))) {
+          throw new Error(`Item #${index + 1}: akun pendapatan/modal tujuan tidak valid.`);
+        }
+
+        const incNumber = `INC-${accPeriod.replace('-', '')}-${uniqueSuffix}`;
+        const payerName = String(item.party_name || '').trim();
+        const notes = String(item.notes || '').trim();
+
+        const journalId = createJournal(db, {
+          journalDate: txDate,
+          referenceType: 'OTHER_INCOME',
+          referenceCode: incNumber,
+          description: `Pemasukan (${params.sourceChannel}): ${desc}${payerName ? ` · ${payerName}` : ''}`,
+          createdBy: params.actorId,
+          approvedBy: params.actorId,
+          prefix: 'INC',
+          lines: [
+            { coaId: destCoaId, debit: amount, credit: 0, description: `Terima dana ${incNumber}` },
+            { coaId: revCoaId, debit: 0, credit: amount, description: desc },
+          ],
+        });
+
+        const info = db
+          .prepare(
+            `INSERT INTO other_incomes (
+              income_number, description, payer_name, amount, transaction_date, accounting_period,
+              destination_coa_id, revenue_coa_id, source_channel, notes, status, journal_id, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TERCATAT', ?, ?)`,
+          )
+          .run(
+            incNumber,
+            desc,
+            payerName,
+            amount,
+            txDate,
+            accPeriod,
+            destCoaId,
+            revCoaId,
+            params.sourceChannel,
+            notes,
+            journalId,
+            params.actorId,
+          );
+        const incId = Number(info.lastInsertRowid);
+
+        logAudit(db, {
+          userId: params.actorId,
+          username: params.actorUsername,
+          action: 'CREATE_OTHER_INCOME',
+          entityType: 'other_incomes',
+          entityId: incId,
+          summary: `[${params.sourceChannel}${params.telegramMeta ? ` ${params.telegramMeta}` : ''}] Mencatat pemasukan ${incNumber} Rp${amount.toLocaleString('id-ID')} (${desc})`,
+        });
+
+        results.push({
+          entry_type: 'PEMASUKAN_UMUM',
+          id: incId,
+          ref_number: incNumber,
+          journal_id: journalId,
+          amount,
+          description: desc,
+          status: 'TERCATAT',
+        });
+      } else {
+        // PEMBAYARAN_PELANGGAN
+        const customerId = Number(item.customer_id);
+        const cust = db.prepare(`SELECT id, name FROM customers WHERE id = ?`).get(customerId) as any;
+        if (!cust) {
+          throw new Error(`Item #${index + 1}: pelanggan tidak ditemukan.`);
+        }
+
+        const pm = db
+          .prepare(`SELECT * FROM payment_methods WHERE id = ? AND channel_type = 'MANUAL' AND is_active = 1`)
+          .get(Number(item.payment_method_id)) as any;
+        if (!pm) {
+          throw new Error(`Item #${index + 1}: metode pembayaran manual tidak valid.`);
+        }
+
+        const isCash = pm.code === 'CASH';
+        if (isCash && !canCash) {
+          throw new Error('Tidak memiliki izin mencatat pembayaran tunai.');
+        }
+        if (!isCash && !canBank) {
+          throw new Error('Tidak memiliki izin mencatat transfer bank manual.');
+        }
+
+        const rawIds: number[] = Array.isArray(item.invoice_ids)
+          ? item.invoice_ids.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0)
+          : [];
+        const invoiceIds = Array.from(new Set(rawIds));
+
+        for (const invId of invoiceIds) {
+          const inv = db
+            .prepare(`SELECT id, invoice_number, customer_id, status, remaining_amount FROM invoices WHERE id = ?`)
+            .get(invId) as any;
+          if (!inv || inv.customer_id !== customerId || inv.status === 'Dibatalkan') {
+            throw new Error(`Invoice #${invId} tidak valid untuk pelanggan ${cust.name}.`);
+          }
+          if (inv.status === 'Lunas' || roundMoney(inv.remaining_amount) <= 0) {
+            throw new Error(`Invoice ${inv.invoice_number} sudah Lunas.`);
+          }
+        }
+
+        const refNo = String(item.reference_number || '').trim();
+        if (refNo) {
+          const dup = db
+            .prepare(`SELECT id FROM manual_payments WHERE reference_number = ? AND verification_status != 'DITOLAK'`)
+            .get(refNo);
+          if (dup) {
+            throw new Error(`Nomor referensi transfer "${refNo}" sudah tercatat sebelumnya.`);
+          }
+        }
+
+        const payNumber = `MAN-${getJakartaCurrentMonthYm().replace('-', '')}-${uniqueSuffix}`;
+        const info = db
+          .prepare(
+            `INSERT INTO manual_payments (
+              payment_number, customer_id, invoice_id, invoice_ids_json, payment_date, amount, payment_method_id,
+              reference_number, destination_account, proof_filename, proof_data_url, notes,
+              received_by_user_id, verification_status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MENUNGGU_VERIFIKASI')`,
+          )
+          .run(
+            payNumber,
+            customerId,
+            invoiceIds[0] ?? null,
+            invoiceIds.length > 0 ? JSON.stringify(invoiceIds) : '',
+            txDate,
+            amount,
+            pm.id,
+            refNo,
+            '',
+            String(item.proof_filename || ''),
+            String(item.proof_data_url || ''),
+            String(item.notes || desc).trim(),
+            params.actorId,
+          );
+        const mpId = Number(info.lastInsertRowid);
+
+        logAudit(db, {
+          userId: params.actorId,
+          username: params.actorUsername,
+          action: 'CREATE_MANUAL_PAYMENT',
+          entityType: 'manual_payments',
+          entityId: mpId,
+          summary: `[${params.sourceChannel}${params.telegramMeta ? ` ${params.telegramMeta}` : ''}] Mencatat pembayaran pelanggan ${cust.name} (${payNumber}) Rp${amount.toLocaleString('id-ID')}`,
+        });
+
+        results.push({
+          entry_type: 'PEMBAYARAN_PELANGGAN',
+          id: mpId,
+          ref_number: payNumber,
+          amount,
+          description: `Pembayaran ${cust.name} (${pm.name})`,
+          status: 'MENUNGGU_VERIFIKASI',
+        });
+      }
+    });
+  })();
+
+  return results;
+}
+
+export function createOtherIncome(params: {
+  description: string;
+  payer_name?: string;
+  amount: number;
+  transaction_date?: string;
+  destination_coa_id: number;
+  revenue_coa_id: number;
+  notes?: string;
+  actorId: number;
+  actorUsername: string;
+  sourceChannel?: 'MANUAL' | 'WEB_AI' | 'TELEGRAM';
+}) {
+  const db = getDb();
+  const amount = roundMoney(Number(params.amount));
+  const desc = String(params.description || '').trim();
+  if (!desc || amount <= 0 || !params.destination_coa_id || !params.revenue_coa_id) {
+    throw new Error('Deskripsi, nominal > 0, rekening kas/bank, dan akun pendapatan wajib diisi.');
+  }
+
+  const txDate = isValidYmd(params.transaction_date) ? params.transaction_date.trim() : getJakartaTodayYmd();
+  const accPeriod = txDate.slice(0, 7);
+
+  const destCoa = db.prepare(`SELECT id, code, is_active FROM coa_accounts WHERE id = ?`).get(Number(params.destination_coa_id)) as any;
+  if (!destCoa || !destCoa.is_active || !String(destCoa.code || '').startsWith('110') || destCoa.code === '1105') {
+    throw new Error('Rekening Kas/Bank penerima tidak valid.');
+  }
+
+  const revCoa = db.prepare(`SELECT id, code, category, is_active FROM coa_accounts WHERE id = ?`).get(Number(params.revenue_coa_id)) as any;
+  if (!revCoa || !revCoa.is_active || (revCoa.category !== 'PENDAPATAN' && !['3101', '3102'].includes(revCoa.code))) {
+    throw new Error('Akun Pendapatan/Modal tidak valid.');
+  }
+
+  const incNumber = `INC-${accPeriod.replace('-', '')}-${Date.now().toString().slice(-5)}`;
+  const payerName = String(params.payer_name || '').trim();
+  const notes = String(params.notes || '').trim();
+  const channel = params.sourceChannel || 'MANUAL';
+
+  const result = db.transaction(() => {
+    const journalId = createJournal(db, {
+      journalDate: txDate,
+      referenceType: 'OTHER_INCOME',
+      referenceCode: incNumber,
+      description: `Pemasukan: ${desc}${payerName ? ` · ${payerName}` : ''}`,
+      createdBy: params.actorId,
+      approvedBy: params.actorId,
+      prefix: 'INC',
+      lines: [
+        { coaId: destCoa.id, debit: amount, credit: 0, description: `Terima dana ${incNumber}` },
+        { coaId: revCoa.id, debit: 0, credit: amount, description: desc },
+      ],
+    });
+
+    const info = db
+      .prepare(
+        `INSERT INTO other_incomes (
+          income_number, description, payer_name, amount, transaction_date, accounting_period,
+          destination_coa_id, revenue_coa_id, source_channel, notes, status, journal_id, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TERCATAT', ?, ?)`,
+      )
+      .run(
+        incNumber,
+        desc,
+        payerName,
+        amount,
+        txDate,
+        accPeriod,
+        destCoa.id,
+        revCoa.id,
+        channel,
+        notes,
+        journalId,
+        params.actorId,
+      );
+    const id = Number(info.lastInsertRowid);
+
+    logAudit(db, {
+      userId: params.actorId,
+      username: params.actorUsername,
+      action: 'CREATE_OTHER_INCOME',
+      entityType: 'other_incomes',
+      entityId: id,
+      summary: `Mencatat pemasukan ${incNumber} sebesar Rp${amount.toLocaleString('id-ID')} (${desc})`,
+    });
+
+    return { id, income_number: incNumber, journal_id: journalId };
+  })();
+
+  return result;
+}

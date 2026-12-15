@@ -12,10 +12,22 @@ import {
   getJakartaCurrentMonthYm,
   getJakartaTodayYmd,
   getTrialBalance,
+  reverseJournal,
   roundMoney,
 } from '../services/accounting.ts';
 import { getAiConfig, runAiFinancialAnalysis, saveAiConfig } from '../services/ai.ts';
+import {
+  commitParsedTransactions,
+  createOtherIncome,
+  parseTransactionsWithAi,
+} from '../services/aiTransactionEntry.ts';
 import { autoReconcileTripayTransaction, postTripaySettlementJournal } from '../services/reconciliation.ts';
+import {
+  allowTelegramChatId,
+  getTelegramConfig,
+  saveTelegramConfig,
+  testTelegramBotConnection,
+} from '../services/telegramBot.ts';
 import {
   fetchTripayTransactionDetail,
   getTripayConfig,
@@ -2303,3 +2315,274 @@ financeRouter.delete('/ai/analyses/:id', requireAuth, requirePermission('run_ai'
     res.status(400).json({ error: err?.message || 'Gagal menghapus riwayat analisis AI.' });
   }
 });
+
+// ==================== AI INPUT PEMASUKAN & PENGELUARAN ====================
+function canUseAiTransactionEntry(user: AuthenticatedRequest['user']): boolean {
+  if (!user) return false;
+  if (user.role === 'SUPERADMIN') return true;
+  const p = user.permissions || {};
+  return Boolean(p.manage_expenses || p.record_manual_cash || p.record_manual_bank);
+}
+
+financeRouter.get('/ai/entry-options', requireAuth, (req: AuthenticatedRequest, res) => {
+  if (!canUseAiTransactionEntry(req.user)) {
+    res.status(403).json({ error: 'Anda tidak memiliki izin menggunakan input transaksi AI.' });
+    return;
+  }
+  const db = getDb();
+  const cashCoas = db
+    .prepare(
+      `SELECT id, code, name FROM coa_accounts
+       WHERE is_active = 1 AND code LIKE '110%' AND code != '1105'
+       ORDER BY code ASC`,
+    )
+    .all();
+  const revenueCoas = db
+    .prepare(
+      `SELECT id, code, name, category FROM coa_accounts
+       WHERE is_active = 1 AND (category = 'PENDAPATAN' OR code IN ('3101', '3102'))
+       ORDER BY code ASC`,
+    )
+    .all();
+  const expenseCategories = db
+    .prepare(
+      `SELECT ec.id, ec.name, ec.default_coa_id, ec.is_fixed_asset, c.code as coa_code, c.name as coa_name
+       FROM expense_categories ec
+       JOIN coa_accounts c ON c.id = ec.default_coa_id
+       WHERE ec.is_active = 1
+       ORDER BY ec.name ASC`,
+    )
+    .all();
+  const manualMethods = db
+    .prepare(
+      `SELECT id, code, name FROM payment_methods
+       WHERE channel_type = 'MANUAL' AND is_active = 1
+       ORDER BY id ASC`,
+    )
+    .all();
+  const customers = db
+    .prepare(
+      `SELECT id, customer_code, name, phone
+       FROM customers
+       ORDER BY name ASC`,
+    )
+    .all();
+
+  res.json({
+    cashCoas,
+    revenueCoas,
+    expenseCategories,
+    manualMethods,
+    customers,
+  });
+});
+
+financeRouter.post('/ai/parse-transaction', requireAuth, async (req: AuthenticatedRequest, res) => {
+  if (!canUseAiTransactionEntry(req.user)) {
+    res.status(403).json({ error: 'Anda tidak memiliki izin menggunakan input transaksi AI.' });
+    return;
+  }
+  try {
+    const { text, image_data_url } = req.body || {};
+    let imageBase64: string | undefined;
+    let imageMimeType: string | undefined;
+
+    if (typeof image_data_url === 'string' && image_data_url.trim() !== '') {
+      const m = image_data_url.trim().match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/i);
+      if (!m) {
+        res.status(400).json({ error: 'Format gambar tidak didukung. Gunakan JPG, PNG, atau WEBP.' });
+        return;
+      }
+      const byteLen = Buffer.byteLength(m[2], 'base64');
+      if (byteLen > 5 * 1024 * 1024) {
+        res.status(400).json({ error: 'Ukuran foto maksimal 5 MB.' });
+        return;
+      }
+      imageMimeType = m[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : m[1].toLowerCase();
+      imageBase64 = m[2];
+    }
+
+    const parsed = await parseTransactionsWithAi({
+      text: String(text || ''),
+      imageBase64,
+      imageMimeType,
+    });
+    res.json(parsed);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal menganalisis transaksi dengan AI.' });
+  }
+});
+
+financeRouter.post('/ai/commit-transactions', requireAuth, (req: AuthenticatedRequest, res) => {
+  if (!canUseAiTransactionEntry(req.user)) {
+    res.status(403).json({ error: 'Anda tidak memiliki izin menyimpan transaksi.' });
+    return;
+  }
+  try {
+    const { items } = req.body || {};
+    const committed = commitParsedTransactions({
+      items,
+      actorId: req.user!.id,
+      actorUsername: req.user!.username,
+      actorRole: req.user!.role,
+      actorPermissions: req.user!.permissions || {},
+      sourceChannel: 'WEB_AI',
+    });
+    res.status(201).json({ ok: true, committed });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal menyimpan transaksi ke pembukuan.' });
+  }
+});
+
+// ==================== PEMASUKAN UMUM (OTHER INCOMES) ====================
+financeRouter.get('/other-incomes', requireAuth, (_req, res) => {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT oi.*,
+              dc.code as dest_coa_code, dc.name as dest_coa_name,
+              rc.code as rev_coa_code, rc.name as rev_coa_name,
+              j.journal_number,
+              u.full_name as created_by_name
+       FROM other_incomes oi
+       JOIN coa_accounts dc ON dc.id = oi.destination_coa_id
+       JOIN coa_accounts rc ON rc.id = oi.revenue_coa_id
+       LEFT JOIN journals j ON j.id = oi.journal_id
+       LEFT JOIN users u ON u.id = oi.created_by
+       ORDER BY oi.transaction_date DESC, oi.id DESC`,
+    )
+    .all();
+  res.json(rows);
+});
+
+financeRouter.post('/other-incomes', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
+  try {
+    const { description, payer_name, amount, transaction_date, destination_coa_id, revenue_coa_id, notes } = req.body || {};
+    const created = createOtherIncome({
+      description: String(description || ''),
+      payer_name: String(payer_name || ''),
+      amount: Number(amount),
+      transaction_date: transaction_date ? String(transaction_date) : undefined,
+      destination_coa_id: Number(destination_coa_id),
+      revenue_coa_id: Number(revenue_coa_id),
+      notes: String(notes || ''),
+      actorId: req.user!.id,
+      actorUsername: req.user!.username,
+      sourceChannel: 'MANUAL',
+    });
+    res.status(201).json({ ok: true, ...created });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal mencatat pemasukan.' });
+  }
+});
+
+financeRouter.post('/other-incomes/:id/cancel', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
+  try {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const reason = String(req.body?.reason || '').trim() || 'Dibatalkan oleh admin';
+    const row = db.prepare(`SELECT * FROM other_incomes WHERE id = ?`).get(id) as any;
+    if (!row) {
+      res.status(404).json({ error: 'Data pemasukan tidak ditemukan.' });
+      return;
+    }
+    if (row.status === 'DIBATALKAN') {
+      res.status(400).json({ error: 'Pemasukan ini sudah dibatalkan.' });
+      return;
+    }
+
+    db.transaction(() => {
+      let revJournalId: number | null = null;
+      if (row.journal_id) {
+        revJournalId = reverseJournal(db, row.journal_id, reason, req.user!.id, req.user!.username);
+      }
+      db.prepare(`UPDATE other_incomes SET status = 'DIBATALKAN', reversal_journal_id = ? WHERE id = ?`).run(
+        revJournalId,
+        id,
+      );
+      logAudit(db, {
+        userId: req.user!.id,
+        username: req.user!.username,
+        action: 'CANCEL_OTHER_INCOME',
+        entityType: 'other_incomes',
+        entityId: id,
+        summary: `Membatalkan pemasukan ${row.income_number} (${reason})`,
+      });
+    })();
+
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal membatalkan pemasukan.' });
+  }
+});
+
+// ==================== TELEGRAM BOT CONFIG & LOGS ====================
+financeRouter.get('/telegram/config', requireAuth, requirePermission('manage_ai_config'), (_req, res) => {
+  const db = getDb();
+  const actorUsers = db
+    .prepare(`SELECT id, username, full_name, role FROM users WHERE is_active = 1 ORDER BY id ASC`)
+    .all();
+  res.json({
+    config: getTelegramConfig(),
+    actorUsers,
+  });
+});
+
+financeRouter.post('/telegram/config', requireAuth, requirePermission('manage_ai_config'), (req: AuthenticatedRequest, res) => {
+  try {
+    const { enabled, botToken, clearToken, allowedChatIds, actorUserId } = req.body || {};
+    const config = saveTelegramConfig(
+      { enabled, botToken, clearToken, allowedChatIds, actorUserId },
+      req.user!.id,
+      req.user!.username,
+    );
+    res.json({ ok: true, config });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal menyimpan konfigurasi Bot Telegram.' });
+  }
+});
+
+financeRouter.post('/telegram/test', requireAuth, requirePermission('manage_ai_config'), async (req, res) => {
+  try {
+    const { botToken } = req.body || {};
+    const bot = await testTelegramBotConnection(botToken);
+    res.json({ ok: true, bot });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal terhubung ke Bot Telegram.' });
+  }
+});
+
+financeRouter.get('/telegram/logs', requireAuth, requirePermission('manage_ai_config'), (_req, res) => {
+  const db = getDb();
+  const cfg = getTelegramConfig();
+  const allowedSet = new Set(cfg.allowedChatIds);
+
+  const logs = db
+    .prepare(`SELECT * FROM telegram_bot_logs ORDER BY id DESC LIMIT 100`)
+    .all();
+
+  const pendingChats = db
+    .prepare(
+      `SELECT chat_id, telegram_user_id, telegram_username, MAX(created_at) as last_seen, COUNT(*) as attempts
+       FROM telegram_bot_logs
+       WHERE action_taken = 'UNAUTHORIZED'
+       GROUP BY chat_id
+       ORDER BY last_seen DESC
+       LIMIT 20`,
+    )
+    .all()
+    .filter((r: any) => !allowedSet.has(String(r.chat_id)));
+
+  res.json({ logs, pendingChats });
+});
+
+financeRouter.post('/telegram/allow-chat', requireAuth, requirePermission('manage_ai_config'), (req: AuthenticatedRequest, res) => {
+  try {
+    const { chatId } = req.body || {};
+    const allowedChatIds = allowTelegramChatId(String(chatId || ''), req.user!.id, req.user!.username);
+    res.json({ ok: true, allowedChatIds });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal menambahkan Chat ID Telegram.' });
+  }
+});
+

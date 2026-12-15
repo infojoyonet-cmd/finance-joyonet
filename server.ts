@@ -5,6 +5,7 @@ import { createServer as createViteServer } from 'vite';
 import { createDatabaseBackup, getDb } from './server/db.ts';
 import { coreRouter } from './server/routes/coreRoutes.ts';
 import { financeRouter } from './server/routes/financeRoutes.ts';
+import { restartTelegramBotPolling } from './server/services/telegramBot.ts';
 import { rescheduleTripayPolling } from './server/services/tripay.ts';
 
 async function startServer() {
@@ -43,6 +44,7 @@ async function startServer() {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Perwira Ledger server listening on http://0.0.0.0:${PORT}`);
     rescheduleTripayPolling();
+    restartTelegramBotPolling();
 
     // Automatic daily backup scheduler (every 24h)
     setInterval(() => {

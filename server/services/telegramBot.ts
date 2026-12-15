@@ -1,0 +1,926 @@
+import crypto from 'crypto';
+import { resolvePermissions, type RolePermissions, type UserRole } from '../auth.ts';
+import { getDb } from '../db.ts';
+import { decryptSecret, encryptSecret, maskSecret } from '../security.ts';
+import { getJakartaCurrentMonthYm, getJakartaTodayYmd, getTrialBalance, roundMoney } from './accounting.ts';
+import {
+  commitParsedTransactions,
+  parseTransactionsWithAi,
+  type ParsedTransactionDraft,
+} from './aiTransactionEntry.ts';
+
+const TELEGRAM_API_BASE = 'https://api.telegram.org';
+const MAX_TELEGRAM_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+
+let activeRunId = 0;
+let activeAbortController: AbortController | null = null;
+let pollingRunning = false;
+let cachedBotUsername = '';
+let lastPollError = '';
+let lastPollSuccessAt = '';
+
+function getSettingRow(key: string): { plain: string; secret: string } {
+  const db = getDb();
+  const row = db
+    .prepare(`SELECT value_plain, value_encrypted FROM app_settings WHERE key = ?`)
+    .get(key) as { value_plain: string | null; value_encrypted: string | null } | undefined;
+  return {
+    plain: row?.value_plain || '',
+    secret: row?.value_encrypted ? decryptSecret(row.value_encrypted) : '',
+  };
+}
+
+function upsertPlainSetting(key: string, value: string, actorId: number | null = null) {
+  const db = getDb();
+  db.prepare(
+    `INSERT INTO app_settings (key, value_plain, is_secret, updated_by, updated_at)
+     VALUES (?, ?, 0, ?, datetime('now'))
+     ON CONFLICT(key) DO UPDATE SET value_plain = excluded.value_plain, updated_by = excluded.updated_by, updated_at = datetime('now')`,
+  ).run(key, value, actorId);
+}
+
+export function parseAllowedChatIds(raw: string): string[] {
+  return Array.from(
+    new Set(
+      String(raw || '')
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter((s) => /^-?\d+$/.test(s)),
+    ),
+  );
+}
+
+function getRawTelegramToken(): { token: string; source: 'ENV' | 'DATABASE' | 'NONE' } {
+  const envToken = String(process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  if (envToken) return { token: envToken, source: 'ENV' };
+  const dbToken = getSettingRow('telegram_bot_token').secret.trim();
+  if (dbToken) return { token: dbToken, source: 'DATABASE' };
+  return { token: '', source: 'NONE' };
+}
+
+export function getTelegramConfig() {
+  const enabled = getSettingRow('telegram_enabled').plain === 'true';
+  const { token, source } = getRawTelegramToken();
+  const allowedChatIds = parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain);
+  const rawActorId = Number(getSettingRow('telegram_actor_user_id').plain || 0);
+
+  return {
+    enabled,
+    hasToken: Boolean(token),
+    tokenSource: source,
+    maskedToken: token ? maskSecret(token) : '',
+    allowedChatIds,
+    actorUserId: rawActorId > 0 ? rawActorId : null,
+    pollingRunning,
+    botUsername: cachedBotUsername,
+    lastPollError,
+    lastPollSuccessAt,
+  };
+}
+
+export function saveTelegramConfig(
+  params: {
+    enabled?: boolean;
+    botToken?: string;
+    clearToken?: boolean;
+    allowedChatIds?: string | string[];
+    actorUserId?: number | null;
+  },
+  actorId: number,
+  actorUsername: string,
+) {
+  const db = getDb();
+
+  if (typeof params.enabled === 'boolean') {
+    upsertPlainSetting('telegram_enabled', params.enabled ? 'true' : 'false', actorId);
+  }
+
+  if (params.clearToken) {
+    db.prepare(
+      `INSERT INTO app_settings (key, value_encrypted, is_secret, updated_by, updated_at)
+       VALUES ('telegram_bot_token', '', 1, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value_encrypted = '', updated_by = excluded.updated_by, updated_at = datetime('now')`,
+    ).run(actorId);
+  } else if (typeof params.botToken === 'string' && params.botToken.trim() !== '') {
+    const encrypted = encryptSecret(params.botToken.trim());
+    db.prepare(
+      `INSERT INTO app_settings (key, value_encrypted, is_secret, updated_by, updated_at)
+       VALUES ('telegram_bot_token', ?, 1, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value_encrypted = excluded.value_encrypted, updated_by = excluded.updated_by, updated_at = datetime('now')`,
+    ).run(encrypted, actorId);
+  }
+
+  if (params.allowedChatIds !== undefined) {
+    const rawStr = Array.isArray(params.allowedChatIds)
+      ? params.allowedChatIds.join(',')
+      : String(params.allowedChatIds || '');
+    const normalized = parseAllowedChatIds(rawStr);
+    upsertPlainSetting('telegram_allowed_chat_ids', normalized.join(','), actorId);
+  }
+
+  if (params.actorUserId !== undefined) {
+    const uid = Number(params.actorUserId || 0);
+    if (uid > 0) {
+      const user = db.prepare(`SELECT id, is_active FROM users WHERE id = ?`).get(uid) as
+        | { id: number; is_active: number }
+        | undefined;
+      if (!user || !user.is_active) {
+        throw new Error('Akun pengguna default bot Telegram tidak ditemukan atau nonaktif.');
+      }
+      upsertPlainSetting('telegram_actor_user_id', String(uid), actorId);
+    } else {
+      upsertPlainSetting('telegram_actor_user_id', '', actorId);
+    }
+  }
+
+  db.prepare(
+    `INSERT INTO audit_logs (user_id, username, action, entity_type, entity_id, summary)
+     VALUES (?, ?, 'UPDATE_TELEGRAM_CONFIG', 'app_settings', 'telegram', ?)`,
+  ).run(actorId, actorUsername, `Memperbarui konfigurasi Bot Telegram (aktif=${params.enabled ?? 'tetap'})`);
+
+  restartTelegramBotPolling();
+  return getTelegramConfig();
+}
+
+export function allowTelegramChatId(chatId: string, actorId: number, actorUsername: string): string[] {
+  const clean = String(chatId || '').trim();
+  if (!/^-?\d+$/.test(clean)) {
+    throw new Error('Format Chat ID Telegram tidak valid (harus berupa angka).');
+  }
+  const current = parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain);
+  if (!current.includes(clean)) {
+    current.push(clean);
+    upsertPlainSetting('telegram_allowed_chat_ids', current.join(','), actorId);
+    const db = getDb();
+    db.prepare(
+      `INSERT INTO audit_logs (user_id, username, action, entity_type, entity_id, summary)
+       VALUES (?, ?, 'ALLOW_TELEGRAM_CHAT', 'app_settings', ?, ?)`,
+    ).run(actorId, actorUsername, clean, `Mengizinkan Chat ID Telegram ${clean}`);
+  }
+  return current;
+}
+
+function escapeHtml(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function formatRpSimple(n: number): string {
+  return `Rp${Math.round(Number(n || 0)).toLocaleString('id-ID')}`;
+}
+
+async function callTelegramApi(
+  token: string,
+  method: string,
+  payload?: Record<string, unknown>,
+  signal?: AbortSignal,
+  timeoutMs = 15000,
+): Promise<any> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onParentAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) {
+      clearTimeout(timer);
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+
+  try {
+    const res = await fetch(`${TELEGRAM_API_BASE}/bot${encodeURIComponent(token)}/${method}`, {
+      method: payload ? 'POST' : 'GET',
+      headers: payload ? { 'Content-Type': 'application/json' } : undefined,
+      body: payload ? JSON.stringify(payload) : undefined,
+      signal: controller.signal,
+    });
+    const json = (await res.json().catch(() => null)) as any;
+    if (!res.ok || !json?.ok) {
+      throw new Error(json?.description || `Telegram API error (${res.status})`);
+    }
+    return json.result;
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onParentAbort);
+  }
+}
+
+export async function testTelegramBotConnection(overrideToken?: string) {
+  const token = String(overrideToken || '').trim() || getRawTelegramToken().token;
+  if (!token) {
+    throw new Error('Bot Token Telegram belum diisi.');
+  }
+  const me = await callTelegramApi(token, 'getMe', undefined, undefined, 10000);
+  cachedBotUsername = String(me?.username || '');
+  return {
+    ok: true,
+    botId: me?.id,
+    username: me?.username || '',
+    firstName: me?.first_name || '',
+  };
+}
+
+function logTelegramActivity(params: {
+  chatId: string;
+  userId?: string;
+  username?: string;
+  messageText?: string;
+  actionTaken: string;
+  status: 'OK' | 'BLOCKED' | 'ERROR';
+  detail?: string;
+}) {
+  try {
+    const db = getDb();
+    db.prepare(
+      `INSERT INTO telegram_bot_logs (chat_id, telegram_user_id, telegram_username, message_text, action_taken, status, detail)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      params.chatId,
+      params.userId || '',
+      params.username || '',
+      String(params.messageText || '').slice(0, 500),
+      params.actionTaken,
+      params.status,
+      String(params.detail || '').slice(0, 1000),
+    );
+  } catch (err) {
+    console.error('Failed to log telegram bot activity:', err);
+  }
+}
+
+function resolveTelegramActor(): {
+  id: number;
+  username: string;
+  role: UserRole;
+  permissions: RolePermissions;
+} {
+  const db = getDb();
+  const configuredId = Number(getSettingRow('telegram_actor_user_id').plain || 0);
+  let user: any = null;
+  if (configuredId > 0) {
+    user = db
+      .prepare(`SELECT id, username, role, permissions_json, is_active FROM users WHERE id = ? AND is_active = 1`)
+      .get(configuredId);
+  }
+  if (!user) {
+    user = db
+      .prepare(
+        `SELECT id, username, role, permissions_json, is_active
+         FROM users WHERE is_active = 1 AND role = 'SUPERADMIN'
+         ORDER BY id ASC LIMIT 1`,
+      )
+      .get();
+  }
+  if (!user) {
+    user = db
+      .prepare(`SELECT id, username, role, permissions_json, is_active FROM users WHERE is_active = 1 ORDER BY id ASC LIMIT 1`)
+      .get();
+  }
+  if (!user) {
+    throw new Error('Tidak ada pengguna aktif di sistem untuk mencatat transaksi Telegram.');
+  }
+  const role = user.role as UserRole;
+  return {
+    id: Number(user.id),
+    username: String(user.username || 'telegram-bot'),
+    role,
+    permissions: resolvePermissions(role, String(user.permissions_json || '')),
+  };
+}
+
+async function downloadTelegramPhoto(
+  token: string,
+  fileId: string,
+): Promise<{ base64: string; mimeType: string }> {
+  const fileInfo = await callTelegramApi(token, 'getFile', { file_id: fileId }, undefined, 15000);
+  const filePath = String(fileInfo?.file_path || '').trim();
+  const fileSize = Number(fileInfo?.file_size || 0);
+
+  if (!filePath || filePath.includes('..') || filePath.startsWith('/') || /^https?:/i.test(filePath) || !/^[a-zA-Z0-9_\-./]+$/.test(filePath)) {
+    throw new Error('Path file foto Telegram tidak valid.');
+  }
+  if (fileSize > MAX_TELEGRAM_IMAGE_BYTES) {
+    throw new Error('Ukuran foto terlalu besar (maksimal 5 MB).');
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const res = await fetch(`${TELEGRAM_API_BASE}/file/bot${encodeURIComponent(token)}/${filePath}`, {
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Gagal mengunduh foto dari Telegram (${res.status})`);
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > MAX_TELEGRAM_IMAGE_BYTES) {
+      throw new Error('Ukuran foto melebihi batas 5 MB.');
+    }
+
+    const lower = filePath.toLowerCase();
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+    let mimeType = 'image/jpeg';
+    if (lower.endsWith('.png') || contentType.includes('image/png')) mimeType = 'image/png';
+    else if (lower.endsWith('.webp') || contentType.includes('image/webp')) mimeType = 'image/webp';
+    else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || contentType.includes('image/jpeg')) mimeType = 'image/jpeg';
+
+    return {
+      base64: buf.toString('base64'),
+      mimeType,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function buildPreviewMessage(items: ParsedTransactionDraft[], provider: string, model: string): string {
+  const db = getDb();
+  const coaRows = db.prepare(`SELECT id, code, name FROM coa_accounts`).all() as Array<{
+    id: number;
+    code: string;
+    name: string;
+  }>;
+  const catRows = db.prepare(`SELECT id, name FROM expense_categories`).all() as Array<{ id: number; name: string }>;
+  const pmRows = db.prepare(`SELECT id, name FROM payment_methods`).all() as Array<{ id: number; name: string }>;
+
+  const coaMap = new Map(coaRows.map((c) => [c.id, `${c.code} ${c.name}`]));
+  const catMap = new Map(catRows.map((c) => [c.id, c.name]));
+  const pmMap = new Map(pmRows.map((p) => [p.id, p.name]));
+
+  const lines: string[] = [
+    `<b>Pratinjau Transaksi AI</b> (${escapeHtml(provider)} · ${escapeHtml(model)})`,
+    `Ditemukan <b>${items.length}</b> transaksi. Periksa lalu klik <b>Simpan &amp; Jurnal</b>:`,
+    '',
+  ];
+
+  items.forEach((it, idx) => {
+    const typeLabel =
+      it.entry_type === 'PENGELUARAN'
+        ? '🔴 PENGELUARAN'
+        : it.entry_type === 'PEMBAYARAN_PELANGGAN'
+        ? '🔵 BAYAR PELANGGAN'
+        : '🟢 PEMASUKAN UMUM';
+    lines.push(`<b>${idx + 1}. ${typeLabel}</b> — <b>${formatRpSimple(it.amount)}</b>`);
+    lines.push(`• Ket: ${escapeHtml(it.description)}`);
+    lines.push(`• Tgl: ${escapeHtml(it.transaction_date)}`);
+    if (it.party_name) lines.push(`• Pihak: ${escapeHtml(it.party_name)}`);
+    if (it.entry_type === 'PENGELUARAN') {
+      const catLabel = it.category_id ? catMap.get(it.category_id) || '-' : '-';
+      const srcLabel =
+        it.payment_status === 'BELUM_DIBAYAR'
+          ? 'Hutang Vendor (Belum Dibayar)'
+          : it.cash_coa_id
+          ? coaMap.get(it.cash_coa_id) || '-'
+          : '-';
+      lines.push(`• Kategori: ${escapeHtml(catLabel)}`);
+      lines.push(`• Sumber Dana: ${escapeHtml(srcLabel)}`);
+    } else if (it.entry_type === 'PEMASUKAN_UMUM') {
+      const dstLabel = it.cash_coa_id ? coaMap.get(it.cash_coa_id) || '-' : '-';
+      const revLabel = it.target_coa_id ? coaMap.get(it.target_coa_id) || '-' : '-';
+      lines.push(`• Masuk Ke: ${escapeHtml(dstLabel)}`);
+      lines.push(`• Akun Pendapatan: ${escapeHtml(revLabel)}`);
+    } else {
+      const pmLabel = it.payment_method_id ? pmMap.get(it.payment_method_id) || '-' : '-';
+      lines.push(`• Metode: ${escapeHtml(pmLabel)} (Status: Menunggu Verifikasi)`);
+      if (it.invoice_ids.length > 0) {
+        lines.push(`• Tagihan Terkait: ${it.invoice_ids.length} invoice`);
+      }
+    }
+    if (it.confidence_note) {
+      lines.push(`• Catatan AI: <i>${escapeHtml(it.confidence_note)}</i>`);
+    }
+    lines.push('');
+  });
+
+  return lines.join('\n').trim();
+}
+
+function buildBalancesMessage(): string {
+  const db = getDb();
+  const tb = getTrialBalance(db);
+  const cashRows = tb.rows.filter((r) => r.code.startsWith('110'));
+  const totalExclClearing = cashRows
+    .filter((r) => r.code !== '1105')
+    .reduce((s, r) => s + Number(r.net_balance || 0), 0);
+
+  const lines = ['<b>Saldo Kas &amp; Bank Saat Ini</b>', ''];
+  for (const r of cashRows) {
+    lines.push(`• <code>${escapeHtml(r.code)}</code> ${escapeHtml(r.name)}: <b>${formatRpSimple(r.net_balance)}</b>`);
+  }
+  lines.push('');
+  lines.push(`Total Kas/Bank (non-Clearing): <b>${formatRpSimple(totalExclClearing)}</b>`);
+  return lines.join('\n');
+}
+
+function buildSummaryMessage(): string {
+  const db = getDb();
+  const today = getJakartaTodayYmd();
+  const month = getJakartaCurrentMonthYm();
+
+  const expToday = db
+    .prepare(
+      `SELECT COALESCE(SUM(amount), 0) as total, COUNT(*) as cnt
+       FROM expenses WHERE status = 'TERCATAT' AND transaction_date = ?`,
+    )
+    .get(today) as { total: number; cnt: number };
+
+  const expMonth = db
+    .prepare(
+      `SELECT COALESCE(SUM(amount), 0) as total, COUNT(*) as cnt
+       FROM expenses WHERE status = 'TERCATAT' AND accounting_period = ?`,
+    )
+    .get(month) as { total: number; cnt: number };
+
+  const incOtherToday = db
+    .prepare(
+      `SELECT COALESCE(SUM(amount), 0) as total, COUNT(*) as cnt
+       FROM other_incomes WHERE status = 'TERCATAT' AND transaction_date = ?`,
+    )
+    .get(today) as { total: number; cnt: number };
+
+  const incOtherMonth = db
+    .prepare(
+      `SELECT COALESCE(SUM(amount), 0) as total, COUNT(*) as cnt
+       FROM other_incomes WHERE status = 'TERCATAT' AND accounting_period = ?`,
+    )
+    .get(month) as { total: number; cnt: number };
+
+  const manualToday = db
+    .prepare(
+      `SELECT COALESCE(SUM(amount), 0) as total
+       FROM manual_payments WHERE verification_status = 'TERVERIFIKASI' AND payment_date = ?`,
+    )
+    .get(today) as { total: number };
+
+  const manualMonth = db
+    .prepare(
+      `SELECT COALESCE(SUM(amount), 0) as total
+       FROM manual_payments WHERE verification_status = 'TERVERIFIKASI' AND substr(payment_date, 1, 7) = ?`,
+    )
+    .get(month) as { total: number };
+
+  const tripayToday = db
+    .prepare(
+      `SELECT COALESCE(SUM(amount_received), 0) as total
+       FROM tripay_transactions WHERE status = 'PAID' AND substr(COALESCE(NULLIF(paid_time, ''), created_time), 1, 10) = ?`,
+    )
+    .get(today) as { total: number };
+
+  const tripayMonth = db
+    .prepare(
+      `SELECT COALESCE(SUM(amount_received), 0) as total
+       FROM tripay_transactions WHERE status = 'PAID' AND substr(COALESCE(NULLIF(paid_time, ''), created_time), 1, 7) = ?`,
+    )
+    .get(month) as { total: number };
+
+  const totalInToday = roundMoney(incOtherToday.total + manualToday.total + tripayToday.total);
+  const totalInMonth = roundMoney(incOtherMonth.total + manualMonth.total + tripayMonth.total);
+
+  return [
+    `<b>Ringkasan Kas Keuangan</b>`,
+    '',
+    `<b>Hari Ini (${escapeHtml(today)})</b>`,
+    `• Pemasukan: <b>${formatRpSimple(totalInToday)}</b> (Pemasukan Umum ${formatRpSimple(incOtherToday.total)})`,
+    `• Pengeluaran: <b>${formatRpSimple(expToday.total)}</b> (${expToday.cnt} transaksi)`,
+    '',
+    `<b>Bulan Ini (${escapeHtml(month)})</b>`,
+    `• Pemasukan: <b>${formatRpSimple(totalInMonth)}</b>`,
+    `• Pengeluaran: <b>${formatRpSimple(expMonth.total)}</b> (${expMonth.cnt} transaksi)`,
+  ].join('\n');
+}
+
+async function handleIncomingMessage(token: string, message: any) {
+  const chatId = String(message?.chat?.id ?? '');
+  const chatType = String(message?.chat?.type || 'private');
+  const fromId = String(message?.from?.id ?? chatId);
+  const username = String(message?.from?.username || message?.from?.first_name || '');
+  const rawText = String(message?.text || message?.caption || '').trim();
+  const photos = Array.isArray(message?.photo) ? message.photo : [];
+
+  if (!chatId) return;
+
+  const allowed = new Set(parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain));
+  const isAuthorized = allowed.has(chatId) || allowed.has(fromId);
+
+  if (!isAuthorized) {
+    logTelegramActivity({
+      chatId,
+      userId: fromId,
+      username,
+      messageText: rawText || (photos.length > 0 ? '[Foto Nota/Transfer]' : ''),
+      actionTaken: 'UNAUTHORIZED',
+      status: 'BLOCKED',
+      detail: 'Chat/User ID belum masuk daftar izin (telegram_allowed_chat_ids).',
+    });
+
+    if (chatType === 'private' || rawText.startsWith('/')) {
+      const reply = [
+        `<b>Akses Bot Belum Diizinkan</b>`,
+        `Chat ID Anda: <code>${escapeHtml(chatId)}</code>`,
+        fromId !== chatId ? `User ID Anda: <code>${escapeHtml(fromId)}</code>` : '',
+        '',
+        'Kirim ID di atas ke Superadmin atau klik <b>+ Izinkan</b> pada panel Pengaturan Bot Telegram di web Perwira Ledger.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      await callTelegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        text: reply,
+        parse_mode: 'HTML',
+      }).catch(() => {});
+    }
+    return;
+  }
+
+  const lowerCmd = rawText.split(/\s+/)[0]?.toLowerCase() || '';
+
+  if (lowerCmd === '/start' || lowerCmd === '/help') {
+    const helpText = [
+      `<b>Asisten Pembukuan Perwira Ledger</b>`,
+      '',
+      'Kirim pesan teks atau <b>foto nota/bukti transfer</b> dengan keterangan transaksi, AI akan menganalisis lalu menampilkan tombol konfirmasi sebelum disimpan ke jurnal.',
+      '',
+      '<b>Contoh Input:</b>',
+      '• <i>Bayar listrik kantor 350rb dari BCA</i>',
+      '• <i>Pasang baru Budi Santoso 250rb masuk kas tunai</i>',
+      '• <i>Andi Wijaya bayar tagihan internet 185rb transfer BRI</i>',
+      '• <i>Beli kabel FO 1,2jt belum dibayar ke Vendor Jaya</i>',
+      '',
+      '<b>Perintah Cepat:</b>',
+      '/saldo — Cek saldo Kas &amp; Bank (110x)',
+      '/ringkasan — Ringkasan pemasukan &amp; pengeluaran',
+      '/myid — Tampilkan Chat ID Anda',
+    ].join('\n');
+    await callTelegramApi(token, 'sendMessage', { chat_id: chatId, text: helpText, parse_mode: 'HTML' });
+    logTelegramActivity({ chatId, userId: fromId, username, messageText: rawText, actionTaken: 'COMMAND_HELP', status: 'OK' });
+    return;
+  }
+
+  if (lowerCmd === '/myid') {
+    await callTelegramApi(token, 'sendMessage', {
+      chat_id: chatId,
+      text: `Chat ID: <code>${escapeHtml(chatId)}</code>\nUser ID: <code>${escapeHtml(fromId)}</code>`,
+      parse_mode: 'HTML',
+    });
+    return;
+  }
+
+  if (lowerCmd === '/saldo') {
+    await callTelegramApi(token, 'sendMessage', {
+      chat_id: chatId,
+      text: buildBalancesMessage(),
+      parse_mode: 'HTML',
+    });
+    logTelegramActivity({ chatId, userId: fromId, username, messageText: rawText, actionTaken: 'COMMAND_SALDO', status: 'OK' });
+    return;
+  }
+
+  if (lowerCmd === '/ringkasan') {
+    await callTelegramApi(token, 'sendMessage', {
+      chat_id: chatId,
+      text: buildSummaryMessage(),
+      parse_mode: 'HTML',
+    });
+    logTelegramActivity({ chatId, userId: fromId, username, messageText: rawText, actionTaken: 'COMMAND_RINGKASAN', status: 'OK' });
+    return;
+  }
+
+  if (!rawText && photos.length === 0) return;
+
+  await callTelegramApi(token, 'sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {});
+
+  try {
+    let imageBase64: string | undefined;
+    let imageMimeType: string | undefined;
+
+    if (photos.length > 0) {
+      const bestPhoto = photos[photos.length - 1];
+      const downloaded = await downloadTelegramPhoto(token, String(bestPhoto.file_id));
+      imageBase64 = downloaded.base64;
+      imageMimeType = downloaded.mimeType;
+    }
+
+    const parsed = await parseTransactionsWithAi({
+      text: rawText,
+      imageBase64,
+      imageMimeType,
+    });
+
+    const draftToken = crypto.randomBytes(12).toString('hex');
+    const db = getDb();
+    db.prepare(
+      `INSERT INTO telegram_pending_drafts (token, chat_id, telegram_user_id, telegram_username, raw_text, parsed_json, status)
+       VALUES (?, ?, ?, ?, ?, ?, 'PENDING')`,
+    ).run(draftToken, chatId, fromId, username, rawText || '[Foto]', JSON.stringify(parsed.items));
+
+    const previewText = buildPreviewMessage(parsed.items, parsed.provider, parsed.model);
+
+    await callTelegramApi(token, 'sendMessage', {
+      chat_id: chatId,
+      text: previewText,
+      parse_mode: 'HTML',
+      reply_to_message_id: message.message_id,
+      reply_markup: {
+        inline_keyboard: [
+          [
+            { text: '✅ Simpan & Jurnal', callback_data: `confirm:${draftToken}` },
+            { text: '❌ Batal', callback_data: `cancel:${draftToken}` },
+          ],
+        ],
+      },
+    });
+
+    logTelegramActivity({
+      chatId,
+      userId: fromId,
+      username,
+      messageText: rawText || '[Foto Nota]',
+      actionTaken: 'AI_PREVIEW',
+      status: 'OK',
+      detail: `${parsed.items.length} item diparsing (${parsed.provider}/${parsed.model})`,
+    });
+  } catch (err: any) {
+    const errMsg = err?.message || 'Gagal menganalisis pesan transaksi.';
+    await callTelegramApi(token, 'sendMessage', {
+      chat_id: chatId,
+      text: `⚠️ <b>Gagal Memproses:</b> ${escapeHtml(errMsg)}`,
+      parse_mode: 'HTML',
+      reply_to_message_id: message.message_id,
+    }).catch(() => {});
+    logTelegramActivity({
+      chatId,
+      userId: fromId,
+      username,
+      messageText: rawText || '[Foto]',
+      actionTaken: 'AI_PREVIEW_ERROR',
+      status: 'ERROR',
+      detail: errMsg,
+    });
+  }
+}
+
+async function handleCallbackQuery(token: string, cb: any) {
+  const cbId = String(cb?.id || '');
+  const data = String(cb?.data || '');
+  const chatId = String(cb?.message?.chat?.id ?? '');
+  const msgId = Number(cb?.message?.message_id || 0);
+  const fromId = String(cb?.from?.id ?? chatId);
+  const username = String(cb?.from?.username || cb?.from?.first_name || '');
+
+  const allowed = new Set(parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain));
+  if (!allowed.has(chatId) && !allowed.has(fromId)) {
+    await callTelegramApi(token, 'answerCallbackQuery', {
+      callback_query_id: cbId,
+      text: 'Akses ditolak. Chat ID Anda tidak diizinkan.',
+      show_alert: true,
+    }).catch(() => {});
+    return;
+  }
+
+  const [action, draftToken] = data.split(':');
+  if (!draftToken || !['confirm', 'cancel'].includes(action)) {
+    await callTelegramApi(token, 'answerCallbackQuery', { callback_query_id: cbId }).catch(() => {});
+    return;
+  }
+
+  const db = getDb();
+  const draft = db
+    .prepare(`SELECT * FROM telegram_pending_drafts WHERE token = ?`)
+    .get(draftToken) as
+    | {
+        id: number;
+        token: string;
+        chat_id: string;
+        telegram_user_id: string;
+        telegram_username: string;
+        raw_text: string;
+        parsed_json: string;
+        status: string;
+        created_at: string;
+      }
+    | undefined;
+
+  if (!draft || draft.chat_id !== chatId) {
+    await callTelegramApi(token, 'answerCallbackQuery', {
+      callback_query_id: cbId,
+      text: 'Draft transaksi tidak ditemukan.',
+      show_alert: true,
+    }).catch(() => {});
+    return;
+  }
+
+  if (draft.status !== 'PENDING') {
+    await callTelegramApi(token, 'answerCallbackQuery', {
+      callback_query_id: cbId,
+      text: `Draft sudah berstatus ${draft.status}.`,
+    }).catch(() => {});
+    return;
+  }
+
+  // Expire drafts older than 24h
+  const createdMs = Date.parse(`${draft.created_at.replace(' ', 'T')}Z`);
+  if (Number.isFinite(createdMs) && Date.now() - createdMs > 24 * 60 * 60 * 1000) {
+    db.prepare(
+      `UPDATE telegram_pending_drafts SET status = 'EXPIRED', resolved_at = datetime('now') WHERE id = ? AND status = 'PENDING'`,
+    ).run(draft.id);
+    await callTelegramApi(token, 'answerCallbackQuery', {
+      callback_query_id: cbId,
+      text: 'Draft sudah kedaluwarsa (>24 jam). Silakan kirim ulang.',
+      show_alert: true,
+    }).catch(() => {});
+    return;
+  }
+
+  if (action === 'cancel') {
+    const info = db
+      .prepare(
+        `UPDATE telegram_pending_drafts SET status = 'CANCELLED', resolved_at = datetime('now') WHERE id = ? AND status = 'PENDING'`,
+      )
+      .run(draft.id);
+    if (info.changes > 0 && msgId > 0) {
+      await callTelegramApi(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: '❌ <b>Dibatalkan.</b> Tidak ada transaksi yang dicatat ke pembukuan.',
+        parse_mode: 'HTML',
+      }).catch(() => {});
+    }
+    await callTelegramApi(token, 'answerCallbackQuery', { callback_query_id: cbId, text: 'Dibatalkan.' }).catch(() => {});
+    logTelegramActivity({
+      chatId,
+      userId: fromId,
+      username,
+      messageText: draft.raw_text,
+      actionTaken: 'CANCEL_DRAFT',
+      status: 'OK',
+    });
+    return;
+  }
+
+  // Confirm & Commit atomically
+  try {
+    const items = JSON.parse(draft.parsed_json) as ParsedTransactionDraft[];
+    const actor = resolveTelegramActor();
+
+    // Lock draft before committing to prevent double-click race
+    const lock = db
+      .prepare(
+        `UPDATE telegram_pending_drafts SET status = 'CONFIRMED', resolved_at = datetime('now') WHERE id = ? AND status = 'PENDING'`,
+      )
+      .run(draft.id);
+    if (lock.changes === 0) {
+      await callTelegramApi(token, 'answerCallbackQuery', {
+        callback_query_id: cbId,
+        text: 'Draft sedang diproses atau sudah disimpan.',
+      }).catch(() => {});
+      return;
+    }
+
+    let committed;
+    try {
+      committed = commitParsedTransactions({
+        items,
+        actorId: actor.id,
+        actorUsername: actor.username,
+        actorRole: actor.role,
+        actorPermissions: actor.permissions,
+        sourceChannel: 'TELEGRAM',
+        telegramMeta: `${username ? `@${username} ` : ''}chat:${chatId}`,
+      });
+    } catch (commitErr) {
+      db.prepare(`UPDATE telegram_pending_drafts SET status = 'PENDING', resolved_at = NULL WHERE id = ?`).run(draft.id);
+      throw commitErr;
+    }
+
+    const summaryLines = committed.map((c) => {
+      const jPart = c.journal_id ? ` · Jurnal #${c.journal_id}` : ' · Menunggu Verifikasi';
+      return `• <code>${escapeHtml(c.ref_number)}</code> — <b>${formatRpSimple(c.amount)}</b> (${escapeHtml(c.description)}${escapeHtml(jPart)})`;
+    });
+
+    if (msgId > 0) {
+      await callTelegramApi(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: msgId,
+        text: [`✅ <b>Berhasil Dicatat ke Pembukuan</b>`, '', ...summaryLines].join('\n'),
+        parse_mode: 'HTML',
+      }).catch(() => {});
+    }
+
+    await callTelegramApi(token, 'answerCallbackQuery', {
+      callback_query_id: cbId,
+      text: `${committed.length} transaksi tersimpan!`,
+    }).catch(() => {});
+
+    logTelegramActivity({
+      chatId,
+      userId: fromId,
+      username,
+      messageText: draft.raw_text,
+      actionTaken: 'COMMIT_TX',
+      status: 'OK',
+      detail: committed.map((c) => `${c.ref_number} (${formatRpSimple(c.amount)})`).join('; '),
+    });
+  } catch (err: any) {
+    const errMsg = err?.message || 'Gagal menyimpan transaksi.';
+    await callTelegramApi(token, 'answerCallbackQuery', {
+      callback_query_id: cbId,
+      text: errMsg.slice(0, 180),
+      show_alert: true,
+    }).catch(() => {});
+    logTelegramActivity({
+      chatId,
+      userId: fromId,
+      username,
+      messageText: draft.raw_text,
+      actionTaken: 'COMMIT_ERROR',
+      status: 'ERROR',
+      detail: errMsg,
+    });
+  }
+}
+
+async function runTelegramPollingLoop(runId: number, token: string, signal: AbortSignal) {
+  let offset = 0;
+  let retryDelayMs = 2000;
+
+  try {
+    // Ensure no conflicting webhook blocks getUpdates
+    await callTelegramApi(token, 'deleteWebhook', { drop_pending_updates: false }, signal, 10000).catch(() => {});
+    const me = await callTelegramApi(token, 'getMe', undefined, signal, 10000).catch(() => null);
+    if (me?.username) cachedBotUsername = String(me.username);
+  } catch {
+    // ignore startup probe error, loop handles retries
+  }
+
+  pollingRunning = true;
+  lastPollError = '';
+
+  while (runId === activeRunId && !signal.aborted) {
+    try {
+      const updates = (await callTelegramApi(
+        token,
+        'getUpdates',
+        {
+          offset,
+          timeout: 25,
+          allowed_updates: ['message', 'callback_query'],
+        },
+        signal,
+        35000,
+      )) as any[];
+
+      lastPollError = '';
+      lastPollSuccessAt = new Date().toISOString();
+      retryDelayMs = 2000;
+
+      if (Array.isArray(updates) && updates.length > 0) {
+        for (const u of updates) {
+          if (runId !== activeRunId || signal.aborted) break;
+          if (typeof u.update_id === 'number' && u.update_id >= offset) {
+            offset = u.update_id + 1;
+          }
+          if (u.message) {
+            await handleIncomingMessage(token, u.message);
+          } else if (u.callback_query) {
+            await handleCallbackQuery(token, u.callback_query);
+          }
+        }
+      }
+    } catch (err: any) {
+      if (signal.aborted || err?.name === 'AbortError' || runId !== activeRunId) {
+        break;
+      }
+      lastPollError = err?.message || 'Koneksi Telegram terganggu';
+      await new Promise((r) => setTimeout(r, retryDelayMs));
+      retryDelayMs = Math.min(30000, retryDelayMs * 2);
+    }
+  }
+
+  if (runId === activeRunId) {
+    pollingRunning = false;
+  }
+}
+
+export function stopTelegramBotPolling() {
+  activeRunId += 1;
+  pollingRunning = false;
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+}
+
+export function restartTelegramBotPolling() {
+  stopTelegramBotPolling();
+  const cfg = getTelegramConfig();
+  const { token } = getRawTelegramToken();
+  if (!cfg.enabled || !token) {
+    return;
+  }
+  const runId = activeRunId;
+  const controller = new AbortController();
+  activeAbortController = controller;
+  void runTelegramPollingLoop(runId, token, controller.signal);
+}

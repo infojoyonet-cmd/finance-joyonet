@@ -13,11 +13,14 @@ import {
   Play,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Search,
+  Send,
   Settings2,
   Shield,
   ShieldCheck,
+  Sparkles,
   Trash2,
   Upload,
   Users,
@@ -35,6 +38,7 @@ import {
   getJakartaTodayYmd,
   getSessionToken,
 } from '../lib/api.ts';
+import AiTransactionInputModal from './AiTransactionInputModal.tsx';
 import PaginationBar from './PaginationBar.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
 
@@ -218,6 +222,25 @@ export default function AiAndAdminView({
   const [aiSearch, setAiSearch] = useState('');
   const [aiPage, setAiPage] = useState(1);
   const [aiPageSize, setAiPageSize] = useState(5);
+  const [showAiEntryModal, setShowAiEntryModal] = useState(false);
+
+  // Telegram Bot state
+  const [tgConfig, setTgConfig] = useState<any>(null);
+  const [tgActorUsers, setTgActorUsers] = useState<any[]>([]);
+  const [tgEnabled, setTgEnabled] = useState(false);
+  const [tgBotTokenInput, setTgBotTokenInput] = useState('');
+  const [tgAllowedIdsInput, setTgAllowedIdsInput] = useState('');
+  const [tgActorUserId, setTgActorUserId] = useState('');
+  const [tgLogs, setTgLogs] = useState<any[]>([]);
+  const [tgPendingChats, setTgPendingChats] = useState<any[]>([]);
+  const [tgSaving, setTgSaving] = useState(false);
+  const [tgTesting, setTgTesting] = useState(false);
+
+  const canUseAiEntry =
+    isSuper ||
+    Boolean(
+      userPermissions.manage_expenses || userPermissions.record_manual_cash || userPermissions.record_manual_bank,
+    );
 
   // Users state
   const [users, setUsers] = useState<any[]>([]);
@@ -299,6 +322,16 @@ export default function AiAndAdminView({
         setAiEnabled(cfg.enabled);
         setAiMaxTokens(cfg.maxTokens);
         setAiAnalyses(hist);
+      }
+      if (canManageAi) {
+        const [tgRes, tgLogRes] = await Promise.all([apiFetch('/api/telegram/config'), apiFetch('/api/telegram/logs')]);
+        setTgConfig(tgRes.config);
+        setTgActorUsers(tgRes.actorUsers || []);
+        setTgEnabled(Boolean(tgRes.config?.enabled));
+        setTgAllowedIdsInput((tgRes.config?.allowedChatIds || []).join(', '));
+        setTgActorUserId(tgRes.config?.actorUserId ? String(tgRes.config.actorUserId) : '');
+        setTgLogs(tgLogRes.logs || []);
+        setTgPendingChats(tgLogRes.pendingChats || []);
       }
       if (canManageUsers) {
         const [uRes, rRes] = await Promise.all([apiFetch('/api/users'), apiFetch('/api/users/role-defaults')]);
@@ -384,6 +417,82 @@ export default function AiAndAdminView({
       await apiFetch(`/api/ai/analyses/${id}`, { method: 'DELETE' });
       setFeedback({ type: 'ok', text: `Riwayat analisis AI #${id} dihapus.` });
       loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleSaveTelegramConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTgSaving(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch('/api/telegram/config', {
+        method: 'POST',
+        body: JSON.stringify({
+          enabled: tgEnabled,
+          botToken: tgBotTokenInput.trim() || undefined,
+          allowedChatIds: tgAllowedIdsInput,
+          actorUserId: tgActorUserId ? Number(tgActorUserId) : null,
+        }),
+      });
+      setTgConfig(res.config);
+      setTgBotTokenInput('');
+      setTgAllowedIdsInput((res.config?.allowedChatIds || []).join(', '));
+      setFeedback({
+        type: 'ok',
+        text: tgEnabled
+          ? 'Konfigurasi Bot Telegram disimpan dan polling bot diaktifkan.'
+          : 'Konfigurasi Bot Telegram disimpan (status nonaktif).',
+      });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setTgSaving(false);
+    }
+  };
+
+  const handleTestTelegram = async () => {
+    setTgTesting(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch('/api/telegram/test', {
+        method: 'POST',
+        body: JSON.stringify({ botToken: tgBotTokenInput.trim() || undefined }),
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Terhubung ke Bot Telegram @${res.bot?.username || '-'} (${res.bot?.firstName || 'OK'}).`,
+      });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setTgTesting(false);
+    }
+  };
+
+  const handleAllowTelegramChat = async (chatId: string) => {
+    try {
+      const res = await apiFetch('/api/telegram/allow-chat', {
+        method: 'POST',
+        body: JSON.stringify({ chatId }),
+      });
+      setTgAllowedIdsInput((res.allowedChatIds || []).join(', '));
+      setFeedback({ type: 'ok', text: `Chat ID ${chatId} ditambahkan ke daftar izin Bot Telegram.` });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleRefreshTelegramLogs = async () => {
+    try {
+      const [tgRes, tgLogRes] = await Promise.all([apiFetch('/api/telegram/config'), apiFetch('/api/telegram/logs')]);
+      setTgConfig(tgRes.config);
+      setTgLogs(tgLogRes.logs || []);
+      setTgPendingChats(tgLogRes.pendingChats || []);
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }
@@ -717,11 +826,21 @@ export default function AiAndAdminView({
                 ? `${aiConfig?.provider || 'GEMINI'} · ${aiConfig?.model || '-'}`
                 : 'AI Nonaktif'}
             </span>
+            {canUseAiEntry && (
+              <button
+                type="button"
+                onClick={() => setShowAiEntryModal(true)}
+                className="px-3.5 py-1.5 text-xs font-medium bg-sky-600 text-white rounded-lg hover:bg-sky-700 flex items-center gap-1.5 whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Input Transaksi AI
+              </button>
+            )}
             {canManageAi && (
               <button
                 type="button"
                 onClick={() => setShowAiConfigModal(true)}
-                className="px-3.5 py-1.5 text-xs font-medium border border-slate-200 bg-white text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5"
+                className="px-3.5 py-1.5 text-xs font-medium border border-slate-200 bg-white text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 whitespace-nowrap"
               >
                 <Settings2 className="w-3.5 h-3.5" />
                 Pengaturan Provider AI
@@ -983,6 +1102,227 @@ export default function AiAndAdminView({
               onPageChange={setAiPage}
               onPageSizeChange={setAiPageSize}
             />
+          </div>
+        </div>
+      )}
+
+      {/* ==================== BOT TELEGRAM INPUT PEMASUKAN & PENGELUARAN ==================== */}
+      {subTab === 'ai' && canManageAi && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-5">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <Send className="w-4 h-4 text-sky-600" />
+                Bot Telegram Pembukuan (Input Pemasukan & Pengeluaran)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Catat pemasukan & pengeluaran cukup lewat chat teks atau foto nota di Telegram. Bot mengirim pratinjau + tombol konfirmasi sebelum menulis jurnal.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs">
+              <span
+                className={`px-2.5 py-1 rounded-md font-medium ${
+                  tgConfig?.pollingRunning
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {tgConfig?.pollingRunning
+                  ? `Bot Aktif${tgConfig?.botUsername ? ` (@${tgConfig.botUsername})` : ''}`
+                  : 'Bot Nonaktif'}
+              </span>
+              <button
+                type="button"
+                onClick={handleRefreshTelegramLogs}
+                className="px-2.5 py-1 text-xs border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          {tgConfig?.lastPollError && (
+            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
+              Peringatan Polling Telegram: {tgConfig.lastPollError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <form onSubmit={handleSaveTelegramConfig} className="lg:col-span-5 space-y-3">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={tgEnabled}
+                  onChange={(e) => setTgEnabled(e.target.checked)}
+                />
+                <span>Aktifkan Bot Telegram (Long Polling Otomatis)</span>
+              </label>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Bot Token (@BotFather){' '}
+                  {tgConfig?.hasToken ? (
+                    <span className="font-mono text-emerald-700 font-normal">
+                      ({tgConfig.maskedToken} · {tgConfig.tokenSource})
+                    </span>
+                  ) : null}
+                </label>
+                <input
+                  type="password"
+                  value={tgBotTokenInput}
+                  onChange={(e) => setTgBotTokenInput(e.target.value)}
+                  placeholder="123456789:ABCdef... (kosongkan jika tidak diubah)"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Chat ID / User ID Telegram Diizinkan (pisahkan koma)
+                </label>
+                <input
+                  type="text"
+                  value={tgAllowedIdsInput}
+                  onChange={(e) => setTgAllowedIdsInput(e.target.value)}
+                  placeholder="Contoh: 123456789, -100987654321"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Kirim <code className="px-1 bg-slate-100 rounded">/start</code> atau{' '}
+                  <code className="px-1 bg-slate-100 rounded">/myid</code> ke bot Anda untuk mengetahui Chat ID lalu izinkan.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Akun Pencatat Default (Audit & Izin Bot)
+                </label>
+                <select
+                  value={tgActorUserId}
+                  onChange={(e) => setTgActorUserId(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="">Otomatis (Superadmin Pertama Aktif)</option>
+                  {tgActorUsers.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.full_name} (@{u.username} · {u.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={tgTesting}
+                  onClick={handleTestTelegram}
+                  className="px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                >
+                  {tgTesting ? 'Menguji...' : 'Uji Koneksi Bot'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={tgSaving}
+                  className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                >
+                  {tgSaving ? 'Menyimpan...' : 'Simpan Pengaturan Telegram'}
+                </button>
+              </div>
+            </form>
+
+            <div className="lg:col-span-7 space-y-3">
+              {tgPendingChats.length > 0 && (
+                <div className="border border-amber-200 bg-amber-50/70 rounded-xl p-3 space-y-2">
+                  <div className="text-xs font-semibold text-amber-900">
+                    Chat ID Terbaru yang Mencoba Menghubungi Bot (Belum Diizinkan)
+                  </div>
+                  <div className="space-y-1.5">
+                    {tgPendingChats.map((c) => (
+                      <div
+                        key={c.chat_id}
+                        className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-3 py-1.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <span className="font-mono font-semibold text-slate-900">{c.chat_id}</span>{' '}
+                          {c.telegram_username && (
+                            <span className="text-slate-600">(@{c.telegram_username})</span>
+                          )}
+                          <span className="text-[11px] text-slate-400 ml-2">
+                            {formatDateTimeID(c.last_seen)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleAllowTelegramChat(String(c.chat_id))}
+                          className="px-2.5 py-1 text-[11px] font-medium bg-emerald-700 text-white rounded-md hover:bg-emerald-800 whitespace-nowrap shrink-0"
+                        >
+                          + Izinkan
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="text-xs font-semibold text-slate-800 mb-2">
+                  Log Aktivitas Bot Telegram ({tgLogs.length})
+                </div>
+                <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-64">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 text-left">
+                        <th className="py-2 px-3 font-medium whitespace-nowrap">Waktu</th>
+                        <th className="py-2 px-3 font-medium whitespace-nowrap">Chat / User</th>
+                        <th className="py-2 px-3 font-medium whitespace-nowrap">Aksi</th>
+                        <th className="py-2 px-3 font-medium">Pesan & Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {tgLogs.length === 0 ? (
+                        <tr>
+                          <td colSpan={4} className="py-6 text-center text-slate-400">
+                            Belum ada aktivitas pesan bot Telegram.
+                          </td>
+                        </tr>
+                      ) : (
+                        tgLogs.slice(0, 30).map((log) => (
+                          <tr key={log.id} className="hover:bg-slate-50">
+                            <td className="py-2 px-3 tabular-nums text-slate-500 whitespace-nowrap">
+                              {formatDateTimeID(log.created_at)}
+                            </td>
+                            <td className="py-2 px-3 whitespace-nowrap">
+                              <div className="font-mono text-slate-800">{log.chat_id}</div>
+                              {log.telegram_username && (
+                                <div className="text-[11px] text-slate-500">@{log.telegram_username}</div>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                                  log.status === 'OK'
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : log.status === 'BLOCKED'
+                                    ? 'bg-amber-50 text-amber-800'
+                                    : 'bg-rose-50 text-rose-700'
+                                }`}
+                              >
+                                {log.action_taken}
+                              </span>
+                            </td>
+                            <td className="py-2 px-3 text-slate-700">
+                              <div className="truncate max-w-xs">{log.message_text || '-'}</div>
+                              {log.detail && <div className="text-[11px] text-slate-500">{log.detail}</div>}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -2043,6 +2383,14 @@ export default function AiAndAdminView({
           </div>
         </div>
       )}
+      <AiTransactionInputModal
+        open={showAiEntryModal}
+        onClose={() => setShowAiEntryModal(false)}
+        onSuccess={(summaryText) => {
+          setFeedback({ type: 'ok', text: summaryText });
+          loadData();
+        }}
+      />
     </div>
   );
 }

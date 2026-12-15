@@ -11,8 +11,10 @@ import {
   Plus,
   Receipt,
   Search,
+  Sparkles,
   Tags,
   Trash2,
+  TrendingUp,
   Wallet,
   X,
 } from 'lucide-react';
@@ -27,13 +29,14 @@ import {
   getJakartaCurrentMonthYm,
   getJakartaTodayYmd,
 } from '../lib/api.ts';
+import AiTransactionInputModal from './AiTransactionInputModal.tsx';
 import PaginationBar from './PaginationBar.tsx';
 import ProofPreviewModal, { ProofPreviewTarget } from './ProofPreviewModal.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
 import SearchableCustomerSelect from './SearchableCustomerSelect.tsx';
 
 interface ManualPaymentsAndExpensesViewProps {
-  initialSubTab?: 'manual' | 'expenses' | 'assets' | 'transfers';
+  initialSubTab?: 'manual' | 'expenses' | 'incomes' | 'assets' | 'transfers';
   initialSearch?: string;
   navNonce?: number;
   userPermissions: Record<string, boolean>;
@@ -49,7 +52,7 @@ export default function ManualPaymentsAndExpensesView({
   userRole,
   appearance,
 }: ManualPaymentsAndExpensesViewProps) {
-  const [subTab, setSubTab] = useState<'manual' | 'expenses' | 'assets' | 'transfers'>(initialSubTab);
+  const [subTab, setSubTab] = useState<'manual' | 'expenses' | 'incomes' | 'assets' | 'transfers'>(initialSubTab);
   const isManualOnlyMode = initialSubTab === 'manual';
 
   useEffect(() => {
@@ -185,9 +188,30 @@ export default function ManualPaymentsAndExpensesView({
     description: '',
   });
 
-  // Shared preview modal
+  // Shared preview & AI modal
   const [proofModal, setProofModal] = useState<ProofPreviewTarget | null>(null);
+  const [showAiEntryModal, setShowAiEntryModal] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Other incomes (Pemasukan Lain)
+  const [otherIncomes, setOtherIncomes] = useState<any[]>([]);
+  const [incSearch, setIncSearch] = useState('');
+  const [incPeriodFilter, setIncPeriodFilter] = useState('ALL');
+  const [incStatusFilter, setIncStatusFilter] = useState('ALL');
+  const [incPage, setIncPage] = useState(1);
+  const [incPageSize, setIncPageSize] = useState(defaultPgSize);
+  const [showIncModal, setShowIncModal] = useState(false);
+  const [incForm, setIncForm] = useState({
+    description: '',
+    payer_name: '',
+    amount: '',
+    transaction_date: getJakartaTodayYmd(),
+    destination_coa_id: '',
+    revenue_coa_id: '',
+    notes: '',
+  });
+  const [cancelIncTarget, setCancelIncTarget] = useState<any>(null);
+  const [cancelIncReason, setCancelIncReason] = useState('');
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -195,6 +219,8 @@ export default function ManualPaymentsAndExpensesView({
       setShowMpModal(false);
       setShowExpModal(false);
       setShowCatModal(false);
+      setShowIncModal(false);
+      setCancelIncTarget(null);
       setPayBillTarget(null);
       setCancelExpTarget(null);
       setShowOpeningAssetModal(false);
@@ -208,7 +234,9 @@ export default function ManualPaymentsAndExpensesView({
 
   const canVerifyManual = userRole === 'SUPERADMIN' || Boolean(userPermissions.verify_manual_payments);
   const canManageExpenses = userRole === 'SUPERADMIN' || Boolean(userPermissions.manage_expenses);
+  const canRecordCash = userRole === 'SUPERADMIN' || Boolean(userPermissions.record_manual_cash);
   const canRecordBank = userRole === 'SUPERADMIN' || Boolean(userPermissions.record_manual_bank);
+  const canUseAiEntry = canManageExpenses || canRecordCash || canRecordBank;
 
   const loadAll = async () => {
     try {
@@ -218,7 +246,7 @@ export default function ManualPaymentsAndExpensesView({
       if (mpStatusFilter !== 'ALL') mpQs.set('status', mpStatusFilter);
       if (mpSearch) mpQs.set('search', mpSearch);
 
-      const [custRes, invRes, pmRes, coaRes, mpRes, pendingMpRes, catRes, expRes, faRes, trfRes] = await Promise.all([
+      const [custRes, invRes, pmRes, coaRes, mpRes, pendingMpRes, catRes, expRes, incRes, faRes, trfRes] = await Promise.all([
         apiFetch('/api/customers'),
         apiFetch('/api/invoices'),
         apiFetch('/api/payment-methods'),
@@ -227,6 +255,7 @@ export default function ManualPaymentsAndExpensesView({
         apiFetch('/api/manual-payments?status=MENUNGGU_VERIFIKASI'),
         apiFetch('/api/expense-categories'),
         apiFetch('/api/expenses'),
+        apiFetch('/api/other-incomes'),
         apiFetch('/api/fixed-assets'),
         apiFetch('/api/cash-transfers'),
       ]);
@@ -238,6 +267,7 @@ export default function ManualPaymentsAndExpensesView({
       setPendingManualRows(Array.isArray(pendingMpRes) ? pendingMpRes : []);
       setExpenseCategories(catRes);
       setExpenses(expRes);
+      setOtherIncomes(Array.isArray(incRes) ? incRes : []);
       setFixedAssets(faRes);
       setTransfers(trfRes);
     } catch (err: any) {
@@ -251,6 +281,14 @@ export default function ManualPaymentsAndExpensesView({
   }, [mpPeriodFilter, mpMethodFilter, mpStatusFilter, mpSearch]);
 
   const cashBankCoa = useMemo(() => coaList.filter((c) => c.code.startsWith('110') && c.is_active), [coaList]);
+  const cashBankExclClearingCoa = useMemo(
+    () => coaList.filter((c) => c.code.startsWith('110') && c.code !== '1105' && c.is_active),
+    [coaList],
+  );
+  const revenueAndEquityCoa = useMemo(
+    () => coaList.filter((c) => (c.category === 'PENDAPATAN' || c.code === '3101' || c.code === '3102') && c.is_active),
+    [coaList],
+  );
   const payableCoa = useMemo(
     () => coaList.filter((c) => c.category === 'KEWAJIBAN' && c.code.startsWith('210') && c.is_active),
     [coaList],
@@ -324,6 +362,36 @@ export default function ManualPaymentsAndExpensesView({
   useEffect(() => {
     setExpPage(1);
   }, [expSearch, expPeriodFilter, expCatFilter, expStatusFilter]);
+
+  const availableIncomePeriods = useMemo(() => {
+    const set = new Set<string>([currentMonth]);
+    for (const oi of otherIncomes) {
+      if (oi.accounting_period) set.add(oi.accounting_period);
+    }
+    return Array.from(set).sort((a, b) => b.localeCompare(a));
+  }, [otherIncomes, currentMonth]);
+
+  const filteredOtherIncomes = useMemo(() => {
+    const q = incSearch.trim().toLowerCase();
+    return otherIncomes.filter((oi) => {
+      if (incPeriodFilter !== 'ALL' && oi.accounting_period !== incPeriodFilter) return false;
+      if (incStatusFilter !== 'ALL' && oi.status !== incStatusFilter) return false;
+      if (q) {
+        const hay = `${oi.income_number} ${oi.description} ${oi.payer_name || ''} ${oi.rev_coa_name || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [otherIncomes, incSearch, incPeriodFilter, incStatusFilter]);
+
+  const pagedOtherIncomes = useMemo(() => {
+    const start = (incPage - 1) * incPageSize;
+    return filteredOtherIncomes.slice(start, start + incPageSize);
+  }, [filteredOtherIncomes, incPage, incPageSize]);
+
+  useEffect(() => {
+    setIncPage(1);
+  }, [incSearch, incPeriodFilter, incStatusFilter]);
 
   const filteredAssets = useMemo(() => {
     const q = faSearch.trim().toLowerCase();
@@ -631,6 +699,65 @@ export default function ManualPaymentsAndExpensesView({
     }
   };
 
+  const openNewIncomeModal = () => {
+    setIncForm({
+      description: '',
+      payer_name: '',
+      amount: '',
+      transaction_date: getJakartaTodayYmd(),
+      destination_coa_id: cashBankExclClearingCoa[0] ? String(cashBankExclClearingCoa[0].id) : '',
+      revenue_coa_id:
+        revenueAndEquityCoa.find((c) => c.code === '4109')?.id?.toString() ||
+        (revenueAndEquityCoa[0] ? String(revenueAndEquityCoa[0].id) : ''),
+      notes: '',
+    });
+    setShowIncModal(true);
+  };
+
+  const handleCreateOtherIncome = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    try {
+      const res = await apiFetch('/api/other-incomes', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...incForm,
+          amount: Number(incForm.amount),
+          destination_coa_id: Number(incForm.destination_coa_id),
+          revenue_coa_id: Number(incForm.revenue_coa_id),
+        }),
+      });
+      setShowIncModal(false);
+      setFeedback({
+        type: 'ok',
+        text: `Pemasukan ${res.income_number} berhasil dicatat ke pembukuan (Jurnal #${res.journal_id}).`,
+      });
+      loadAll();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleConfirmCancelIncome = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelIncTarget) return;
+    try {
+      await apiFetch(`/api/other-incomes/${cancelIncTarget.id}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: cancelIncReason }),
+      });
+      setCancelIncTarget(null);
+      setCancelIncReason('');
+      setFeedback({
+        type: 'ok',
+        text: `Pemasukan ${cancelIncTarget.income_number} berhasil dibatalkan beserta jurnal pembaliknya.`,
+      });
+      loadAll();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    }
+  };
+
   const handleSaveCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -842,6 +969,15 @@ export default function ManualPaymentsAndExpensesView({
             >
               <Receipt className="w-3.5 h-3.5" />
               Pengeluaran & Hutang ({expenses.length})
+            </button>
+            <button
+              onClick={() => setSubTab('incomes')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                subTab === 'incomes' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              Pemasukan Lain ({otherIncomes.length})
             </button>
             <button
               onClick={() => setSubTab('transfers')}
@@ -1079,13 +1215,25 @@ export default function ManualPaymentsAndExpensesView({
                 <option value="DITOLAK">Ditolak</option>
               </select>
             </div>
-            <button
-              onClick={() => setShowMpModal(true)}
-              className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Catat Pembayaran Manual
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canUseAiEntry && (
+                <button
+                  type="button"
+                  onClick={() => setShowAiEntryModal(true)}
+                  className="px-3 py-2 text-xs font-medium bg-sky-50 text-sky-800 border border-sky-200 rounded-lg hover:bg-sky-100 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Input Cepat AI
+                </button>
+              )}
+              <button
+                onClick={() => setShowMpModal(true)}
+                className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Catat Pembayaran Manual
+              </button>
+            </div>
           </div>
 
           <div className="overflow-x-auto">
@@ -1276,6 +1424,16 @@ export default function ManualPaymentsAndExpensesView({
               </select>
             </div>
             <div className="flex flex-wrap gap-2">
+              {canUseAiEntry && (
+                <button
+                  type="button"
+                  onClick={() => setShowAiEntryModal(true)}
+                  className="px-3 py-2 text-xs font-medium bg-sky-50 text-sky-800 border border-sky-200 rounded-lg hover:bg-sky-100 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Input Cepat AI
+                </button>
+              )}
               <button
                 type="button"
                 onClick={exportExpensesExcel}
@@ -1482,6 +1640,166 @@ export default function ManualPaymentsAndExpensesView({
             pageSize={expPageSize}
             onPageChange={setExpPage}
             onPageSizeChange={setExpPageSize}
+          />
+        </div>
+      )}
+
+      {/* SUBTAB 2B: PEMASUKAN LAIN (NON-TAGIHAN) */}
+      {subTab === 'incomes' && canManageExpenses && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 flex-1">
+              <div className="relative min-w-[200px] flex-1 max-w-xs">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={incSearch}
+                  onChange={(e) => setIncSearch(e.target.value)}
+                  placeholder="Cari no. bukti, deskripsi, pembayar..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <select
+                value={incPeriodFilter}
+                onChange={(e) => setIncPeriodFilter(e.target.value)}
+                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+              >
+                <option value="ALL">Semua Periode</option>
+                {availableIncomePeriods.map((p) => (
+                  <option key={p} value={p}>
+                    {formatBillingPeriodID(p)}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={incStatusFilter}
+                onChange={(e) => setIncStatusFilter(e.target.value)}
+                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-700"
+              >
+                <option value="ALL">Semua Status</option>
+                <option value="TERCATAT">Tercatat</option>
+                <option value="DIBATALKAN">Dibatalkan</option>
+              </select>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {canUseAiEntry && (
+                <button
+                  type="button"
+                  onClick={() => setShowAiEntryModal(true)}
+                  className="px-3 py-2 text-xs font-medium bg-sky-50 text-sky-800 border border-sky-200 rounded-lg hover:bg-sky-100 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Input Cepat AI
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openNewIncomeModal}
+                className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Catat Pemasukan
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+            <span>
+              Menampilkan <strong>{filteredOtherIncomes.length}</strong> pemasukan umum · Total (tercatat):{' '}
+              <strong className="font-mono text-emerald-700">
+                {formatRp(
+                  filteredOtherIncomes
+                    .filter((oi) => oi.status === 'TERCATAT')
+                    .reduce((s, oi) => s + Number(oi.amount || 0), 0),
+                )}
+              </strong>
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500 text-left">
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">No. Bukti</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Tanggal</th>
+                  <th className="py-2.5 px-3 font-medium">Deskripsi & Pembayar</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Masuk Kas/Bank</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Akun Pendapatan</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Kanal</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Nominal</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {pagedOtherIncomes.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-10 text-center text-slate-400">
+                      Belum ada pemasukan umum tercatat (mis. pasang baru, jual perangkat, atau input AI/Telegram).
+                    </td>
+                  </tr>
+                ) : (
+                  pagedOtherIncomes.map((oi) => {
+                    const isCancelled = oi.status === 'DIBATALKAN';
+                    return (
+                      <tr key={oi.id} className={`hover:bg-slate-50 ${isCancelled ? 'opacity-55' : ''}`}>
+                        <td className="py-2.5 px-3 font-mono text-slate-900 whitespace-nowrap">{oi.income_number}</td>
+                        <td className="py-2.5 px-3 tabular-nums text-slate-600 whitespace-nowrap">
+                          {formatDateID(oi.transaction_date)}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-700">
+                          <div className="font-medium text-slate-900">{oi.description}</div>
+                          {oi.payer_name && <div className="text-[11px] text-slate-500">Dari: {oi.payer_name}</div>}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                          {oi.dest_coa_code} — {oi.dest_coa_name}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                          {oi.rev_coa_code} — {oi.rev_coa_name}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[11px]">
+                            {oi.source_channel || 'MANUAL'}
+                          </span>
+                          {isCancelled && (
+                            <span className="ml-1.5 px-2 py-0.5 rounded bg-red-50 text-red-700 text-[11px] font-medium">
+                              DIBATALKAN
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-medium text-emerald-700 tabular-nums whitespace-nowrap">
+                          {formatRp(oi.amount)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                          {!isCancelled ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCancelIncTarget(oi);
+                                setCancelIncReason('');
+                              }}
+                              className="px-2 py-1 text-[11px] font-medium border border-rose-200 text-rose-700 rounded-md hover:bg-rose-50 inline-flex items-center gap-1"
+                            >
+                              <Ban className="w-3 h-3" />
+                              Batal
+                            </button>
+                          ) : (
+                            <span className="text-slate-300">-</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <PaginationBar
+            total={filteredOtherIncomes.length}
+            page={incPage}
+            pageSize={incPageSize}
+            onPageChange={setIncPage}
+            onPageSizeChange={setIncPageSize}
           />
         </div>
       )}
@@ -2744,6 +3062,164 @@ export default function ManualPaymentsAndExpensesView({
           </div>
         </div>
       )}
+
+      {/* MODAL CATAT PEMASUKAN LAIN */}
+      {showIncModal && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-xl">
+            <div className="flex items-start justify-between">
+              <h3 className="text-base font-semibold text-slate-900">Catat Pemasukan Umum</h3>
+              <button type="button" onClick={() => setShowIncModal(false)} className="text-slate-500 hover:text-slate-900">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleCreateOtherIncome} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Deskripsi Pemasukan</label>
+                <input
+                  type="text"
+                  required
+                  value={incForm.description}
+                  onChange={(e) => setIncForm({ ...incForm, description: e.target.value })}
+                  placeholder="Contoh: Biaya pasang baru / jual router bekas"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Nominal (Rp)</label>
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    value={incForm.amount}
+                    onChange={(e) => setIncForm({ ...incForm, amount: e.target.value })}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Tanggal Transaksi</label>
+                  <input
+                    type="date"
+                    required
+                    value={incForm.transaction_date}
+                    onChange={(e) => setIncForm({ ...incForm, transaction_date: e.target.value })}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Nama Pembayar (Opsional)</label>
+                <input
+                  type="text"
+                  value={incForm.payer_name}
+                  onChange={(e) => setIncForm({ ...incForm, payer_name: e.target.value })}
+                  placeholder="Nama pelanggan/pihak pengirim"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Masuk ke Rekening Kas/Bank (Debit)</label>
+                <select
+                  required
+                  value={incForm.destination_coa_id}
+                  onChange={(e) => setIncForm({ ...incForm, destination_coa_id: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  {cashBankExclClearingCoa.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code} — {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Akun Pendapatan / Modal (Kredit)</label>
+                <select
+                  required
+                  value={incForm.revenue_coa_id}
+                  onChange={(e) => setIncForm({ ...incForm, revenue_coa_id: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  {revenueAndEquityCoa.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code} — {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Catatan (Opsional)</label>
+                <input
+                  type="text"
+                  value={incForm.notes}
+                  onChange={(e) => setIncForm({ ...incForm, notes: e.target.value })}
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setShowIncModal(false)}
+                  className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
+                >
+                  Batal
+                </button>
+                <button type="submit" className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg">
+                  Simpan & Buat Jurnal
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL KONFIRMASI BATALKAN PEMASUKAN LAIN */}
+      {cancelIncTarget && (
+        <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-sm p-5 space-y-4 shadow-xl">
+            <h3 className="text-base font-semibold text-slate-900">Batalkan Pemasukan {cancelIncTarget.income_number}?</h3>
+            <p className="text-xs text-slate-600">
+              Sistem akan membuat jurnal pembalik otomatis untuk transaksi senilai{' '}
+              <strong className="font-mono text-slate-900">{formatRp(cancelIncTarget.amount)}</strong>.
+            </p>
+            <form onSubmit={handleConfirmCancelIncome} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">Alasan Pembatalan</label>
+                <input
+                  type="text"
+                  required
+                  value={cancelIncReason}
+                  onChange={(e) => setCancelIncReason(e.target.value)}
+                  placeholder="Contoh: Salah nominal / duplikat input"
+                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setCancelIncTarget(null)}
+                  className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
+                >
+                  Tutup
+                </button>
+                <button type="submit" className="px-4 py-2 text-xs font-medium bg-red-600 text-white rounded-lg">
+                  Ya, Batalkan & Balik Jurnal
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      <AiTransactionInputModal
+        open={showAiEntryModal}
+        onClose={() => setShowAiEntryModal(false)}
+        onSuccess={(summaryText) => {
+          setFeedback({ type: 'ok', text: summaryText });
+          loadAll();
+        }}
+      />
 
       <ProofPreviewModal proof={proofModal} onClose={() => setProofModal(null)} />
     </div>
