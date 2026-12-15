@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Download, FileText, X } from 'lucide-react';
 import { formatDateID, formatRp, getJakartaTodayYmd } from '../lib/api.ts';
 import { KadokanInternalPdfParams, KadokanRecapPdfParams } from '../lib/pdfReports.ts';
@@ -21,9 +21,13 @@ export default function KadokanRecapPreviewModal({
   internalData,
 }: KadokanRecapPreviewModalProps) {
   const [justDownloaded, setJustDownloaded] = useState(false);
+  const scrollAreaRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setJustDownloaded(false);
+    if (scrollAreaRef.current) {
+      scrollAreaRef.current.scrollTop = 0;
+    }
   }, [mode]);
 
   const activeData = mode === 'kadokan' ? kadokanData : internalData;
@@ -131,7 +135,7 @@ export default function KadokanRecapPreviewModal({
       </div>
 
       {/* Scrollable A4 Paper Preview Area */}
-      <div className="flex-1 overflow-y-auto bg-slate-200/90 p-3 sm:p-6 md:p-8">
+      <div ref={scrollAreaRef} className="flex-1 overflow-y-auto bg-slate-200/90 p-3 sm:p-6 md:p-8">
         <div className="max-w-[820px] mx-auto bg-white border border-slate-300 shadow-xl rounded-sm p-6 sm:p-10 text-slate-900">
           {/* Letterhead */}
           <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b-2 border-slate-900">
@@ -208,9 +212,9 @@ export default function KadokanRecapPreviewModal({
 
               {/* Customers Table (No Invoice Nominal) */}
               <div className="border border-slate-200 rounded overflow-hidden mb-8">
-                <table className="w-full text-xs border-collapse">
+                <table data-no-zebra="true" className="w-full text-xs border-collapse">
                   <thead>
-                    <tr className="bg-slate-900 text-white text-left">
+                    <tr className="bg-[#0f172a] text-white text-left">
                       <th className="py-2 px-2.5 text-center w-12 font-semibold border-r border-slate-700">
                         No
                       </th>
@@ -292,7 +296,7 @@ export default function KadokanRecapPreviewModal({
 
               {/* Internal Summary Grid */}
               <div className="border border-slate-300 rounded overflow-hidden mb-6">
-                <table className="w-full text-xs border-collapse">
+                <table data-no-zebra="true" className="w-full text-xs border-collapse">
                   <tbody>
                     <tr className="border-b border-slate-200">
                       <td className="py-2 px-3 bg-slate-50 font-semibold text-slate-700 w-[24%] border-r border-slate-200">
@@ -370,9 +374,9 @@ export default function KadokanRecapPreviewModal({
                 Rincian Pelanggan &amp; Potongan Fee
               </div>
               <div className="border border-slate-200 rounded overflow-x-auto mb-6">
-                <table className="w-full text-[11px] border-collapse">
+                <table data-no-zebra="true" className="w-full text-[11px] border-collapse">
                   <thead>
-                    <tr className="bg-slate-900 text-white text-left">
+                    <tr className="bg-[#0f172a] text-white text-left">
                       <th className="py-2 px-2 text-center border-r border-slate-700">No</th>
                       <th className="py-2 px-2.5 border-r border-slate-700">Nama Pelanggan</th>
                       <th className="py-2 px-2 text-center border-r border-slate-700">Status</th>
@@ -440,9 +444,9 @@ export default function KadokanRecapPreviewModal({
                     Riwayat Pencatatan Fee &amp; Admin Transfer (Pengeluaran &amp; Jurnal)
                   </div>
                   <div className="border border-slate-200 rounded overflow-x-auto">
-                    <table className="w-full text-[11px] border-collapse">
+                    <table data-no-zebra="true" className="w-full text-[11px] border-collapse">
                       <thead>
-                        <tr className="bg-slate-700 text-white text-left">
+                        <tr className="bg-[#334155] text-white text-left">
                           <th className="py-1.5 px-2 border-r border-slate-600">Tanggal</th>
                           <th className="py-1.5 px-2 border-r border-slate-600">No. Pengeluaran</th>
                           <th className="py-1.5 px-2 border-r border-slate-600">Kas/Bank</th>
