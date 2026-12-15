@@ -212,7 +212,10 @@ export default function CustomersAndInvoicesView({
   const loadMetaSummary = async () => {
     try {
       const all = await apiFetch('/api/customers');
-      setAllCustomersMeta(Array.isArray(all) ? all : []);
+      const allArr = Array.isArray(all) ? all : [];
+      setAllCustomersMeta(allArr);
+      const existingIds = new Set(allArr.map((c: any) => c.id));
+      setSelectedCustomerIds((prev) => prev.filter((id) => existingIds.has(id)));
     } catch {
       // non-fatal
     }
@@ -238,7 +241,6 @@ export default function CustomersAndInvoicesView({
       const custArr = Array.isArray(cRes) ? cRes : [];
       setCustomers(custArr);
       setGroups(Array.isArray(gRes) ? gRes : []);
-      setSelectedCustomerIds((prev) => prev.filter((id) => custArr.some((c: any) => c.id === id)));
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }
@@ -660,6 +662,14 @@ export default function CustomersAndInvoicesView({
       setSelectedCustomerIds(Array.from(merged));
     }
   };
+
+  const selectedCustomerNames = useMemo(() => {
+    if (selectedCustomerIds.length === 0) return [];
+    const byId = new Map<number, string>();
+    for (const c of allCustomersMeta) byId.set(c.id, c.name);
+    for (const c of customers) if (!byId.has(c.id)) byId.set(c.id, c.name);
+    return selectedCustomerIds.map((id) => byId.get(id)).filter(Boolean) as string[];
+  }, [selectedCustomerIds, allCustomersMeta, customers]);
 
   const toggleSelectCustomer = (id: number) => {
     setSelectedCustomerIds((prev) =>
@@ -1237,6 +1247,14 @@ export default function CustomersAndInvoicesView({
               <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-lg">
                 <div className="text-xs font-medium text-amber-900">
                   <strong>{selectedCustomerIds.length}</strong> pelanggan dipilih
+                  {selectedCustomerNames.length > 0 && (
+                    <span className="text-[11px] font-normal text-amber-800 ml-1.5">
+                      — {selectedCustomerNames.slice(0, 4).join(', ')}
+                      {selectedCustomerNames.length > 4
+                        ? `, +${selectedCustomerNames.length - 4} lainnya`
+                        : ''}
+                    </span>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {canManageCustomers && (
