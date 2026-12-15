@@ -82,7 +82,6 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [dashTab, setDashTab] = useState<'charts' | 'activity' | 'all'>('charts');
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('perwira_onboarding_dismissed') === '1';
@@ -119,14 +118,14 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
 
   if (loading && !data) {
     return (
-      <div className="space-y-5 animate-pulse">
+      <div className="space-y-6 animate-pulse">
         <div className="h-24 bg-white border border-slate-200 rounded-xl" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="h-32 bg-white border border-slate-200 rounded-xl p-5" />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {Array.from({ length: 8 }).map((_, i) => (
+            <div key={i} className="h-28 bg-white border border-slate-200 rounded-xl p-5" />
           ))}
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="h-72 bg-white border border-slate-200 rounded-xl" />
           <div className="h-72 bg-white border border-slate-200 rounded-xl" />
         </div>
@@ -202,39 +201,33 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
       !appearance?.feature_prefs?.hide_onboarding_guide,
   );
 
-  const effectiveDashTab =
-    dashTab === 'charts' && !showSeksi2 && showSeksi3
-      ? 'activity'
-      : dashTab === 'activity' && !showSeksi3 && showSeksi2
-      ? 'charts'
-      : dashTab;
-  const alertItemCount = Array.isArray(tables.discrepancyAlerts) ? tables.discrepancyAlerts.length : 0;
-
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Header, Kontrol Periode & Aksi Cepat */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">
-              {appearance.dashboard_title || 'Ringkasan Keuangan ISP'}
+              {appearance.dashboard_title || 'Ringkasan Keuangan & Operasional ISP'}
             </h2>
             <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-2">
               <span>
-                Periode: <strong className="text-slate-800">{formattedMonthLabel}</strong>
+                Periode aktif: <strong className="text-slate-700">{formattedMonthLabel}</strong>
               </span>
-              <span aria-hidden="true">·</span>
               {cards.isMonthLocked ? (
-                <span className="inline-flex items-center gap-1 text-amber-800 font-medium">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-medium">
                   <Lock className="w-3 h-3" />
-                  Tutup Buku
+                  Tutup Buku (Terkunci)
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium">
                   <Unlock className="w-3 h-3" />
                   Periode Terbuka
                 </span>
               )}
+              <span className="hidden sm:inline">
+                · {appearance.dashboard_subtitle || 'Data terhubung langsung ke jurnal double-entry & transaksi terverifikasi'}
+              </span>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -259,7 +252,7 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
             <button
               type="button"
               onClick={() => loadDashboard(month)}
-              className="px-3 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="px-3.5 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Segarkan
@@ -425,237 +418,216 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
 
       {/* SEKSI 1: RINGKASAN UTAMA */}
       {showSeksi1 && (
-      <section className="space-y-3.5">
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            1. Indikator Utama Pelanggan, Penagihan & Kas
+          </h3>
+          <span className="text-xs text-slate-400">Klik kartu untuk membuka modul & rincian terkait</span>
+        </div>
+
         {sec.kpi_cards && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {/* Kartu 1: Total Pelanggan (Biru/Sky) */}
           <button
             onClick={() => onNavigate('customers')}
-            className="text-left bg-sky-50/80 border border-sky-200 rounded-xl p-4 hover:border-sky-300 transition-colors flex flex-col justify-between gap-3"
+            className="text-left bg-sky-50/80 border border-sky-200 rounded-xl p-5 hover:border-sky-400 transition-colors flex flex-col justify-between gap-3"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-sky-900">Total Pelanggan</span>
-              <span className="w-7 h-7 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
-                <Users className="w-3.5 h-3.5" />
+              <span className="w-8 h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
+                <Users className="w-4 h-4" />
               </span>
             </div>
-            <div className="text-2xl sm:text-3xl font-bold text-sky-950 tabular-nums">{cards.totalCustomers}</div>
-            <div className="pt-2.5 border-t border-sky-200/70 text-[11px] flex items-center gap-2 tabular-nums">
-              <span className="font-semibold text-emerald-700">{cards.activeCustomers} Aktif</span>
-              <span className="text-sky-300">·</span>
-              <span className="font-semibold text-amber-700">{cards.isolirCustomers} Isolir</span>
-              <span className="text-sky-300">·</span>
-              <span className="font-semibold text-rose-700">{cards.stoppedCustomers} Berhenti</span>
+            <div className="text-3xl font-bold text-sky-950 tabular-nums">{cards.totalCustomers}</div>
+            <div className="pt-3 border-t border-sky-200/70 grid grid-cols-3 gap-2 text-xs tabular-nums">
+              <div>
+                <div className="text-sky-700/80">Aktif</div>
+                <div className="font-semibold text-emerald-700">{cards.activeCustomers}</div>
+              </div>
+              <div>
+                <div className="text-sky-700/80">Isolir</div>
+                <div className="font-semibold text-amber-700">{cards.isolirCustomers}</div>
+              </div>
+              <div>
+                <div className="text-sky-700/80">Berhenti</div>
+                <div className="font-semibold text-rose-700">{cards.stoppedCustomers}</div>
+              </div>
             </div>
           </button>
 
           {/* Kartu 2: Tagihan Bulan Ini (Indigo) */}
           <button
             onClick={() => onNavigate('invoices')}
-            className="text-left bg-indigo-50/80 border border-indigo-200 rounded-xl p-4 hover:border-indigo-300 transition-colors flex flex-col justify-between gap-3"
+            className="text-left bg-indigo-50/80 border border-indigo-200 rounded-xl p-5 hover:border-indigo-400 transition-colors flex flex-col justify-between gap-3"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-indigo-900">Tagihan ({formattedMonthLabel})</span>
-              <span className="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
-                <FileText className="w-3.5 h-3.5" />
+              <span className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
+                <FileText className="w-4 h-4" />
               </span>
             </div>
-            <div className="text-xl sm:text-2xl font-bold text-indigo-950 font-mono tabular-nums">
+            <div className="text-2xl font-bold text-indigo-950 font-mono tabular-nums">
               {formatRp(cards.totalBilledMonth)}
             </div>
-            <div className="pt-2.5 border-t border-indigo-200/70 text-[11px] flex items-center justify-between gap-2 tabular-nums">
-              <span className="text-emerald-700 font-semibold">Lunas {cards.paidCompletionPct}%</span>
-              <span className="text-rose-700 font-mono font-semibold">Sisa {formatRp(cards.unpaidInvoicesMonth)}</span>
+            <div className="pt-3 border-t border-indigo-200/70 space-y-1 text-xs tabular-nums">
+              <div className="flex justify-between">
+                <span className="text-indigo-800/80">Sudah Dibayar ({cards.paidCompletionPct}%)</span>
+                <span className="font-semibold text-emerald-700 font-mono">{formatRp(cards.paidInvoicesMonth)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-indigo-800/80">Belum Dibayar</span>
+                <span className="font-semibold text-rose-700 font-mono">{formatRp(cards.unpaidInvoicesMonth)}</span>
+              </div>
             </div>
           </button>
 
           {/* Kartu 3: Penerimaan & Pengeluaran (Emerald) */}
           <button
             onClick={() => onNavigate('reports')}
-            className="text-left bg-emerald-50/80 border border-emerald-200 rounded-xl p-4 hover:border-emerald-300 transition-colors flex flex-col justify-between gap-3"
+            className="text-left bg-emerald-50/80 border border-emerald-200 rounded-xl p-5 hover:border-emerald-400 transition-colors flex flex-col justify-between gap-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-emerald-900">Penerimaan ({formattedMonthLabel})</span>
-              <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                <TrendingUp className="w-3.5 h-3.5" />
+              <span className="text-xs font-semibold text-emerald-900">Arus Masuk & Keluar ({formattedMonthLabel})</span>
+              <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                <TrendingUp className="w-4 h-4" />
               </span>
             </div>
-            <div className="text-xl sm:text-2xl font-bold text-emerald-900 font-mono tabular-nums flex items-center gap-1">
-              <ArrowUpRight className="w-4 h-4 shrink-0" />
-              {formatRp(cards.totalReceiptsMonth)}
+            <div className="space-y-1">
+              <div className="text-xs text-emerald-800">Penerimaan Bersih</div>
+              <div className="text-xl font-bold text-emerald-800 font-mono tabular-nums flex items-center gap-1">
+                <ArrowUpRight className="w-4 h-4 shrink-0" />
+                {formatRp(cards.totalReceiptsMonth)}
+              </div>
             </div>
-            <div className="pt-2.5 border-t border-emerald-200/70 text-[11px] flex items-center justify-between gap-2 tabular-nums">
-              <span className="text-slate-600 flex items-center gap-1">
-                <ArrowDownRight className="w-3 h-3 text-rose-600" />
-                Keluar:
-              </span>
-              <span className="font-semibold text-rose-700 font-mono">{formatRp(cards.totalExpensesMonth)}</span>
+            <div className="pt-3 border-t border-emerald-200/70 space-y-1 text-xs tabular-nums">
+              <div className="flex justify-between">
+                <span className="text-slate-600 flex items-center gap-1">
+                  <ArrowDownRight className="w-3.5 h-3.5 text-rose-600" />
+                  Pengeluaran
+                </span>
+                <span className="font-semibold text-rose-700 font-mono">{formatRp(cards.totalExpensesMonth)}</span>
+              </div>
+              <div className="text-[11px] text-emerald-800/75">Tripay PAID & Manual terverifikasi</div>
             </div>
           </button>
 
           {/* Kartu 4: Laba/Rugi & Saldo Kas/Bank (Teal) */}
           <button
             onClick={() => onNavigate('reports')}
-            className="text-left bg-teal-50/80 border border-teal-200 rounded-xl p-4 hover:border-teal-300 transition-colors flex flex-col justify-between gap-3"
+            className="text-left bg-teal-50/80 border border-teal-200 rounded-xl p-5 hover:border-teal-400 transition-colors flex flex-col justify-between gap-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-teal-900">Laba/Rugi ({formattedMonthLabel})</span>
-              <span className="w-7 h-7 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
-                <Wallet className="w-3.5 h-3.5" />
+              <span className="text-xs font-semibold text-teal-900">Laba/Rugi & Total Kas/Bank</span>
+              <span className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
+                <Wallet className="w-4 h-4" />
               </span>
             </div>
-            <div
-              className={`text-xl sm:text-2xl font-bold font-mono tabular-nums ${
-                cards.profitLossMonth >= 0 ? 'text-teal-950' : 'text-rose-700'
-              }`}
-            >
-              {formatRp(cards.profitLossMonth)}
+            <div>
+              <div className="text-xs text-teal-800/80">Laba / Rugi ({formattedMonthLabel})</div>
+              <div
+                className={`text-2xl font-bold font-mono tabular-nums mt-0.5 ${
+                  cards.profitLossMonth >= 0 ? 'text-teal-950' : 'text-rose-700'
+                }`}
+              >
+                {formatRp(cards.profitLossMonth)}
+              </div>
             </div>
-            <div className="pt-2.5 border-t border-teal-200/70 text-[11px] tabular-nums flex items-center justify-between gap-2">
-              <span className="text-slate-600">Total Kas/Bank:</span>
+            <div className="pt-3 border-t border-teal-200/70 text-xs tabular-nums flex justify-between">
+              <span className="text-slate-600">Total Kas & Bank</span>
               <strong className="text-teal-950 font-mono">{formatRp(cards.totalCashAndBank)}</strong>
             </div>
           </button>
         </div>
         )}
 
-        {/* Strip Operasional Ringkas & Rekening Kas/Bank Terpadu */}
+        {/* Baris 2: Kartu Operasional & Rincian Kas per Rekening */}
         {sec.cash_breakdown && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          <div className="lg:col-span-5 grid grid-cols-3 gap-2.5">
-            <button
-              onClick={() => onNavigate('invoices', { statusFilter: 'Terlambat' })}
-              className="bg-rose-50/80 border border-rose-200 rounded-xl p-3 text-left hover:border-rose-300 transition-colors"
-            >
-              <div className="text-[11px] font-medium text-rose-800 truncate">Terlambat ({cards.overdueCount || 0})</div>
-              <div className="text-xs sm:text-sm font-bold text-rose-950 font-mono tabular-nums mt-1 truncate">
-                {formatRp(cards.overdueAmount)}
-              </div>
-            </button>
-
-            <button
-              onClick={() => onNavigate('expenses')}
-              className="bg-amber-50/80 border border-amber-200 rounded-xl p-3 text-left hover:border-amber-300 transition-colors"
-            >
-              <div className="text-[11px] font-medium text-amber-800 truncate">Hutang ({cards.vendorPayableCount || 0})</div>
-              <div className="text-xs sm:text-sm font-bold text-amber-950 font-mono tabular-nums mt-1 truncate">
-                {formatRp(cards.vendorPayableTotal)}
-              </div>
-            </button>
-
-            <button
-              onClick={() => onNavigate('invoices')}
-              className="bg-indigo-50/80 border border-indigo-200 rounded-xl p-3 text-left hover:border-indigo-300 transition-colors"
-            >
-              <div className="text-[11px] font-medium text-indigo-800 truncate">Tertagih</div>
-              <div className="text-xs sm:text-sm font-bold text-indigo-950 tabular-nums mt-1">
-                {cards.paidCompletionPct}%{' '}
-                <span className="text-[11px] font-normal text-indigo-700">({cards.paidInvoiceCountPct ?? 0}%)</span>
-              </div>
-            </button>
-          </div>
-
-          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-3 flex flex-col justify-center">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[11px] font-semibold text-slate-500 mr-1 whitespace-nowrap">
-                Saldo Kas & Bank:
-              </span>
-              {(cards.cashBreakdown || []).map((cb: any, idx: number) => (
-                <button
-                  key={cb.code}
-                  type="button"
-                  onClick={() =>
-                    cb.code === '1105'
-                      ? onNavigate('tripay')
-                      : onNavigate('reports', {
-                          subTab: 'reports',
-                          reportType: 'general-ledger',
-                          coaId: cb.coaId ? String(cb.coaId) : undefined,
-                        })
-                  }
-                  className={`${CASH_CARD_STYLES[idx % CASH_CARD_STYLES.length]} border rounded-lg px-2.5 py-1.5 text-left hover:opacity-90 transition-opacity inline-flex items-center gap-2`}
-                  title={
-                    cb.code === '1105'
-                      ? 'Dana Tripay belum settlement — klik untuk buka Tripay'
-                      : `Klik untuk lihat Buku Besar ${cb.code} — ${cb.name}`
-                  }
-                >
-                  <span className="text-[11px] font-medium truncate max-w-[130px]">
-                    {cb.name}
-                  </span>
-                  <span className="text-xs font-bold font-mono tabular-nums">{formatRp(cb.balance)}</span>
-                </button>
-              ))}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+          <button
+            onClick={() => onNavigate('invoices', { statusFilter: 'Terlambat' })}
+            className="bg-rose-50/80 border border-rose-200 rounded-xl px-4 py-3 text-left hover:border-rose-400 transition-colors"
+          >
+            <div className="text-xs font-medium text-rose-800">Tagihan Terlambat</div>
+            <div className="text-base font-bold text-rose-950 font-mono tabular-nums mt-1">
+              {formatRp(cards.overdueAmount)}
             </div>
-          </div>
+            <div className="text-[11px] text-rose-700 mt-0.5">{cards.overdueCount || 0} tagihan melewati jatuh tempo</div>
+          </button>
+
+          <button
+            onClick={() => onNavigate('expenses')}
+            className="bg-amber-50/80 border border-amber-200 rounded-xl px-4 py-3 text-left hover:border-amber-400 transition-colors"
+          >
+            <div className="text-xs font-medium text-amber-800">Hutang Vendor (2101)</div>
+            <div className="text-base font-bold text-amber-950 font-mono tabular-nums mt-1">
+              {formatRp(cards.vendorPayableTotal)}
+            </div>
+            <div className="text-[11px] text-amber-700 mt-0.5">{cards.vendorPayableCount || 0} tagihan vendor belum lunas</div>
+          </button>
+
+          <button
+            onClick={() => onNavigate('invoices')}
+            className="bg-indigo-50/80 border border-indigo-200 rounded-xl px-4 py-3 text-left hover:border-indigo-400 transition-colors"
+          >
+            <div className="text-xs font-medium text-indigo-800">Tertagih ({formattedMonthLabel})</div>
+            <div className="text-base font-bold text-indigo-950 tabular-nums mt-1">
+              {cards.paidCompletionPct}% dari tagihan
+            </div>
+            <div className="text-[11px] text-indigo-700 mt-0.5">
+              {cards.paidInvoiceCountPct ?? 0}% jumlah tagihan sudah lunas
+            </div>
+          </button>
+
+          {(cards.cashBreakdown || []).map((cb: any, idx: number) => (
+            <button
+              key={cb.code}
+              type="button"
+              onClick={() =>
+                cb.code === '1105'
+                  ? onNavigate('tripay')
+                  : onNavigate('reports', {
+                      subTab: 'reports',
+                      reportType: 'general-ledger',
+                      coaId: cb.coaId ? String(cb.coaId) : undefined,
+                    })
+              }
+              className={`${CASH_CARD_STYLES[idx % CASH_CARD_STYLES.length]} border rounded-xl px-4 py-3 text-left hover:opacity-95 transition-opacity`}
+            >
+              <div className="text-xs font-medium truncate opacity-85" title={cb.name}>
+                {cb.name}
+              </div>
+              <div className="text-base font-bold font-mono tabular-nums mt-1">{formatRp(cb.balance)}</div>
+              <div className="text-[11px] opacity-75 mt-0.5">
+                {cb.code === '1105' ? 'Siap settlement' : 'Lihat Buku Besar →'}
+              </div>
+            </button>
+          ))}
         </div>
         )}
       </section>
       )}
 
-      {/* TAB RINGKAS: GRAFIK vs AKTIVITAS */}
-      {(showSeksi2 || showSeksi3) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div className="inline-flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
-            {showSeksi2 && (
-              <button
-                type="button"
-                onClick={() => setDashTab('charts')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  effectiveDashTab === 'charts'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Grafik Analisis
-              </button>
-            )}
-            {showSeksi3 && (
-              <button
-                type="button"
-                onClick={() => setDashTab('activity')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors inline-flex items-center gap-1.5 whitespace-nowrap ${
-                  effectiveDashTab === 'activity'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <span>Aktivitas & Peringatan</span>
-                {alertItemCount > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-mono font-semibold bg-amber-500 text-white rounded-full">
-                    {alertItemCount}
-                  </span>
-                )}
-              </button>
-            )}
-            {showSeksi2 && showSeksi3 && (
-              <button
-                type="button"
-                onClick={() => setDashTab('all')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                  effectiveDashTab === 'all'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Tampilkan Semua
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {/* SEKSI 2: GRAFIK KEUANGAN */}
-      {showSeksi2 && (effectiveDashTab === 'charts' || effectiveDashTab === 'all') && (
+      {showSeksi2 && (
       <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            2. Grafik & Tren Keuangan
+          </h3>
+          <span className="text-xs text-slate-400">Periode berjalan & histori 6 bulan terakhir</span>
+        </div>
+
         <div className={chartGridClass}>
           {sec.chart_daily_revenue && (
-          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h4 className="text-sm font-semibold text-slate-900">Pendapatan Harian</h4>
-              <span className="text-[11px] font-medium text-teal-700 bg-teal-50 px-2 py-0.5 rounded">30 Hari</span>
+          <div className="bg-white border border-slate-200 rounded-xl p-5">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h4 className="text-sm font-semibold text-slate-900">Pendapatan Harian (30 Hari Terakhir)</h4>
+                <p className="text-xs text-slate-500">Total dana bersih diterima dari Tripay & pembayaran manual</p>
+              </div>
             </div>
-            <div className="h-60">
+            <div className="h-64">
               {charts.dailyRevenue?.length ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={charts.dailyRevenue}>
@@ -676,12 +648,12 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
           )}
 
           {sec.chart_monthly_pnl && (
-          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h4 className="text-sm font-semibold text-slate-900">Pendapatan, Pengeluaran & Laba/Rugi</h4>
-              <span className="text-[11px] font-medium text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">Bulanan</span>
+          <div className="bg-white border border-slate-200 rounded-xl p-5">
+            <div className="mb-4">
+              <h4 className="text-sm font-semibold text-slate-900">Pendapatan, Pengeluaran & Laba/Rugi Bulanan</h4>
+              <p className="text-xs text-slate-500">Perbandingan kinerja keuangan 6 bulan terakhir</p>
             </div>
-            <div className="h-60">
+            <div className="h-64">
               {charts.monthlySeries?.length ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={charts.monthlySeries}>
@@ -705,18 +677,18 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
           )}
 
           {sec.chart_payment_methods && (
-          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h4 className="text-sm font-semibold text-slate-900">Metode Pembayaran</h4>
-              <span className="text-[11px] font-medium text-blue-700 bg-blue-50 px-2 py-0.5 rounded">Dana Bersih</span>
+          <div className="bg-white border border-slate-200 rounded-xl p-5">
+            <div className="mb-4">
+              <h4 className="text-sm font-semibold text-slate-900">Perbandingan Metode Pembayaran</h4>
+              <p className="text-xs text-slate-500">Dana bersih masuk berdasarkan channel Tripay, Transfer Bank, dan Tunai</p>
             </div>
-            <div className="h-60">
+            <div className="h-64">
               {charts.paymentMethodComparison?.length ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={charts.paymentMethodComparison} layout="vertical">
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
                     <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={(v) => `${Math.round(v / 1000)}rb`} />
-                    <YAxis type="category" dataKey="method_name" width={105} tick={{ fontSize: 11 }} />
+                    <YAxis type="category" dataKey="method_name" width={110} tick={{ fontSize: 11 }} />
                     <Tooltip formatter={(v: any) => formatRp(v)} />
                     <Bar dataKey="net" name="Dana Bersih" radius={[0, 4, 4, 0]}>
                       {charts.paymentMethodComparison.map((_: any, idx: number) => (
@@ -735,10 +707,11 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
           )}
 
           {sec.chart_ar_aging && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-              <div className="flex items-center justify-between mb-2">
-                <h4 className="text-sm font-semibold text-slate-900">Pelunasan ({formattedMonthLabel})</h4>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            <div className="bg-white border border-slate-200 rounded-xl p-5">
+              <div className="mb-2">
+                <h4 className="text-sm font-semibold text-slate-900">Rasio Pelunasan</h4>
+                <p className="text-xs text-slate-500">{formattedMonthLabel}</p>
               </div>
               <div className="h-56">
                 <ResponsiveContainer width="100%" height="100%">
@@ -762,10 +735,10 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-              <div className="flex items-center justify-between mb-2">
+            <div className="bg-white border border-slate-200 rounded-xl p-5">
+              <div className="mb-2">
                 <h4 className="text-sm font-semibold text-slate-900">Umur Piutang</h4>
-                <span className="text-[11px] font-medium text-amber-800 bg-amber-50 px-2 py-0.5 rounded">Aktif</span>
+                <p className="text-xs text-slate-500">Distribusi piutang aktif</p>
               </div>
               <div className="h-56">
                 <ResponsiveContainer width="100%" height="100%">
@@ -788,12 +761,12 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
         </div>
 
         {sec.chart_customer_growth && charts.customerGrowth?.length > 0 && (
-          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5">
-            <div className="flex items-center justify-between mb-3">
+          <div className="bg-white border border-slate-200 rounded-xl p-5">
+            <div className="mb-3">
               <h4 className="text-sm font-semibold text-slate-900">Pertumbuhan Pelanggan Baru</h4>
-              <span className="text-[11px] font-medium text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded">Bulanan</span>
+              <p className="text-xs text-slate-500">Jumlah penambahan pelanggan per bulan berdasarkan tanggal berlangganan</p>
             </div>
-            <div className="h-44">
+            <div className="h-48">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={charts.customerGrowth}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
@@ -810,9 +783,16 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
       )}
 
       {/* SEKSI 3: PEMANTAUAN OPERASIONAL & PERINGATAN */}
-      {showSeksi3 && (effectiveDashTab === 'activity' || effectiveDashTab === 'all') && (
+      {showSeksi3 && (
       <section className="space-y-4">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+            3. Pemantauan Operasional & Peringatan Sistem
+          </h3>
+          <span className="text-xs text-slate-400">Aktivitas terbaru dan antrian verifikasi</span>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Peringatan Selisih Keuangan & Transaksi Belum Cocok */}
           {sec.table_alerts && (
           <div className="bg-white border border-amber-200 rounded-xl overflow-hidden">

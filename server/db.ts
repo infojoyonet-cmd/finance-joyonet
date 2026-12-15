@@ -53,7 +53,25 @@ export function initializeSchema(database: Database.Database) {
       name TEXT NOT NULL UNIQUE,
       category_type TEXT NOT NULL DEFAULT 'Wilayah',
       description TEXT DEFAULT '',
+      fee_per_paid_customer REAL NOT NULL DEFAULT 5000,
       is_active INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS customer_group_fee_payouts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      group_id INTEGER NOT NULL REFERENCES customer_groups(id) ON DELETE CASCADE,
+      billing_period TEXT NOT NULL,
+      paid_customer_count INTEGER NOT NULL CHECK (paid_customer_count > 0),
+      fee_per_customer REAL NOT NULL CHECK (fee_per_customer >= 0),
+      total_fee_amount REAL NOT NULL CHECK (total_fee_amount > 0),
+      payment_date TEXT NOT NULL,
+      source_coa_id INTEGER NOT NULL REFERENCES coa_accounts(id),
+      expense_id INTEGER NOT NULL REFERENCES expenses(id),
+      journal_id INTEGER NOT NULL REFERENCES journals(id),
+      recipient_name TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      created_by INTEGER REFERENCES users(id),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -345,6 +363,7 @@ export function initializeSchema(database: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_journal_lines_journal ON journal_lines(journal_id);
     CREATE INDEX IF NOT EXISTS idx_journal_lines_coa ON journal_lines(coa_id);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_group_fee_payouts ON customer_group_fee_payouts(group_id, billing_period);
   `);
 
   // Safe incremental column migration for existing DBs
@@ -373,6 +392,11 @@ export function initializeSchema(database: Database.Database) {
   const sessCols = database.prepare(`PRAGMA table_info(sessions)`).all() as Array<{ name: string }>;
   if (!sessCols.some((c) => c.name === 'last_activity_at')) {
     database.exec(`ALTER TABLE sessions ADD COLUMN last_activity_at TEXT`);
+  }
+
+  const grpCols = database.prepare(`PRAGMA table_info(customer_groups)`).all() as Array<{ name: string }>;
+  if (!grpCols.some((c) => c.name === 'fee_per_paid_customer')) {
+    database.exec(`ALTER TABLE customer_groups ADD COLUMN fee_per_paid_customer REAL NOT NULL DEFAULT 5000`);
   }
 
   seedInitialReferenceData(database);
@@ -425,6 +449,7 @@ export function seedInitialReferenceData(database: Database.Database) {
       ['5107', 'Pemulihan Biaya Gateway Pelanggan', 'BEBAN', 'Beban Keuangan (Kontra)', 'DEBIT'],
       ['5108', 'Beban Penyusutan', 'BEBAN', 'Beban Non-Kas', 'DEBIT'],
       ['5109', 'Beban Lainnya', 'BEBAN', 'Beban Lain-lain', 'DEBIT'],
+      ['5110', 'Beban Fee Izin Kelompok', 'BEBAN', 'Beban Operasional', 'DEBIT'],
     ];
 
     const tx = database.transaction(() => {
@@ -433,6 +458,18 @@ export function seedInitialReferenceData(database: Database.Database) {
       }
     });
     tx();
+  }
+
+  const coa5110Row = database.prepare(`SELECT id FROM coa_accounts WHERE code = '5110'`).get() as
+    | { id: number }
+    | undefined;
+  if (!coa5110Row) {
+    database
+      .prepare(
+        `INSERT INTO coa_accounts (code, name, category, sub_category, normal_balance, opening_balance, is_active, is_system)
+         VALUES ('5110', 'Beban Fee Izin Kelompok', 'BEBAN', 'Beban Operasional', 'DEBIT', 0, 1, 1)`,
+      )
+      .run();
   }
 
   const getCoaId = (code: string) =>
@@ -493,6 +530,7 @@ export function seedInitialReferenceData(database: Database.Database) {
       ['Pajak', 0, '5109'],
       ['Biaya VPS dan Domain', 0, '5104'],
       ['Biaya Operasional Lainnya', 0, '5109'],
+      ['Fee Izin Kelompok Pelanggan', 0, '5110'],
     ];
     const tx = database.transaction(() => {
       for (const [name, isAsset, code] of cats) {
@@ -500,6 +538,18 @@ export function seedInitialReferenceData(database: Database.Database) {
       }
     });
     tx();
+  }
+
+  const feeGroupCatRow = database
+    .prepare(`SELECT id FROM expense_categories WHERE name = 'Fee Izin Kelompok Pelanggan'`)
+    .get() as { id: number } | undefined;
+  if (!feeGroupCatRow) {
+    database
+      .prepare(
+        `INSERT INTO expense_categories (name, is_fixed_asset, default_coa_id, is_active)
+         VALUES ('Fee Izin Kelompok Pelanggan', 0, ?, 1)`,
+      )
+      .run(getCoaId('5110'));
   }
 
   const defaultSettings: Array<[string, string, number]> = [

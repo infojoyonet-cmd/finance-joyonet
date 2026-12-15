@@ -525,8 +525,92 @@ coreRouter.get('/customer-groups', requireAuth, (req, res) => {
        GROUP BY g.id
        ORDER BY g.name ASC`,
     )
-    .all(...(usePeriod ? [period] : []));
-  res.json(rows);
+    .all(...(usePeriod ? [period] : [])) as any[];
+
+  const custStatusRows = db
+    .prepare(
+      `SELECT c.group_id, c.id as customer_id,
+              COUNT(CASE WHEN i.status = 'Lunas' THEN 1 END) as paid_inv,
+              COUNT(CASE WHEN i.status != 'Dibatalkan' AND i.status != 'Lunas' THEN 1 END) as unpaid_inv
+       FROM customers c
+       LEFT JOIN invoices i ON i.customer_id = c.id ${usePeriod ? 'AND i.billing_period = ?' : ''}
+       WHERE c.group_id IS NOT NULL
+       GROUP BY c.group_id, c.id`,
+    )
+    .all(...(usePeriod ? [period] : [])) as Array<{
+    group_id: number;
+    customer_id: number;
+    paid_inv: number;
+    unpaid_inv: number;
+  }>;
+
+  const paidByGroup = new Map<number, number>();
+  for (const row of custStatusRows) {
+    if (Number(row.paid_inv || 0) > 0 && Number(row.unpaid_inv || 0) === 0) {
+      paidByGroup.set(row.group_id, (paidByGroup.get(row.group_id) || 0) + 1);
+    }
+  }
+
+  const payoutRows = db
+    .prepare(
+      `SELECT p.group_id,
+              COALESCE(SUM(p.paid_customer_count), 0) as paid_fee_customer_count,
+              COALESCE(SUM(p.total_fee_amount), 0) as paid_fee_amount
+       FROM customer_group_fee_payouts p
+       JOIN expenses e ON e.id = p.expense_id
+       WHERE e.status = 'TERCATAT' ${usePeriod ? 'AND p.billing_period = ?' : ''}
+       GROUP BY p.group_id`,
+    )
+    .all(...(usePeriod ? [period] : [])) as Array<{
+    group_id: number;
+    paid_fee_customer_count: number;
+    paid_fee_amount: number;
+  }>;
+
+  const payoutByGroup = new Map<number, { count: number; amount: number }>();
+  for (const p of payoutRows) {
+    payoutByGroup.set(p.group_id, {
+      count: Number(p.paid_fee_customer_count || 0),
+      amount: roundMoney(Number(p.paid_fee_amount || 0)),
+    });
+  }
+
+  const enriched = rows.map((g) => {
+    const custCount = Number(g.customer_count || 0);
+    const paidCustCount = paidByGroup.get(g.id) || 0;
+    const unpaidCustCount = Math.max(0, custCount - paidCustCount);
+    const feePerCust = Math.max(0, Number(g.fee_per_paid_customer ?? 5000));
+    const estimatedFeeTotal = roundMoney(paidCustCount * feePerCust);
+    const payout = payoutByGroup.get(g.id) || { count: 0, amount: 0 };
+    const remainingFeeCustCount = Math.max(0, paidCustCount - payout.count);
+    const remainingFeeAmount = usePeriod
+      ? roundMoney(remainingFeeCustCount * feePerCust)
+      : Math.max(0, roundMoney(estimatedFeeTotal - payout.amount));
+    const feeStatus =
+      paidCustCount === 0 || feePerCust <= 0
+        ? 'TIDAK_ADA'
+        : remainingFeeCustCount === 0
+        ? 'SUDAH_DIBAYAR'
+        : payout.count > 0
+        ? 'SEBAGIAN'
+        : 'BELUM_DIBAYAR';
+
+    return {
+      ...g,
+      fee_per_paid_customer: feePerCust,
+      paid_customer_count: paidCustCount,
+      unpaid_customer_count: unpaidCustCount,
+      estimated_fee_total: estimatedFeeTotal,
+      net_revenue_after_fee: roundMoney(Number(g.total_revenue || 0) - estimatedFeeTotal),
+      paid_fee_customer_count: payout.count,
+      paid_fee_amount: payout.amount,
+      remaining_fee_customer_count: remainingFeeCustCount,
+      remaining_fee_amount: remainingFeeAmount,
+      fee_status: feeStatus,
+    };
+  });
+
+  res.json(enriched);
 });
 
 coreRouter.get('/customer-groups/:id/detail', requireAuth, (req, res) => {
@@ -540,24 +624,48 @@ coreRouter.get('/customer-groups/:id/detail', requireAuth, (req, res) => {
     return;
   }
 
-  const customers = db
+  const feePerCust = Math.max(0, Number(group.fee_per_paid_customer ?? 5000));
+
+  const rawCustomers = db
     .prepare(
-      `SELECT c.id, c.customer_code, c.name, c.phone, c.internet_package, c.package_price, c.status,
+      `SELECT c.id, c.customer_code, c.name, c.phone, c.internet_package, c.package_price, c.status, c.notes,
               COUNT(CASE WHEN i.status != 'Dibatalkan' THEN i.id END) as invoice_count,
+              COUNT(CASE WHEN i.status = 'Lunas' THEN i.id END) as paid_invoice_count,
+              COUNT(CASE WHEN i.status != 'Dibatalkan' AND i.status != 'Lunas' THEN i.id END) as unpaid_invoice_count,
               COALESCE(SUM(CASE WHEN i.status != 'Dibatalkan' THEN i.amount ELSE 0 END), 0) as total_billed,
               COALESCE(SUM(CASE WHEN i.status != 'Dibatalkan' THEN i.paid_amount ELSE 0 END), 0) as total_paid,
-              COALESCE(SUM(CASE WHEN i.status != 'Dibatalkan' THEN i.remaining_amount ELSE 0 END), 0) as total_unpaid
+              COALESCE(SUM(CASE WHEN i.status != 'Dibatalkan' THEN i.remaining_amount ELSE 0 END), 0) as total_unpaid,
+              GROUP_CONCAT(NULLIF(TRIM(i.notes), ''), ' | ') as invoice_notes
        FROM customers c
        LEFT JOIN invoices i ON i.customer_id = c.id ${usePeriod ? 'AND i.billing_period = ?' : ''}
        WHERE c.group_id = ?
        GROUP BY c.id
        ORDER BY c.name ASC`,
     )
-    .all(...(usePeriod ? [period, id] : [id]));
+    .all(...(usePeriod ? [period, id] : [id])) as any[];
 
-  const invoices = db
+  const customers = rawCustomers.map((c) => {
+    const isPaid = Number(c.paid_invoice_count || 0) > 0 && Number(c.unpaid_invoice_count || 0) === 0;
+    const feeDeduction = isPaid ? feePerCust : 0;
+    const mergedNotes = [c.notes, c.invoice_notes]
+      .map((val) => String(val || '').trim())
+      .filter(Boolean)
+      .join(' · ');
+    return {
+      ...c,
+      is_paid: isPaid,
+      payment_status_label: isPaid ? 'Sudah Bayar' : 'Belum Bayar',
+      fee_deduction: feeDeduction,
+      net_paid: roundMoney(Number(c.total_paid || 0) - feeDeduction),
+      default_note: mergedNotes,
+    };
+  });
+
+  const paidCustomerSet = new Set(customers.filter((c) => c.is_paid).map((c) => c.id));
+
+  const rawInvoices = db
     .prepare(
-      `SELECT i.*, c.customer_code, c.phone as customer_phone
+      `SELECT i.*, c.customer_code, c.phone as customer_phone, c.notes as customer_notes
        FROM invoices i
        JOIN customers c ON c.id = i.customer_id
        WHERE c.group_id = ? AND i.status != 'Dibatalkan' ${usePeriod ? 'AND i.billing_period = ?' : ''}
@@ -565,38 +673,108 @@ coreRouter.get('/customer-groups/:id/detail', requireAuth, (req, res) => {
     )
     .all(...(usePeriod ? [id, period] : [id])) as any[];
 
+  const invoices = rawInvoices.map((inv) => {
+    const isPaid = inv.status === 'Lunas';
+    const feeDeduction = isPaid ? feePerCust : 0;
+    return {
+      ...inv,
+      fee_deduction: feeDeduction,
+      net_paid: roundMoney(Number(inv.paid_amount || 0) - feeDeduction),
+    };
+  });
+
+  const feePayouts = db
+    .prepare(
+      `SELECT p.*,
+              e.expense_number, e.status as expense_status,
+              j.journal_number,
+              c.code as source_coa_code, c.name as source_coa_name,
+              u.full_name as created_by_name
+       FROM customer_group_fee_payouts p
+       JOIN expenses e ON e.id = p.expense_id
+       JOIN journals j ON j.id = p.journal_id
+       JOIN coa_accounts c ON c.id = p.source_coa_id
+       LEFT JOIN users u ON u.id = p.created_by
+       WHERE p.group_id = ? ${usePeriod ? 'AND p.billing_period = ?' : ''}
+       ORDER BY p.payment_date DESC, p.id DESC`,
+    )
+    .all(...(usePeriod ? [id, period] : [id])) as any[];
+
+  const activePayouts = feePayouts.filter((p) => p.expense_status === 'TERCATAT');
+  const paidFeeCustomerCount = activePayouts.reduce((s, p) => s + Number(p.paid_customer_count || 0), 0);
+  const paidFeeAmount = roundMoney(activePayouts.reduce((s, p) => s + Number(p.total_fee_amount || 0), 0));
+
+  const totalBilled = roundMoney(invoices.reduce((s, r) => s + Number(r.amount || 0), 0));
+  const totalPaid = roundMoney(invoices.reduce((s, r) => s + Number(r.paid_amount || 0), 0));
+  const totalUnpaid = roundMoney(invoices.reduce((s, r) => s + Number(r.remaining_amount || 0), 0));
+  const paidCustomerCount = paidCustomerSet.size;
+  const unpaidCustomerCount = Math.max(0, customers.length - paidCustomerCount);
+  const totalFee = roundMoney(paidCustomerCount * feePerCust);
+  const remainingFeeCustomerCount = Math.max(0, paidCustomerCount - paidFeeCustomerCount);
+  const remainingFeeAmount = usePeriod
+    ? roundMoney(remainingFeeCustomerCount * feePerCust)
+    : Math.max(0, roundMoney(totalFee - paidFeeAmount));
+  const feeStatus =
+    paidCustomerCount === 0 || feePerCust <= 0
+      ? 'TIDAK_ADA'
+      : remainingFeeCustomerCount === 0
+      ? 'SUDAH_DIBAYAR'
+      : paidFeeCustomerCount > 0
+      ? 'SEBAGIAN'
+      : 'BELUM_DIBAYAR';
+
   const summary = {
     period: usePeriod ? period : 'ALL',
     customer_count: customers.length,
+    paid_customer_count: paidCustomerCount,
+    unpaid_customer_count: unpaidCustomerCount,
     invoice_count: invoices.length,
-    total_billed: roundMoney(invoices.reduce((s, r) => s + Number(r.amount || 0), 0)),
-    total_paid: roundMoney(invoices.reduce((s, r) => s + Number(r.paid_amount || 0), 0)),
-    total_unpaid: roundMoney(invoices.reduce((s, r) => s + Number(r.remaining_amount || 0), 0)),
+    total_billed: totalBilled,
+    total_paid: totalPaid,
+    total_unpaid: totalUnpaid,
     paid_invoice_count: invoices.filter((r) => r.status === 'Lunas').length,
     unpaid_invoice_count: invoices.filter((r) => r.status !== 'Lunas').length,
+    fee_per_paid_customer: feePerCust,
+    total_fee: totalFee,
+    net_revenue_after_fee: roundMoney(totalPaid - totalFee),
+    paid_fee_customer_count: paidFeeCustomerCount,
+    paid_fee_amount: paidFeeAmount,
+    remaining_fee_customer_count: remainingFeeCustomerCount,
+    remaining_fee_amount: remainingFeeAmount,
+    fee_status: feeStatus,
   };
 
-  res.json({ group, summary, customers, invoices });
+  res.json({
+    group: { ...group, fee_per_paid_customer: feePerCust },
+    summary,
+    customers,
+    invoices,
+    feePayouts,
+  });
 });
 
 coreRouter.post('/customer-groups', requireAuth, requirePermission('manage_customers'), (req: AuthenticatedRequest, res) => {
   try {
-    const { name, category_type, description } = req.body || {};
+    const { name, category_type, description, fee_per_paid_customer } = req.body || {};
     if (!name) {
       res.status(400).json({ error: 'Nama kelompok wajib diisi.' });
       return;
     }
+    const feeVal =
+      fee_per_paid_customer !== undefined && fee_per_paid_customer !== ''
+        ? Math.max(0, roundMoney(Number(fee_per_paid_customer)))
+        : 5000;
     const db = getDb();
     const info = db
-      .prepare(`INSERT INTO customer_groups (name, category_type, description) VALUES (?, ?, ?)`)
-      .run(String(name).trim(), String(category_type || 'Wilayah'), String(description || ''));
+      .prepare(`INSERT INTO customer_groups (name, category_type, description, fee_per_paid_customer) VALUES (?, ?, ?, ?)`)
+      .run(String(name).trim(), String(category_type || 'Wilayah'), String(description || ''), feeVal);
     logAudit(db, {
       userId: req.user!.id,
       username: req.user!.username,
       action: 'CREATE_CUSTOMER_GROUP',
       entityType: 'customer_groups',
       entityId: Number(info.lastInsertRowid),
-      summary: `Membuat kelompok pelanggan "${name}"`,
+      summary: `Membuat kelompok pelanggan "${name}" (Fee Rp${feeVal.toLocaleString('id-ID')}/pelanggan)`,
     });
     res.status(201).json({ id: Number(info.lastInsertRowid) });
   } catch (err: any) {
@@ -607,15 +785,27 @@ coreRouter.post('/customer-groups', requireAuth, requirePermission('manage_custo
 coreRouter.patch('/customer-groups/:id', requireAuth, requirePermission('manage_customers'), (req: AuthenticatedRequest, res) => {
   const db = getDb();
   const id = Number(req.params.id);
-  const { name, category_type, description, is_active } = req.body || {};
+  const { name, category_type, description, fee_per_paid_customer, is_active } = req.body || {};
+  const feeVal =
+    fee_per_paid_customer !== undefined && fee_per_paid_customer !== ''
+      ? Math.max(0, roundMoney(Number(fee_per_paid_customer)))
+      : null;
   db.prepare(
     `UPDATE customer_groups SET
       name = COALESCE(?, name),
       category_type = COALESCE(?, category_type),
       description = COALESCE(?, description),
+      fee_per_paid_customer = COALESCE(?, fee_per_paid_customer),
       is_active = COALESCE(?, is_active)
      WHERE id = ?`,
-  ).run(name ?? null, category_type ?? null, description ?? null, typeof is_active === 'boolean' ? (is_active ? 1 : 0) : null, id);
+  ).run(
+    name ?? null,
+    category_type ?? null,
+    description ?? null,
+    feeVal,
+    typeof is_active === 'boolean' ? (is_active ? 1 : 0) : null,
+    id,
+  );
   logAudit(db, {
     userId: req.user!.id,
     username: req.user!.username,
@@ -625,6 +815,215 @@ coreRouter.patch('/customer-groups/:id', requireAuth, requirePermission('manage_
     summary: `Memperbarui kelompok pelanggan #${id}`,
   });
   res.json({ ok: true });
+});
+
+coreRouter.post('/customer-groups/:id/pay-fee', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
+  try {
+    const db = getDb();
+    const groupId = Number(req.params.id);
+    const body = req.body || {};
+    const billingPeriod = String(body.billing_period || '').trim();
+    if (!/^\d{4}-\d{2}$/.test(billingPeriod)) {
+      res.status(400).json({ error: 'Pilih bulan tagihan yang spesifik (format YYYY-MM) sebelum membayar fee kelompok.' });
+      return;
+    }
+
+    const sourceCoaId = Number(body.source_coa_id || 0);
+    if (!sourceCoaId) {
+      res.status(400).json({ error: 'Pilih akun Kas / Bank pembayar terlebih dahulu.' });
+      return;
+    }
+
+    const paymentDate = String(body.payment_date || getJakartaTodayYmd()).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(paymentDate)) {
+      res.status(400).json({ error: 'Format tanggal pembayaran tidak valid (YYYY-MM-DD).' });
+      return;
+    }
+
+    const recipientName = String(body.recipient_name || '').trim();
+    const notes = String(body.notes || '').trim();
+
+    const result = db.transaction(() => {
+      const group = db.prepare(`SELECT * FROM customer_groups WHERE id = ?`).get(groupId) as any;
+      if (!group) {
+        throw new Error('Kelompok pelanggan tidak ditemukan.');
+      }
+
+      const sourceCoa = db
+        .prepare(`SELECT id, code, name, is_active FROM coa_accounts WHERE id = ? AND is_active = 1`)
+        .get(sourceCoaId) as { id: number; code: string; name: string; is_active: number } | undefined;
+      if (!sourceCoa || !String(sourceCoa.code || '').startsWith('110') || sourceCoa.code === '1105') {
+        throw new Error('Rekening pembayar harus berupa akun Kas / Bank aktif (bukan Clearing Tripay).');
+      }
+
+      const custRows = db
+        .prepare(
+          `SELECT c.id as customer_id,
+                  COUNT(CASE WHEN i.status = 'Lunas' THEN 1 END) as paid_inv,
+                  COUNT(CASE WHEN i.status != 'Dibatalkan' AND i.status != 'Lunas' THEN 1 END) as unpaid_inv
+           FROM customers c
+           LEFT JOIN invoices i ON i.customer_id = c.id AND i.billing_period = ?
+           WHERE c.group_id = ?
+           GROUP BY c.id`,
+        )
+        .all(billingPeriod, groupId) as Array<{ customer_id: number; paid_inv: number; unpaid_inv: number }>;
+
+      const paidCustomerCount = custRows.filter((r) => Number(r.paid_inv || 0) > 0 && Number(r.unpaid_inv || 0) === 0).length;
+      const alreadyPaidRow = db
+        .prepare(
+          `SELECT COALESCE(SUM(p.paid_customer_count), 0) as cnt
+           FROM customer_group_fee_payouts p
+           JOIN expenses e ON e.id = p.expense_id
+           WHERE p.group_id = ? AND p.billing_period = ? AND e.status = 'TERCATAT'`,
+        )
+        .get(groupId, billingPeriod) as { cnt: number };
+
+      const alreadyPaidCount = Number(alreadyPaidRow?.cnt || 0);
+      const remainingCustomers = Math.max(0, paidCustomerCount - alreadyPaidCount);
+      if (remainingCustomers <= 0) {
+        throw new Error(
+          paidCustomerCount === 0
+            ? `Belum ada pelanggan berstatus Sudah Bayar pada periode ${billingPeriod}.`
+            : `Fee kelompok periode ${billingPeriod} untuk ${paidCustomerCount} pelanggan lunas sudah dicatat/dibayarkan seluruhnya.`,
+        );
+      }
+
+      const targetCount =
+        body.paid_customer_count !== undefined && body.paid_customer_count !== ''
+          ? Math.floor(Number(body.paid_customer_count))
+          : remainingCustomers;
+      if (!Number.isFinite(targetCount) || targetCount < 1 || targetCount > remainingCustomers) {
+        throw new Error(`Jumlah pelanggan yang dibayarkan fee-nya harus antara 1 s/d ${remainingCustomers}.`);
+      }
+
+      const feePerCust =
+        body.fee_per_customer !== undefined && body.fee_per_customer !== ''
+          ? roundMoney(Number(body.fee_per_customer))
+          : Math.max(0, Number(group.fee_per_paid_customer ?? 5000));
+      if (!Number.isFinite(feePerCust) || feePerCust <= 0) {
+        throw new Error('Nominal fee per pelanggan harus lebih dari Rp0.');
+      }
+
+      const totalFeeAmount = roundMoney(targetCount * feePerCust);
+      if (totalFeeAmount <= 0) {
+        throw new Error('Total pembayaran fee harus lebih dari Rp0.');
+      }
+
+      const feeCoa = getCoaByCode(db, '5110');
+      const feeCategory = db
+        .prepare(`SELECT id FROM expense_categories WHERE name = 'Fee Izin Kelompok Pelanggan' LIMIT 1`)
+        .get() as { id: number } | undefined;
+      if (!feeCategory) {
+        throw new Error('Kategori pengeluaran "Fee Izin Kelompok Pelanggan" tidak ditemukan.');
+      }
+
+      const accPeriod = paymentDate.slice(0, 7);
+      let expNumber = `FEE-${billingPeriod.replace('-', '')}-${Date.now().toString().slice(-5)}`;
+      const dupExp = db.prepare(`SELECT id FROM expenses WHERE expense_number = ?`).get(expNumber);
+      if (dupExp) {
+        expNumber = `${expNumber}-${Math.floor(10 + Math.random() * 89)}`;
+      }
+
+      const vendorName = recipientName || `Pengurus ${group.name}`;
+      const descText = `Fee Izin Kelompok ${group.name} (${billingPeriod}) · ${targetCount} pel. x Rp${feePerCust.toLocaleString('id-ID')}${notes ? ` — ${notes}` : ''}`;
+
+      const journalId = createJournal(db, {
+        journalDate: paymentDate,
+        referenceType: 'EXPENSE',
+        referenceCode: expNumber,
+        description: descText,
+        createdBy: req.user!.id,
+        approvedBy: req.user!.id,
+        prefix: 'FEE',
+        lines: [
+          {
+            coaId: feeCoa.id,
+            debit: totalFeeAmount,
+            credit: 0,
+            description: `Beban Fee Izin Kelompok ${group.name} (${billingPeriod})`,
+          },
+          {
+            coaId: sourceCoa.id,
+            debit: 0,
+            credit: totalFeeAmount,
+            description: `Pembayaran fee izin ${group.name} via ${sourceCoa.name}`,
+          },
+        ],
+      });
+
+      const expInfo = db
+        .prepare(
+          `INSERT INTO expenses (
+            expense_number, category_id, description, amount, transaction_date, accounting_period,
+            source_coa_id, target_coa_id, is_fixed_asset, payment_status, due_date, vendor_name, paid_at,
+            proof_filename, proof_data_url, journal_id, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'LUNAS', '', ?, ?, '', '', ?, ?)`,
+        )
+        .run(
+          expNumber,
+          feeCategory.id,
+          descText,
+          totalFeeAmount,
+          paymentDate,
+          accPeriod,
+          sourceCoa.id,
+          feeCoa.id,
+          vendorName,
+          paymentDate,
+          journalId,
+          req.user!.id,
+        );
+      const expenseId = Number(expInfo.lastInsertRowid);
+
+      db.prepare(`UPDATE journals SET reference_id = ? WHERE id = ?`).run(expenseId, journalId);
+
+      const payoutInfo = db
+        .prepare(
+          `INSERT INTO customer_group_fee_payouts (
+            group_id, billing_period, paid_customer_count, fee_per_customer, total_fee_amount,
+            payment_date, source_coa_id, expense_id, journal_id, recipient_name, notes, created_by
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          groupId,
+          billingPeriod,
+          targetCount,
+          feePerCust,
+          totalFeeAmount,
+          paymentDate,
+          sourceCoa.id,
+          expenseId,
+          journalId,
+          vendorName,
+          notes,
+          req.user!.id,
+        );
+
+      logAudit(db, {
+        userId: req.user!.id,
+        username: req.user!.username,
+        action: 'PAY_GROUP_FEE',
+        entityType: 'customer_group_fee_payouts',
+        entityId: Number(payoutInfo.lastInsertRowid),
+        summary: `Membayar fee kelompok "${group.name}" (${billingPeriod}): ${targetCount} pel. x Rp${feePerCust.toLocaleString('id-ID')} = Rp${totalFeeAmount.toLocaleString('id-ID')} (${expNumber})`,
+        ipAddress: req.ip,
+      });
+
+      return {
+        id: Number(payoutInfo.lastInsertRowid),
+        expense_id: expenseId,
+        expense_number: expNumber,
+        journal_id: journalId,
+        paid_customer_count: targetCount,
+        fee_per_customer: feePerCust,
+        total_fee_amount: totalFeeAmount,
+      };
+    })();
+
+    res.status(201).json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal mencatat pembayaran fee kelompok.' });
+  }
 });
 
 coreRouter.delete('/customer-groups/:id', requireAuth, requirePermission('manage_customers'), (req: AuthenticatedRequest, res) => {

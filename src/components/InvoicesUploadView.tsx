@@ -470,12 +470,12 @@ export default function InvoicesUploadView({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg sm:text-xl font-semibold text-slate-900">Tagihan BayarInternet</h2>
+          <h2 className="text-lg sm:text-xl font-semibold text-slate-900">Tagihan BayarInternet (Upload Tagihan)</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Upload tagihan Excel/CSV dan pantau status pelunasan piutang
+            Menu khusus upload file tagihan dari billing BayarInternet (Excel / CSV) dan pencatatan piutang tagihan.
           </p>
         </div>
 
@@ -486,13 +486,13 @@ export default function InvoicesUploadView({
             className="px-3 py-1.5 text-xs font-medium bg-blue-50 border border-blue-200 rounded-lg text-blue-800 hover:bg-blue-100 inline-flex items-center gap-1.5 whitespace-nowrap"
           >
             <Info className="w-3.5 h-3.5" />
-            Template
+            Format & Template Upload
           </button>
           {canManageInvoices && (
             <>
               <label className="px-3.5 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap">
                 <Upload className="w-3.5 h-3.5" />
-                Upload Tagihan
+                Upload Tagihan (Excel / CSV)
                 <input
                   type="file"
                   accept=".xlsx,.xls,.csv"
@@ -523,7 +523,7 @@ export default function InvoicesUploadView({
 
       {feedback && (
         <div
-          className={`px-3.5 py-2.5 rounded-lg border text-xs flex items-center justify-between gap-3 ${
+          className={`p-3.5 rounded-lg border text-xs flex items-center justify-between gap-3 ${
             feedback.type === 'ok'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
               : 'bg-red-50 border-red-200 text-red-700'
@@ -539,74 +539,62 @@ export default function InvoicesUploadView({
         </div>
       )}
 
-      {/* RINGKASAN TAGIHAN (BERWARNA & RINGKAS) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* RINGKASAN TAGIHAN DIUPLOAD */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <button
           type="button"
           onClick={() => setStatusFilter('ALL')}
-          className={`text-left border rounded-xl p-3.5 transition-colors ${
-            statusFilter === 'ALL'
-              ? 'bg-slate-900 text-white border-slate-900'
-              : 'bg-sky-50/75 border-sky-200 text-sky-950 hover:border-sky-300'
+          className={`text-left bg-white border rounded-xl p-4 transition-colors ${
+            statusFilter === 'ALL' ? 'border-slate-900 ring-1 ring-slate-900' : 'border-slate-200 hover:border-slate-300'
           }`}
         >
-          <div className={`text-[11px] font-medium ${statusFilter === 'ALL' ? 'text-slate-300' : 'text-sky-800'}`}>
-            Total Tagihan ({metrics.totalCount})
-          </div>
-          <div className="text-base font-bold font-mono tabular-nums mt-0.5">
+          <div className="text-xs font-medium text-slate-500">Total Tagihan Diupload</div>
+          <div className="text-lg font-bold text-slate-900 font-mono tabular-nums mt-1">
             {formatRp(metrics.totalBilled)}
           </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">{metrics.totalCount} tagihan aktif</div>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter('Lunas')}
-          className={`text-left border rounded-xl p-3.5 transition-colors ${
-            statusFilter === 'Lunas'
-              ? 'bg-emerald-700 text-white border-emerald-700'
-              : 'bg-emerald-50/80 border-emerald-200 text-emerald-950 hover:border-emerald-300'
+          className={`text-left bg-white border rounded-xl p-4 transition-colors ${
+            statusFilter === 'Lunas' ? 'border-emerald-700 ring-1 ring-emerald-700' : 'border-slate-200 hover:border-emerald-300'
           }`}
         >
-          <div className={`text-[11px] font-medium ${statusFilter === 'Lunas' ? 'text-emerald-100' : 'text-emerald-800'}`}>
-            Sudah Terbayar ({metrics.paidCount})
-          </div>
-          <div className="text-base font-bold font-mono tabular-nums mt-0.5">
+          <div className="text-xs font-medium text-emerald-700">Sudah Lunas / Terbayar</div>
+          <div className="text-lg font-bold text-emerald-700 font-mono tabular-nums mt-1">
             {formatRp(metrics.totalPaid)}
           </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">{metrics.paidCount} tagihan berstatus Lunas</div>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter('Belum dibayar')}
-          className={`text-left border rounded-xl p-3.5 transition-colors ${
-            statusFilter === 'Belum dibayar'
-              ? 'bg-rose-700 text-white border-rose-700'
-              : 'bg-rose-50/80 border-rose-200 text-rose-950 hover:border-rose-300'
+          className={`text-left bg-white border rounded-xl p-4 transition-colors ${
+            statusFilter === 'Belum dibayar' ? 'border-rose-700 ring-1 ring-rose-700' : 'border-slate-200 hover:border-rose-300'
           }`}
         >
-          <div className={`text-[11px] font-medium ${statusFilter === 'Belum dibayar' ? 'text-rose-100' : 'text-rose-800'}`}>
-            Belum Dibayar ({metrics.unpaidCount})
-          </div>
-          <div className="text-base font-bold font-mono tabular-nums mt-0.5">
+          <div className="text-xs font-medium text-rose-700">Sisa Belum Dibayar</div>
+          <div className="text-lg font-bold text-rose-700 font-mono tabular-nums mt-1">
             {formatRp(metrics.totalRemaining)}
           </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">{metrics.unpaidCount} tagihan belum lunas</div>
         </button>
 
         <button
           type="button"
           onClick={() => setStatusFilter('Terlambat')}
-          className={`text-left border rounded-xl p-3.5 transition-colors ${
-            statusFilter === 'Terlambat'
-              ? 'bg-amber-700 text-white border-amber-700'
-              : 'bg-amber-50/80 border-amber-200 text-amber-950 hover:border-amber-300'
+          className={`text-left bg-white border rounded-xl p-4 transition-colors ${
+            statusFilter === 'Terlambat' ? 'border-amber-700 ring-1 ring-amber-700' : 'border-slate-200 hover:border-amber-300'
           }`}
         >
-          <div className={`text-[11px] font-medium ${statusFilter === 'Terlambat' ? 'text-amber-100' : 'text-amber-800'}`}>
-            Terlambat ({metrics.overdueCount})
-          </div>
-          <div className="text-base font-bold font-mono tabular-nums mt-0.5">
+          <div className="text-xs font-medium text-amber-700">Tagihan Terlambat</div>
+          <div className="text-lg font-bold text-amber-800 font-mono tabular-nums mt-1">
             {formatRp(metrics.overdueRemaining)}
           </div>
+          <div className="text-[11px] text-slate-500 mt-0.5">{metrics.overdueCount} melewati jatuh tempo</div>
         </button>
       </div>
 
@@ -985,9 +973,9 @@ export default function InvoicesUploadView({
         )}
 
         <div className="overflow-x-auto">
-          <table className="w-full text-xs">
+          <table className="w-full text-xs sm:text-[13px]">
             <thead>
-              <tr className="border-b border-slate-200 text-slate-600 text-left">
+              <tr className="border-b border-slate-200 text-slate-500 text-left text-xs">
                 <th className="py-2.5 px-3 w-8">
                   <input
                     type="checkbox"
@@ -1004,19 +992,21 @@ export default function InvoicesUploadView({
                     className="rounded border-slate-300"
                   />
                 </th>
-                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Invoice & Periode</th>
-                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Pelanggan</th>
-                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Jatuh Tempo</th>
-                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Nominal</th>
-                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Terbayar / Sisa</th>
-                <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Status</th>
-                <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Aksi</th>
+                <th className="py-2.5 px-3 font-medium whitespace-nowrap">No. Invoice</th>
+                <th className="py-2.5 px-3 font-medium whitespace-nowrap">Pelanggan</th>
+                <th className="py-2.5 px-3 font-medium whitespace-nowrap">Periode</th>
+                <th className="py-2.5 px-3 font-medium whitespace-nowrap">Terbit / Jatuh Tempo</th>
+                <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Nominal</th>
+                <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Terbayar</th>
+                <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Sisa</th>
+                <th className="py-2.5 px-3 font-medium whitespace-nowrap">Status</th>
+                <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {pagedInvoices.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-slate-400">
+                  <td colSpan={10} className="py-10 text-center text-xs text-slate-400">
                     Belum ada data tagihan sesuai filter ini. Upload file Excel / CSV tagihan BayarInternet di atas.
                   </td>
                 </tr>
@@ -1028,7 +1018,7 @@ export default function InvoicesUploadView({
                   const isDeletable = canManageInvoices && Number(inv.paid_amount || 0) === 0;
 
                   return (
-                    <tr key={inv.id} className={isSelected ? 'bg-sky-50/60' : ''}>
+                    <tr key={inv.id} className={isSelected ? 'bg-sky-50/70' : 'hover:bg-slate-50'}>
                       <td className="py-2.5 px-3">
                         <input
                           type="checkbox"
@@ -1043,50 +1033,48 @@ export default function InvoicesUploadView({
                           className="rounded border-slate-300"
                         />
                       </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <div className="font-mono font-semibold text-slate-900">{inv.invoice_number}</div>
-                        <div className="text-[11px] text-slate-500">{formatBillingPeriodID(inv.billing_period)}</div>
+                      <td className="py-2.5 px-3 font-mono font-medium text-slate-900 whitespace-nowrap">
+                        {inv.invoice_number}
                       </td>
                       <td className="py-2.5 px-3">
                         <div className="font-medium text-slate-900">{inv.customer_name_snapshot}</div>
-                        <div className="text-[11px] text-slate-500">
-                          <span className="font-mono">
-                            {inv.customer_phone || formatOptionalCustCode(inv.customer_code) || '-'}
-                          </span>
+                        <div className="text-[11px] text-slate-400 font-mono">
+                          {inv.customer_phone || formatOptionalCustCode(inv.customer_code) || '-'}
                           {inv.group_name ? ` · ${inv.group_name}` : ''}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 tabular-nums whitespace-nowrap">
-                        <div className="text-slate-800 font-medium">{formatDateID(inv.due_date)}</div>
-                        <div className="text-[11px] text-slate-400">Terbit {formatDateID(inv.issue_date)}</div>
+                      <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                        {formatBillingPeriodID(inv.billing_period)}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-600 tabular-nums whitespace-nowrap text-xs">
+                        <div>{formatDateID(inv.issue_date)}</div>
+                        <div className="text-[11px] text-slate-400">JT: {formatDateID(inv.due_date)}</div>
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                         {formatRp(inv.amount)}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                        <div className="text-emerald-700 font-medium">{formatRp(inv.paid_amount)}</div>
-                        {Number(inv.remaining_amount || 0) > 0 && (
-                          <div className="text-[11px] text-rose-700 font-semibold">
-                            Sisa {formatRp(inv.remaining_amount)}
-                          </div>
-                        )}
+                      <td className="py-2.5 px-3 text-right font-mono text-emerald-700 tabular-nums whitespace-nowrap">
+                        {formatRp(inv.paid_amount)}
                       </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-right font-mono font-semibold text-rose-700 tabular-nums whitespace-nowrap">
+                        {formatRp(inv.remaining_amount)}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap text-xs">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
+                          className={`font-semibold ${
                             inv.status === 'Lunas'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              ? 'text-emerald-700'
                               : inv.status === 'Dibayar sebagian'
-                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              ? 'text-amber-700'
                               : inv.status === 'Dibatalkan'
-                              ? 'bg-slate-100 text-slate-500 border border-slate-200'
-                              : 'bg-rose-50 text-rose-700 border border-rose-200'
+                              ? 'text-slate-400 line-through'
+                              : 'text-rose-700'
                           }`}
                         >
                           {inv.status}
                         </span>
                       </td>
-                      <td className="py-2 px-3 text-right whitespace-nowrap">
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
                           {isUnpaid && onNavigate && (
                             <button

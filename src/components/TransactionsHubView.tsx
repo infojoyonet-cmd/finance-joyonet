@@ -9,7 +9,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -86,8 +85,6 @@ export default function TransactionsHubView({
   const [invPage, setInvPage] = useState(1);
   const [invPageSize, setInvPageSize] = useState(defaultPgSize);
   const [deletingInvId, setDeletingInvId] = useState<number | null>(null);
-  const [showAllExtraFilters, setShowAllExtraFilters] = useState(false);
-  const [showTripayExtraFilters, setShowTripayExtraFilters] = useState(false);
 
   // ==================== TRIPAY ====================
   const [tripayReport, setTripayReport] = useState<any>(null);
@@ -708,13 +705,13 @@ export default function TransactionsHubView({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {/* HEADER RINGKAS: JUDUL + PERIODE + AKSI UTAMA */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-lg sm:text-xl font-semibold text-slate-900">Transaksi</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Ringkasan penerimaan dan daftar All Tagihan, Tripay, serta Manual
+            Ringkasan penerimaan dan daftar transaksi All Tagihan, Tripay, dan Manual.
           </p>
         </div>
 
@@ -743,7 +740,7 @@ export default function TransactionsHubView({
             className="px-3.5 py-2 text-xs sm:text-sm font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
-            Catat Manual
+            Catat Pembayaran Manual
           </button>
         </div>
       </div>
@@ -766,28 +763,28 @@ export default function TransactionsHubView({
         </div>
       )}
 
-      {/* 4 KARTU KATEGORI & NOMINAL PENERIMAAN (BERWARNA & RINGKAS) */}
+      {/* 4 KARTU KATEGORI & NOMINAL PENERIMAAN */}
       {billingSummary && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
           <button
             type="button"
             onClick={() => {
               setSubTab('all');
               setInvSourceFilter('ALL');
             }}
-            className={`text-left rounded-xl border p-3.5 transition-all ${
+            className={`text-left rounded-xl border p-4 transition-all ${
               subTab === 'all'
                 ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-                : 'bg-slate-50/80 text-slate-900 border-slate-200 hover:border-slate-300'
+                : 'bg-white text-slate-900 border-slate-200 hover:border-slate-300'
             }`}
           >
             <div className="flex items-center justify-between text-xs font-medium">
-              <span className={subTab === 'all' ? 'text-slate-300' : 'text-slate-600'}>All Tagihan</span>
-              <span className={`font-mono ${subTab === 'all' ? 'text-slate-300' : 'text-slate-500'}`}>
+              <span className={subTab === 'all' ? 'text-slate-300' : 'text-slate-500'}>All Tagihan</span>
+              <span className={`font-mono ${subTab === 'all' ? 'text-slate-300' : 'text-slate-400'}`}>
                 {billingSummary.invoices.count} data
               </span>
             </div>
-            <div className="text-lg sm:text-xl font-bold font-mono tabular-nums mt-1">
+            <div className="text-lg sm:text-xl font-bold font-mono tabular-nums mt-1.5">
               {formatRp(billingSummary.invoices.totalBilled)}
             </div>
             <div className={`text-[11px] mt-1 tabular-nums ${subTab === 'all' ? 'text-slate-300' : 'text-slate-500'}`}>
@@ -801,22 +798,22 @@ export default function TransactionsHubView({
           <button
             type="button"
             onClick={() => setSubTab('tripay')}
-            className={`text-left rounded-xl border p-3.5 transition-all ${
+            className={`text-left rounded-xl border p-4 transition-all ${
               subTab === 'tripay'
                 ? 'bg-sky-900 text-white border-sky-900 shadow-sm'
-                : 'bg-sky-50/75 text-sky-950 border-sky-200 hover:border-sky-300'
+                : 'bg-white text-slate-900 border-slate-200 hover:border-sky-300'
             }`}
           >
             <div className="flex items-center justify-between text-xs font-medium">
-              <span className={subTab === 'tripay' ? 'text-sky-200' : 'text-sky-800'}>Penerimaan Tripay</span>
-              <span className={`font-mono ${subTab === 'tripay' ? 'text-sky-200' : 'text-sky-700'}`}>
+              <span className={subTab === 'tripay' ? 'text-sky-200' : 'text-sky-700'}>Penerimaan Tripay</span>
+              <span className={`font-mono ${subTab === 'tripay' ? 'text-sky-200' : 'text-slate-400'}`}>
                 {billingSummary.tripay.paidCount} PAID
               </span>
             </div>
-            <div className="text-lg sm:text-xl font-bold font-mono tabular-nums mt-1">
+            <div className="text-lg sm:text-xl font-bold font-mono tabular-nums mt-1.5">
               {formatRp(billingSummary.tripay.net)}
             </div>
-            <div className={`text-[11px] mt-1 tabular-nums ${subTab === 'tripay' ? 'text-sky-200' : 'text-sky-800/80'}`}>
+            <div className={`text-[11px] mt-1 tabular-nums ${subTab === 'tripay' ? 'text-sky-200' : 'text-slate-500'}`}>
               Tagihan {formatRp(billingSummary.tripay.billTotal ?? billingSummary.tripay.gross)} · Fee{' '}
               {formatRp(billingSummary.tripay.feeMerchant)}
             </div>
@@ -825,22 +822,22 @@ export default function TransactionsHubView({
           <button
             type="button"
             onClick={() => setSubTab('manual')}
-            className={`text-left rounded-xl border p-3.5 transition-all ${
+            className={`text-left rounded-xl border p-4 transition-all ${
               subTab === 'manual'
                 ? 'bg-amber-900 text-white border-amber-900 shadow-sm'
-                : 'bg-amber-50/75 text-amber-950 border-amber-200 hover:border-amber-300'
+                : 'bg-white text-slate-900 border-slate-200 hover:border-amber-300'
             }`}
           >
             <div className="flex items-center justify-between text-xs font-medium">
-              <span className={subTab === 'manual' ? 'text-amber-200' : 'text-amber-800'}>Penerimaan Manual</span>
-              <span className={`font-mono ${subTab === 'manual' ? 'text-amber-200' : 'text-amber-700'}`}>
+              <span className={subTab === 'manual' ? 'text-amber-200' : 'text-amber-700'}>Penerimaan Manual</span>
+              <span className={`font-mono ${subTab === 'manual' ? 'text-amber-200' : 'text-slate-400'}`}>
                 {billingSummary.manual.verifiedCount} sah
               </span>
             </div>
-            <div className="text-lg sm:text-xl font-bold font-mono tabular-nums mt-1">
+            <div className="text-lg sm:text-xl font-bold font-mono tabular-nums mt-1.5">
               {formatRp(billingSummary.manual.verifiedTotal)}
             </div>
-            <div className={`text-[11px] mt-1 tabular-nums ${subTab === 'manual' ? 'text-amber-200' : 'text-amber-800/80'}`}>
+            <div className={`text-[11px] mt-1 tabular-nums ${subTab === 'manual' ? 'text-amber-200' : 'text-slate-500'}`}>
               Menunggu: {formatRp(billingSummary.manual.pendingTotal)} ({billingSummary.manual.pendingCount})
             </div>
           </button>
@@ -848,25 +845,25 @@ export default function TransactionsHubView({
           <button
             type="button"
             onClick={() => setSubTab('log')}
-            className={`text-left rounded-xl border p-3.5 transition-all ${
+            className={`text-left rounded-xl border p-4 transition-all ${
               subTab === 'log'
                 ? 'bg-emerald-900 text-white border-emerald-900 shadow-sm'
-                : 'bg-emerald-50/75 text-emerald-950 border-emerald-200 hover:border-emerald-300'
+                : 'bg-emerald-50/70 text-emerald-950 border-emerald-200 hover:border-emerald-300'
             }`}
           >
             <div className="flex items-center justify-between text-xs font-medium">
               <span className={subTab === 'log' ? 'text-emerald-200' : 'text-emerald-800'}>
-                Total Penerimaan & Log
+                Total Penerimaan & Log Terbaru
               </span>
               <span className={`font-mono ${subTab === 'log' ? 'text-emerald-200' : 'text-emerald-700'}`}>
                 {billingSummary.tripay.paidCount + billingSummary.manual.verifiedCount} trx
               </span>
             </div>
-            <div className="text-lg sm:text-xl font-bold font-mono tabular-nums mt-1">
+            <div className="text-lg sm:text-xl font-bold font-mono tabular-nums mt-1.5">
               {formatRp(billingSummary.combined.totalReceiptsNet)}
             </div>
             <div className={`text-[11px] mt-1 tabular-nums ${subTab === 'log' ? 'text-emerald-200' : 'text-emerald-800/80'}`}>
-              Log gabungan Tripay + Manual
+              Klik untuk buka log terbaru Tripay + Manual
             </div>
           </button>
         </div>
@@ -948,20 +945,33 @@ export default function TransactionsHubView({
                 <option value="Dibatalkan">Dibatalkan</option>
               </select>
 
-              <button
-                type="button"
-                onClick={() => setShowAllExtraFilters((v) => !v)}
-                className={`px-2.5 py-1.5 text-xs font-medium border rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap ${
-                  showAllExtraFilters || invGroup !== 'ALL' || invStartDate || invEndDate
-                    ? 'bg-sky-50 border-sky-300 text-sky-900'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
+              <select
+                value={invGroup}
+                onChange={(e) => setInvGroup(e.target.value)}
+                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
               >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                Filter
-                {(invGroup !== 'ALL' ? 1 : 0) + (invStartDate ? 1 : 0) + (invEndDate ? 1 : 0) > 0 &&
-                  ` (${(invGroup !== 'ALL' ? 1 : 0) + (invStartDate ? 1 : 0) + (invEndDate ? 1 : 0)})`}
-              </button>
+                <option value="ALL">Semua Kelompok</option>
+                {customerGroups.map((g: any) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+
+              <input
+                type="date"
+                value={invStartDate}
+                onChange={(e) => setInvStartDate(e.target.value)}
+                className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg"
+                title="Terbit Dari Tanggal"
+              />
+              <input
+                type="date"
+                value={invEndDate}
+                onChange={(e) => setInvEndDate(e.target.value)}
+                className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg"
+                title="Terbit Sampai Tanggal"
+              />
             </div>
 
             <div className="flex items-center gap-3">
@@ -999,54 +1009,25 @@ export default function TransactionsHubView({
             </div>
           </div>
 
-          {(showAllExtraFilters || invGroup !== 'ALL' || invStartDate || invEndDate) && (
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-              <select
-                value={invGroup}
-                onChange={(e) => setInvGroup(e.target.value)}
-                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-              >
-                <option value="ALL">Semua Kelompok</option>
-                {customerGroups.map((g: any) => (
-                  <option key={g.id} value={g.id}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="date"
-                value={invStartDate}
-                onChange={(e) => setInvStartDate(e.target.value)}
-                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
-                title="Terbit Dari Tanggal"
-              />
-              <input
-                type="date"
-                value={invEndDate}
-                onChange={(e) => setInvEndDate(e.target.value)}
-                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
-                title="Terbit Sampai Tanggal"
-              />
-            </div>
-          )}
-
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+            <table className="w-full text-xs sm:text-[13px]">
               <thead>
-                <tr className="border-b border-slate-200 text-slate-600 text-left">
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Invoice & Periode</th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Pelanggan</th>
-                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Tagihan</th>
-                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Diterima / Sisa</th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Metode</th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Status</th>
-                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Aksi</th>
+                <tr className="border-b border-slate-200 text-slate-500 text-left text-xs">
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Invoice</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Pelanggan</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Periode</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Tagihan</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Diterima</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Sisa</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Metode</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Status</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {pagedInvoices.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="py-10 text-center text-xs text-slate-400">
+                    <td colSpan={9} className="py-10 text-center text-xs text-slate-400">
                       Belum ada transaksi tagihan sesuai filter ini.
                     </td>
                   </tr>
@@ -1055,46 +1036,44 @@ export default function TransactionsHubView({
                     const isUnpaid = Number(inv.remaining_amount || 0) > 0 && inv.status !== 'Dibatalkan';
                     const pendingPayNo = pendingManualInvoiceMap.get(inv.id);
                     return (
-                      <tr key={inv.id}>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <div className="font-mono font-semibold text-slate-900">{inv.invoice_number}</div>
-                          <div className="text-[11px] text-slate-500">{formatBillingPeriodID(inv.billing_period)}</div>
+                      <tr key={inv.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-3 font-mono font-medium text-slate-900 whitespace-nowrap">
+                          {inv.invoice_number}
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="font-medium text-slate-900">{inv.customer_name_snapshot}</div>
-                          <div className="text-[11px] text-slate-500">
-                            <span className="font-mono">
-                              {inv.customer_phone || formatOptionalCustCode(inv.customer_code) || '-'}
-                            </span>
+                          <div className="text-[11px] text-slate-400 font-mono">
+                            {inv.customer_phone || formatOptionalCustCode(inv.customer_code) || '-'}
                             {inv.group_name ? ` · ${inv.group_name}` : ''}
                           </div>
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
+                          {formatBillingPeriodID(inv.billing_period)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                           {formatRp(inv.amount)}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                          <div className="font-semibold text-emerald-700">{formatRp(inv.paid_amount)}</div>
-                          {Number(inv.remaining_amount || 0) > 0 && (
-                            <div className="text-[11px] text-rose-700 font-semibold">
-                              Sisa {formatRp(inv.remaining_amount)}
-                            </div>
-                          )}
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold text-emerald-700 tabular-nums whitespace-nowrap">
+                          {formatRp(inv.paid_amount)}
                         </td>
-                        <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold text-rose-700 tabular-nums whitespace-nowrap">
+                          {formatRp(inv.remaining_amount)}
+                        </td>
+                        <td className="py-2.5 px-3 text-xs text-slate-700 whitespace-nowrap">
                           {Array.isArray(inv.payment_channels) && inv.payment_channels.length > 0
                             ? inv.payment_channels.map((c: any) => c.name).join(' · ')
                             : '-'}
                         </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
+                        <td className="py-2.5 px-3 whitespace-nowrap text-xs">
                           <span
-                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
+                            className={`font-semibold ${
                               inv.status === 'Lunas'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                ? 'text-emerald-700'
                                 : inv.status === 'Dibayar sebagian'
-                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                ? 'text-amber-700'
                                 : inv.status === 'Dibatalkan'
-                                ? 'bg-slate-100 text-slate-500 border border-slate-200'
-                                : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                ? 'text-slate-400 line-through'
+                                : 'text-rose-700'
                             }`}
                           >
                             {inv.status}
@@ -1237,18 +1216,20 @@ export default function TransactionsHubView({
                 <option value="REFUND">REFUND</option>
               </select>
 
-              <button
-                type="button"
-                onClick={() => setShowTripayExtraFilters((v) => !v)}
-                className={`px-2.5 py-1.5 text-xs font-medium border rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap ${
-                  showTripayExtraFilters || tripayFilter.startDate || tripayFilter.endDate
-                    ? 'bg-sky-50 border-sky-300 text-sky-900'
-                    : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                Tanggal{(tripayFilter.startDate ? 1 : 0) + (tripayFilter.endDate ? 1 : 0) > 0 && ' (Aktif)'}
-              </button>
+              <input
+                type="date"
+                value={tripayFilter.startDate}
+                onChange={(e) => setTripayFilter({ ...tripayFilter, startDate: e.target.value })}
+                className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg"
+                title="Dari Tanggal"
+              />
+              <input
+                type="date"
+                value={tripayFilter.endDate}
+                onChange={(e) => setTripayFilter({ ...tripayFilter, endDate: e.target.value })}
+                className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg"
+                title="Sampai Tanggal"
+              />
 
               <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none px-1">
                 <input
@@ -1264,7 +1245,7 @@ export default function TransactionsHubView({
               </label>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               <div className="text-xs text-slate-600 tabular-nums whitespace-nowrap">
                 Bersih ({filteredTripayTotals.paidCount} PAID):{' '}
                 <strong className="font-mono text-emerald-700">{formatRp(filteredTripayTotals.net)}</strong>
@@ -1298,43 +1279,26 @@ export default function TransactionsHubView({
             </div>
           </div>
 
-          {(showTripayExtraFilters || tripayFilter.startDate || tripayFilter.endDate) && (
-            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
-              <input
-                type="date"
-                value={tripayFilter.startDate}
-                onChange={(e) => setTripayFilter({ ...tripayFilter, startDate: e.target.value })}
-                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
-                title="Dari Tanggal"
-              />
-              <input
-                type="date"
-                value={tripayFilter.endDate}
-                onChange={(e) => setTripayFilter({ ...tripayFilter, endDate: e.target.value })}
-                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
-                title="Sampai Tanggal"
-              />
-            </div>
-          )}
-
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
+            <table className="w-full text-xs sm:text-[13px]">
               <thead>
-                <tr className="border-b border-slate-200 text-slate-600 text-left">
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Reference & Waktu</th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Pelanggan</th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Invoice</th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Metode</th>
-                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Tagihan / Fee</th>
-                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Bersih</th>
-                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Status</th>
-                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Aksi</th>
+                <tr className="border-b border-slate-200 text-slate-500 text-left text-xs">
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Reference</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Waktu</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Pelanggan</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Invoice</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Metode</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Tagihan</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Fee</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Bersih</th>
+                  <th className="py-2.5 px-3 font-medium whitespace-nowrap">Status</th>
+                  <th className="py-2.5 px-3 font-medium text-right whitespace-nowrap">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {pagedTripayRows.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-xs text-slate-400">
+                    <td colSpan={10} className="py-10 text-center text-xs text-slate-400">
                       Belum ada transaksi Tripay sesuai filter ini.
                     </td>
                   </tr>
@@ -1347,40 +1311,45 @@ export default function TransactionsHubView({
                     const timeVal = t.tx_time || t.paid_at || t.transaction_time;
                     const needsInlineMatch = t.status === 'PAID' && !t.journal_id;
                     return (
-                      <tr key={t.id}>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <div className="font-mono font-semibold text-slate-900">{t.reference}</div>
-                          <div className="text-[11px] text-slate-500 tabular-nums">{formatDateTimeID(timeVal)}</div>
+                      <tr key={t.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                          <div className="font-medium text-slate-900">{t.reference}</div>
+                          {t.merchant_ref && <div className="text-[11px] text-slate-400">{t.merchant_ref}</div>}
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-600 tabular-nums whitespace-nowrap text-xs">
+                          {formatDateTimeID(timeVal)}
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="font-medium text-slate-900">{t.customer_name || '-'}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">{t.customer_phone || '-'}</div>
+                          <div className="text-[11px] text-slate-400 font-mono">{t.customer_phone || '-'}</div>
                         </td>
-                        <td className="py-2.5 px-3 font-mono whitespace-nowrap">
+                        <td className="py-2.5 px-3 font-mono text-xs whitespace-nowrap">
                           {t.matched_invoice_number ? (
                             <span className="text-emerald-700 font-medium">{t.matched_invoice_number}</span>
                           ) : (
                             <span className="text-slate-400">-</span>
                           )}
                         </td>
-                        <td className="py-2.5 px-3 text-slate-800 whitespace-nowrap">
+                        <td className="py-2.5 px-3 text-xs text-slate-800 whitespace-nowrap">
                           {t.payment_name || t.payment_method}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
-                          <div className="text-slate-900">{formatRp(grossVal)}</div>
-                          <div className="text-[11px] text-amber-700">Fee {formatRp(t.fee_merchant)}</div>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 whitespace-nowrap">
+                          {formatRp(grossVal)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-amber-700 whitespace-nowrap">
+                          {formatRp(t.fee_merchant)}
                         </td>
                         <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-emerald-700 whitespace-nowrap">
                           {formatRp(netVal)}
                         </td>
-                        <td className="py-2.5 px-3 whitespace-nowrap">
+                        <td className="py-2.5 px-3 whitespace-nowrap text-xs">
                           <span
-                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
+                            className={`font-semibold ${
                               t.status === 'PAID'
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                ? 'text-emerald-700'
                                 : t.status === 'UNPAID'
-                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                : 'bg-slate-100 text-slate-600 border border-slate-200'
+                                ? 'text-amber-700'
+                                : 'text-slate-500'
                             }`}
                           >
                             {t.status}

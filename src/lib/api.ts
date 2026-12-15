@@ -276,6 +276,49 @@ export function exportToCsv(rows: Record<string, any>[], filename: string) {
   URL.revokeObjectURL(url);
 }
 
+function buildAoaWorksheet(aoaRows: any[][], colWidths?: number[]) {
+  const ws = XLSX.utils.aoa_to_sheet(aoaRows);
+  if (colWidths && colWidths.length > 0) {
+    ws['!cols'] = colWidths.map((wch) => ({ wch }));
+  } else if (aoaRows.length > 0) {
+    const maxCols = aoaRows.reduce((m, r) => Math.max(m, r.length), 0);
+    ws['!cols'] = Array.from({ length: maxCols }, (_, colIdx) => {
+      const maxLen = aoaRows.reduce((m, r) => {
+        const val = r[colIdx] === null || r[colIdx] === undefined ? '' : String(r[colIdx]);
+        return Math.max(m, val.length);
+      }, 8);
+      return { wch: Math.min(48, Math.max(10, maxLen + 3)) };
+    });
+  }
+  return ws;
+}
+
+export function exportAoaToExcel(
+  aoaRows: any[][],
+  filename: string,
+  sheetName = 'Rekap',
+  colWidths?: number[],
+) {
+  const ws = buildAoaWorksheet(aoaRows, colWidths);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
+  XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
+}
+
+export function exportAoaToCsv(aoaRows: any[][], filename: string) {
+  const ws = XLSX.utils.aoa_to_sheet(aoaRows);
+  const csv = XLSX.utils.sheet_to_csv(ws);
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename.endsWith('.csv') ? filename : `${filename}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export async function parseSpreadsheetFile(file: File): Promise<Record<string, any>[]> {
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array' });
