@@ -34,6 +34,8 @@ export interface KadokanRecapPdfParams {
   periodLabel: string;
   periodSlug: string;
   recapNote: string;
+  recipientBankInfo?: string;
+  feeSentDate?: string;
   totalCustomers: number;
   paidCustomersCount: number;
   unpaidCustomersCount: number;
@@ -133,42 +135,66 @@ export function exportKadokanFeeRecapPdf(params: KadokanRecapPdfParams) {
 
   let y = drawReportHeader(
     doc,
-    'REKAP PEMBAYARAN FEE KADOKAN',
+    'PEMBAYARAN FEE KOMPENSASI',
     `Periode Bulan: ${params.periodLabel}`,
     companyName,
     companySub,
   );
 
-  // Clean metadata info box
-  const hasNote = Boolean(params.recapNote.trim());
-  const metaHeight = hasNote ? 20 : 14;
+  // Clean dynamic metadata info box
+  const metaRows: Array<{ label: string; value: string; wrapped: string[] }> = [
+    { label: 'Kadokan / Wilayah', value: params.kadokanName, wrapped: [] },
+    { label: 'Rekap Bulan', value: params.periodLabel, wrapped: [] },
+  ];
+  if (params.recipientBankInfo?.trim()) {
+    metaRows.push({
+      label: 'Nama & Rekening',
+      value: params.recipientBankInfo.trim(),
+      wrapped: [],
+    });
+  }
+  if (params.feeSentDate?.trim()) {
+    metaRows.push({
+      label: 'Tgl. Pengiriman Fee',
+      value: formatDateID(params.feeSentDate.trim()),
+      wrapped: [],
+    });
+  }
+  if (params.recapNote.trim()) {
+    metaRows.push({
+      label: 'Keterangan',
+      value: params.recapNote.trim(),
+      wrapped: [],
+    });
+  }
+
+  doc.setFontSize(9);
+  doc.setFont('helvetica', 'normal');
+  let totalMetaLines = 0;
+  for (const row of metaRows) {
+    const lines = doc.splitTextToSize(`: ${row.value}`, contentWidth - 46) as string[];
+    row.wrapped = lines.length > 0 ? lines : [': -'];
+    totalMetaLines += row.wrapped.length;
+  }
+
+  const lineHeight = 5.2;
+  const metaHeight = 4 + totalMetaLines * lineHeight + 1.5;
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.25);
   doc.roundedRect(marginX, y, contentWidth, metaHeight, 1.5, 1.5, 'FD');
 
-  doc.setFontSize(9);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(51, 65, 85);
-  doc.text('Kadokan / Wilayah', marginX + 4, y + 5.5);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(15, 23, 42);
-  doc.text(`: ${params.kadokanName}`, marginX + 38, y + 5.5);
-
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(51, 65, 85);
-  doc.text('Rekap Bulan', marginX + 4, y + 10.8);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(15, 23, 42);
-  doc.text(`: ${params.periodLabel}`, marginX + 38, y + 10.8);
-
-  if (hasNote) {
+  let curMetaY = y + 5.5;
+  for (const row of metaRows) {
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(51, 65, 85);
-    doc.text('Keterangan', marginX + 4, y + 16.1);
+    doc.text(row.label, marginX + 4, curMetaY);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(15, 23, 42);
-    doc.text(`: ${params.recapNote.trim()}`, marginX + 38, y + 16.1, { maxWidth: contentWidth - 42 });
+    row.wrapped.forEach((line, idx) => {
+      doc.text(line, marginX + 41, curMetaY + idx * lineHeight);
+    });
+    curMetaY += row.wrapped.length * lineHeight;
   }
 
   y += metaHeight + 4;
@@ -306,10 +332,10 @@ export function exportKadokanFeeRecapPdf(params: KadokanRecapPdfParams) {
   doc.text(companyName, marginX + 30, sigY + 23.5, { align: 'center' });
   doc.text(params.kadokanName, pageWidth - marginX - 32, sigY + 23.5, { align: 'center' });
 
-  addPageFooters(doc, `REKAP PEMBAYARAN FEE KADOKAN — ${params.kadokanName} (${params.periodLabel})`);
+  addPageFooters(doc, `PEMBAYARAN FEE KOMPENSASI — ${params.kadokanName} (${params.periodLabel})`);
 
-  const slug = String(params.kadokanName || 'kadokan').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
-  doc.save(`rekap-pembayaran-fee-kadokan-${slug}-${params.periodSlug}.pdf`);
+  const slug = String(params.kadokanName || 'kompensasi').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
+  doc.save(`pembayaran-fee-kompensasi-${slug}-${params.periodSlug}.pdf`);
 }
 
 export function exportInternalFeeRecapPdf(params: KadokanInternalPdfParams) {
@@ -323,7 +349,7 @@ export function exportInternalFeeRecapPdf(params: KadokanInternalPdfParams) {
 
   let y = drawReportHeader(
     doc,
-    'REKAP INTERNAL PEMBAYARAN FEE KADOKAN',
+    'REKAP INTERNAL PEMBAYARAN FEE KOMPENSASI',
     `${params.kadokanName} · Periode: ${params.periodLabel}`,
     companyName,
     companySub,
@@ -361,6 +387,22 @@ export function exportInternalFeeRecapPdf(params: KadokanInternalPdfParams) {
     margin: { left: marginX, right: marginX },
     body: [
       ...summaryRows,
+      ...(params.recipientBankInfo?.trim()
+        ? [
+            [
+              { content: 'Nama & Rekening', styles: { fontStyle: 'bold', fillColor: [241, 245, 249] } },
+              { content: params.recipientBankInfo.trim(), colSpan: 3 },
+            ] as any,
+          ]
+        : []),
+      ...(params.feeSentDate?.trim()
+        ? [
+            [
+              { content: 'Tgl. Pengiriman Fee', styles: { fontStyle: 'bold', fillColor: [241, 245, 249] } },
+              { content: formatDateID(params.feeSentDate.trim()), colSpan: 3 },
+            ] as any,
+          ]
+        : []),
       ...(params.recapNote.trim()
         ? [
             [
@@ -498,7 +540,7 @@ export function exportInternalFeeRecapPdf(params: KadokanInternalPdfParams) {
     });
   }
 
-  addPageFooters(doc, `REKAP INTERNAL FEE KADOKAN — ${params.kadokanName} (${params.periodLabel})`);
-  const slug = String(params.kadokanName || 'kadokan').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
-  doc.save(`rekap-internal-fee-kadokan-${slug}-${params.periodSlug}.pdf`);
+  addPageFooters(doc, `REKAP INTERNAL FEE KOMPENSASI — ${params.kadokanName} (${params.periodLabel})`);
+  const slug = String(params.kadokanName || 'kompensasi').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
+  doc.save(`rekap-internal-fee-kompensasi-${slug}-${params.periodSlug}.pdf`);
 }

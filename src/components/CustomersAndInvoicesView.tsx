@@ -166,6 +166,8 @@ export default function CustomersAndInvoicesView({
   const [groupDetailTab, setGroupDetailTab] = useState<'customers' | 'invoices' | 'payouts'>('customers');
   const [groupFeePerCustInput, setGroupFeePerCustInput] = useState('5000');
   const [groupRecapNote, setGroupRecapNote] = useState('');
+  const [groupRecipientBank, setGroupRecipientBank] = useState('');
+  const [groupFeeSentDate, setGroupFeeSentDate] = useState('');
   const [groupCustomerNotes, setGroupCustomerNotes] = useState<Record<number, string>>({});
   const [cashAccounts, setCashAccounts] = useState<any[]>([]);
   const [showPayFeeForm, setShowPayFeeForm] = useState(false);
@@ -484,6 +486,8 @@ export default function CustomersAndInvoicesView({
       const feeStr = String(detail.group?.fee_per_paid_customer ?? 5000);
       setGroupFeePerCustInput(feeStr);
       setGroupRecapNote('');
+      setGroupRecipientBank('');
+      setGroupFeeSentDate('');
       const initialNotes: Record<number, string> = {};
       for (const c of detail.customers || []) {
         initialNotes[c.id] = '';
@@ -581,6 +585,8 @@ export default function CustomersAndInvoicesView({
       periodLabel,
       periodSlug,
       recapNote: groupRecapNote.trim(),
+      recipientBankInfo: groupRecipientBank.trim(),
+      feeSentDate: groupFeeSentDate.trim(),
       totalCustomers: totalCust,
       paidCustomersCount: paidCount,
       unpaidCustomersCount: unpaidCount,
@@ -617,6 +623,8 @@ export default function CustomersAndInvoicesView({
       periodLabel,
       periodSlug,
       recapNote: groupRecapNote.trim(),
+      recipientBankInfo: groupRecipientBank.trim(),
+      feeSentDate: groupFeeSentDate.trim(),
       totalCustomers: totalCust,
       paidCustomersCount: paidCount,
       unpaidCustomersCount: unpaidCount,
@@ -2430,6 +2438,44 @@ export default function CustomersAndInvoicesView({
                         </div>
                       </div>
 
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                        <div className="md:col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                            Nama &amp; Rekening Tujuan (Opsional)
+                          </label>
+                          <input
+                            type="text"
+                            value={groupRecipientBank}
+                            onChange={(e) => setGroupRecipientBank(e.target.value)}
+                            placeholder="Kosongkan atau isi Nama Penerima + Bank / No. Rekening..."
+                            className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                            Tanggal Pengiriman Fee (Opsional)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="date"
+                              value={groupFeeSentDate}
+                              onChange={(e) => setGroupFeeSentDate(e.target.value)}
+                              className="w-full px-3 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                            />
+                            {groupFeeSentDate && (
+                              <button
+                                type="button"
+                                onClick={() => setGroupFeeSentDate('')}
+                                className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-slate-500 hover:text-slate-900 shrink-0"
+                                title="Kosongkan tanggal pengiriman"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
                         <div className="flex flex-wrap items-center gap-2">
                           <button
@@ -2482,7 +2528,7 @@ export default function CustomersAndInvoicesView({
                         )}
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        * Klik tombol <strong>Preview</strong> untuk memeriksa tampilan laporan <strong>REKAP PEMBAYARAN FEE KADOKAN</strong> sebelum mengunduh PDF (tanpa nominal tagihan: hanya jumlah pelanggan, rincian fee {paidCustCount} × {formatRp(activeFeeRate)} = {formatRp(computedTotalFee)}, nama pelanggan, status bayar, dan keterangan).
+                        * Klik tombol <strong>Preview</strong> untuk memeriksa tampilan laporan <strong>PEMBAYARAN FEE KOMPENSASI</strong> sebelum mengunduh PDF (tanpa nominal tagihan: hanya jumlah pelanggan, rincian fee {paidCustCount} × {formatRp(activeFeeRate)} = {formatRp(computedTotalFee)}, nama pelanggan, status bayar, dan keterangan).
                       </p>
                     </div>
 

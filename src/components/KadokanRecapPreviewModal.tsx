@@ -33,11 +33,11 @@ export default function KadokanRecapPreviewModal({
   const activeData = mode === 'kadokan' ? kadokanData : internalData;
   const companyName = (activeData.companyName || 'Perwira Media ISP').trim();
   const companySub = [activeData.companyAddress, activeData.companyPhone].filter(Boolean).join(' · ');
-  const slug = String(activeData.kadokanName || 'kadokan').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
+  const slug = String(activeData.kadokanName || 'kompensasi').toLowerCase().replace(/[^a-z0-9]+/gi, '-');
   const filename =
     mode === 'kadokan'
-      ? `rekap-pembayaran-fee-kadokan-${slug}-${activeData.periodSlug}.pdf`
-      : `rekap-internal-fee-kadokan-${slug}-${activeData.periodSlug}.pdf`;
+      ? `pembayaran-fee-kompensasi-${slug}-${activeData.periodSlug}.pdf`
+      : `rekap-internal-fee-kompensasi-${slug}-${activeData.periodSlug}.pdf`;
 
   const sortedKadokanCustomers = [...kadokanData.customers].sort((a, b) => {
     if (Boolean(a.is_paid) !== Boolean(b.is_paid)) return a.is_paid ? -1 : 1;
@@ -82,7 +82,7 @@ export default function KadokanRecapPreviewModal({
                   : 'text-slate-600 hover:text-slate-900'
               }`}
             >
-              Rekap Fee Kadokan
+              Pembayaran Fee Kompensasi
             </button>
             <button
               type="button"
@@ -156,7 +156,7 @@ export default function KadokanRecapPreviewModal({
               {/* Title */}
               <div className="text-center mb-5">
                 <h2 className="text-base sm:text-lg font-bold tracking-wide text-slate-900">
-                  REKAP PEMBAYARAN FEE KADOKAN
+                  PEMBAYARAN FEE KOMPENSASI
                 </h2>
                 <p className="text-xs text-slate-600 mt-1">
                   Periode Bulan: {kadokanData.periodLabel}
@@ -173,6 +173,18 @@ export default function KadokanRecapPreviewModal({
                   <span className="w-36 font-semibold text-slate-700 shrink-0">Rekap Bulan</span>
                   <span className="text-slate-900">: {kadokanData.periodLabel}</span>
                 </div>
+                {kadokanData.recipientBankInfo?.trim() && (
+                  <div className="flex gap-2">
+                    <span className="w-36 font-semibold text-slate-700 shrink-0">Nama &amp; Rekening</span>
+                    <span className="text-slate-900">: {kadokanData.recipientBankInfo.trim()}</span>
+                  </div>
+                )}
+                {kadokanData.feeSentDate?.trim() && (
+                  <div className="flex gap-2">
+                    <span className="w-36 font-semibold text-slate-700 shrink-0">Tgl. Pengiriman Fee</span>
+                    <span className="text-slate-900">: {formatDateID(kadokanData.feeSentDate.trim())}</span>
+                  </div>
+                )}
                 {kadokanData.recapNote.trim() && (
                   <div className="flex gap-2">
                     <span className="w-36 font-semibold text-slate-700 shrink-0">Keterangan</span>
@@ -277,7 +289,7 @@ export default function KadokanRecapPreviewModal({
 
               <div className="border-t border-slate-200 pt-2.5 flex items-center justify-between text-[10px] text-slate-500">
                 <span>
-                  REKAP PEMBAYARAN FEE KADOKAN — {kadokanData.kadokanName} ({kadokanData.periodLabel})
+                  PEMBAYARAN FEE KOMPENSASI — {kadokanData.kadokanName} ({kadokanData.periodLabel})
                 </span>
                 <span>Preview Laporan A4</span>
               </div>
@@ -287,7 +299,7 @@ export default function KadokanRecapPreviewModal({
               {/* Internal Report Title */}
               <div className="text-center mb-5">
                 <h2 className="text-base sm:text-lg font-bold tracking-wide text-slate-900">
-                  REKAP INTERNAL PEMBAYARAN FEE KADOKAN
+                  REKAP INTERNAL PEMBAYARAN FEE KOMPENSASI
                 </h2>
                 <p className="text-xs text-slate-600 mt-1">
                   {internalData.kadokanName} · Periode: {internalData.periodLabel}
@@ -341,7 +353,15 @@ export default function KadokanRecapPreviewModal({
                         {formatRp(internalData.paidAdminFeeAmount)}
                       </td>
                     </tr>
-                    <tr className={internalData.recapNote.trim() ? 'border-b border-slate-200' : ''}>
+                    <tr
+                      className={
+                        internalData.recipientBankInfo?.trim() ||
+                        internalData.feeSentDate?.trim() ||
+                        internalData.recapNote.trim()
+                          ? 'border-b border-slate-200'
+                          : ''
+                      }
+                    >
                       <td className="py-2 px-3 bg-slate-50 font-semibold text-slate-700 border-r border-slate-200">
                         Fee Sudah Dicatat/Dibayar
                       </td>
@@ -355,6 +375,32 @@ export default function KadokanRecapPreviewModal({
                         {formatRp(internalData.netRevenue)}
                       </td>
                     </tr>
+                    {internalData.recipientBankInfo?.trim() && (
+                      <tr
+                        className={
+                          internalData.feeSentDate?.trim() || internalData.recapNote.trim()
+                            ? 'border-b border-slate-200'
+                            : ''
+                        }
+                      >
+                        <td className="py-2 px-3 bg-slate-100 font-semibold text-slate-700 border-r border-slate-200">
+                          Nama &amp; Rekening
+                        </td>
+                        <td colSpan={3} className="py-2 px-3 text-slate-900">
+                          {internalData.recipientBankInfo.trim()}
+                        </td>
+                      </tr>
+                    )}
+                    {internalData.feeSentDate?.trim() && (
+                      <tr className={internalData.recapNote.trim() ? 'border-b border-slate-200' : ''}>
+                        <td className="py-2 px-3 bg-slate-100 font-semibold text-slate-700 border-r border-slate-200">
+                          Tgl. Pengiriman Fee
+                        </td>
+                        <td colSpan={3} className="py-2 px-3 text-slate-900">
+                          {formatDateID(internalData.feeSentDate.trim())}
+                        </td>
+                      </tr>
+                    )}
                     {internalData.recapNote.trim() && (
                       <tr>
                         <td className="py-2 px-3 bg-slate-100 font-semibold text-slate-700 border-r border-slate-200">
@@ -497,7 +543,7 @@ export default function KadokanRecapPreviewModal({
 
               <div className="border-t border-slate-200 pt-2.5 flex items-center justify-between text-[10px] text-slate-500">
                 <span>
-                  REKAP INTERNAL FEE KADOKAN — {internalData.kadokanName} ({internalData.periodLabel})
+                  REKAP INTERNAL FEE KOMPENSASI — {internalData.kadokanName} ({internalData.periodLabel})
                 </span>
                 <span>Preview Laporan A4</span>
               </div>
