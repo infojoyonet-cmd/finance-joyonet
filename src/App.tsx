@@ -662,8 +662,8 @@ export default function App() {
       items: [
         { key: 'dashboard', label: labelFor('dashboard', 'Dashboard'), icon: LayoutDashboard, visible: isNavVisible('dashboard', isSuper || Boolean(perms.view_dashboard)) },
         { key: 'customers', label: labelFor('customers', 'Pelanggan & Kelompok'), icon: Users, visible: isNavVisible('customers', user.role !== 'KASIR') },
-        { key: 'invoices', label: labelFor('invoices', 'Tagihan BayarInternet'), icon: FileText, visible: isNavVisible('invoices', user.role !== 'KASIR') },
-        { key: 'transactions', label: labelFor('transactions', 'Transaksi'), icon: ArrowLeftRight, visible: isNavVisible('transactions', user.role !== 'KASIR') },
+        { key: 'invoices', label: labelFor('invoices', 'Tagihan (Buat & Upload)'), icon: FileText, visible: isNavVisible('invoices', user.role !== 'KASIR') },
+        { key: 'transactions', label: labelFor('transactions', 'Transaksi (Uang Masuk)'), icon: ArrowLeftRight, visible: isNavVisible('transactions', user.role !== 'KASIR') },
       ],
     },
     {
@@ -714,8 +714,8 @@ export default function App() {
   const navLabelMap: Record<NavKey, string> = {
     dashboard: labelFor('dashboard', 'Dashboard Manajemen'),
     customers: labelFor('customers', 'Database Pelanggan & Kelompok'),
-    invoices: labelFor('invoices', 'Tagihan BayarInternet (Upload Tagihan)'),
-    transactions: labelFor('transactions', 'Transaksi All Tagihan, Tripay & Manual'),
+    invoices: labelFor('invoices', 'Tagihan BayarInternet (Buat, Upload & Kelola Tagihan)'),
+    transactions: labelFor('transactions', 'Transaksi (Pembayaran Masuk Tripay, Manual & Status Lunas)'),
     tripay: labelFor('tripay', 'Integrasi API Tripay & Settlement Bank'),
     reconciliation: labelFor('reconciliation', 'Rekonsiliasi Tripay'),
     methods: 'Metode Pembayaran & Biaya Admin',
@@ -1292,9 +1292,12 @@ export default function App() {
           {activeNav === 'transactions' && (
             <TransactionsHubView
               initialSubTab={
-                navContext.subTab === 'tripay' || navContext.subTab === 'manual' || navContext.subTab === 'log'
+                navContext.subTab === 'all' ||
+                navContext.subTab === 'tripay' ||
+                navContext.subTab === 'manual' ||
+                navContext.subTab === 'log'
                   ? navContext.subTab
-                  : 'all'
+                  : 'log'
               }
               initialSearch={navContext.search}
               initialSourceFilter={navContext.sourceFilter as any}
@@ -1303,6 +1306,7 @@ export default function App() {
               userRole={user.role}
               userPermissions={perms}
               appearance={appearance}
+              onNavigate={(tab, ctx) => navigateTo(tab, ctx)}
             />
           )}
 

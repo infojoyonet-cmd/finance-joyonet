@@ -216,7 +216,10 @@ export default function AiTransactionInputModal({ open, onClose, onSuccess }: Ai
         '/api/ai/commit-transactions',
         {
           method: 'POST',
-          body: JSON.stringify({ items: payloadItems }),
+          body: JSON.stringify({
+            items: payloadItems,
+            input_summary: inputText.trim() || (imageFilename ? `Foto nota: ${imageFilename}` : ''),
+          }),
         },
       );
       const count = res.committed?.length || draftItems.length;

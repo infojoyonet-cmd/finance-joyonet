@@ -19,6 +19,8 @@ export interface CreateJournalInput {
   approvedBy?: number | null;
   lines: JournalLineInput[];
   prefix?: string;
+  sourceChannel?: string;
+  sourceMeta?: string;
 }
 
 export function getJakartaTodayYmd(): string {
@@ -120,8 +122,8 @@ export function createJournal(db: Database.Database, input: CreateJournalInput):
 
   const info = db
     .prepare(
-      `INSERT INTO journals (journal_number, journal_date, reference_type, reference_id, reference_code, description, status, total_debit, total_credit, created_by, approved_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO journals (journal_number, journal_date, reference_type, reference_id, reference_code, description, source_channel, source_meta, status, total_debit, total_credit, created_by, approved_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       journalNumber,
@@ -130,6 +132,8 @@ export function createJournal(db: Database.Database, input: CreateJournalInput):
       input.referenceId ?? null,
       input.referenceCode || '',
       input.description,
+      input.sourceChannel || '',
+      input.sourceMeta || '',
       status,
       totalDebit,
       totalCredit,

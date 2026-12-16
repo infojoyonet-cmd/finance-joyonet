@@ -148,6 +148,8 @@ export function initializeSchema(database: Database.Database) {
       reference_id INTEGER,
       reference_code TEXT DEFAULT '',
       description TEXT NOT NULL,
+      source_channel TEXT NOT NULL DEFAULT '',
+      source_meta TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'POSTED' CHECK (status IN ('POSTED', 'DRAFT', 'REVERSED')),
       reversed_by_journal_id INTEGER REFERENCES journals(id),
       total_debit REAL NOT NULL,
@@ -402,6 +404,27 @@ export function initializeSchema(database: Database.Database) {
       action_taken TEXT NOT NULL DEFAULT 'INFO',
       status TEXT NOT NULL DEFAULT 'OK',
       detail TEXT DEFAULT '',
+      journal_id INTEGER REFERENCES journals(id),
+      journal_number TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_entry_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_channel TEXT NOT NULL DEFAULT 'WEB_AI',
+      input_summary TEXT DEFAULT '',
+      entry_type TEXT NOT NULL,
+      ref_number TEXT DEFAULT '',
+      journal_id INTEGER REFERENCES journals(id),
+      journal_number TEXT DEFAULT '',
+      amount REAL NOT NULL DEFAULT 0,
+      description TEXT DEFAULT '',
+      status TEXT DEFAULT '',
+      telegram_chat_id TEXT DEFAULT '',
+      telegram_username TEXT DEFAULT '',
+      topic_label TEXT DEFAULT '',
+      created_by INTEGER REFERENCES users(id),
+      created_by_name TEXT DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
@@ -415,6 +438,7 @@ export function initializeSchema(database: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_group_fee_payouts ON customer_group_fee_payouts(group_id, billing_period);
     CREATE INDEX IF NOT EXISTS idx_other_incomes_period ON other_incomes(accounting_period, transaction_date DESC);
     CREATE INDEX IF NOT EXISTS idx_telegram_logs_created ON telegram_bot_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_ai_entry_logs_created ON ai_entry_logs(created_at DESC);
   `);
 
   // Safe incremental column migration for existing DBs
@@ -470,6 +494,57 @@ export function initializeSchema(database: Database.Database) {
   if (!tgLogCols.some((c) => c.name === 'topic_label')) {
     database.exec(`ALTER TABLE telegram_bot_logs ADD COLUMN topic_label TEXT DEFAULT ''`);
   }
+  if (!tgLogCols.some((c) => c.name === 'journal_id')) {
+    database.exec(`ALTER TABLE telegram_bot_logs ADD COLUMN journal_id INTEGER REFERENCES journals(id)`);
+  }
+  if (!tgLogCols.some((c) => c.name === 'journal_number')) {
+    database.exec(`ALTER TABLE telegram_bot_logs ADD COLUMN journal_number TEXT DEFAULT ''`);
+  }
+
+  const jrnCols = database.prepare(`PRAGMA table_info(journals)`).all() as Array<{ name: string }>;
+  if (!jrnCols.some((c) => c.name === 'source_channel')) {
+    database.exec(`ALTER TABLE journals ADD COLUMN source_channel TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!jrnCols.some((c) => c.name === 'source_meta')) {
+    database.exec(`ALTER TABLE journals ADD COLUMN source_meta TEXT NOT NULL DEFAULT ''`);
+  }
+
+  // Backfill journal source_channel for previously recorded AI / Telegram entries
+  database.exec(`
+    UPDATE journals
+    SET source_channel = 'WEB_AI',
+        source_meta = CASE WHEN COALESCE(source_meta, '') = '' THEN 'Input AI Web' ELSE source_meta END
+    WHERE COALESCE(source_channel, '') = ''
+      AND (
+        description LIKE '%(WEB_AI)%'
+        OR EXISTS (
+          SELECT 1 FROM other_incomes oi
+          WHERE oi.journal_id = journals.id AND oi.source_channel = 'WEB_AI'
+        )
+        OR EXISTS (
+          SELECT 1 FROM expenses ex
+          JOIN audit_logs al ON al.entity_type = 'expenses' AND CAST(al.entity_id AS INTEGER) = ex.id
+          WHERE ex.journal_id = journals.id AND al.summary LIKE '[WEB_AI]%'
+        )
+      );
+
+    UPDATE journals
+    SET source_channel = 'TELEGRAM',
+        source_meta = CASE WHEN COALESCE(source_meta, '') = '' THEN 'Bot Telegram' ELSE source_meta END
+    WHERE COALESCE(source_channel, '') = ''
+      AND (
+        description LIKE '%(TELEGRAM)%'
+        OR EXISTS (
+          SELECT 1 FROM other_incomes oi
+          WHERE oi.journal_id = journals.id AND oi.source_channel = 'TELEGRAM'
+        )
+        OR EXISTS (
+          SELECT 1 FROM expenses ex
+          JOIN audit_logs al ON al.entity_type = 'expenses' AND CAST(al.entity_id AS INTEGER) = ex.id
+          WHERE ex.journal_id = journals.id AND al.summary LIKE '[TELEGRAM%'
+        )
+      );
+  `);
 
   seedInitialReferenceData(database);
   migrateDeferredInvoiceRevenue(database);

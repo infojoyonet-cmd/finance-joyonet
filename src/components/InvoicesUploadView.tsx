@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
   Clock,
   Download,
@@ -473,13 +474,23 @@ export default function InvoicesUploadView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg sm:text-xl font-semibold text-slate-900">Tagihan BayarInternet (Upload Tagihan)</h2>
+          <h2 className="text-lg sm:text-xl font-semibold text-slate-900">Tagihan BayarInternet (Buat &amp; Upload Tagihan)</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Menu khusus upload file tagihan dari billing BayarInternet (Excel / CSV) dan pencatatan piutang tagihan.
+            Menu utama untuk upload Excel/CSV tagihan BayarInternet, membuat tagihan satuan, mengedit, atau menghapus tagihan. Untuk memantau pembayaran masuk, buka menu Transaksi.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('transactions', { subTab: 'log' })}
+              className="px-3 py-1.5 text-xs font-medium bg-emerald-50 border border-emerald-200 rounded-lg text-emerald-800 hover:bg-emerald-100 inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              Lihat Uang Masuk (Transaksi)
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowSampleForm((v) => !v)}

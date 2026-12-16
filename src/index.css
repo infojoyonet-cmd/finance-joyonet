@@ -30,16 +30,16 @@
 }
 
 /* Perbedaan warna baris bergantian (zebra) untuk semua list/tabel di setiap menu */
-main:not(.no-zebra) table:not([data-no-zebra]) thead tr {
+main:not(.no-zebra) table:not([data-no-zebra]) thead tr:not([class*="bg-"]) {
   background-color: #f1f5f9;
 }
 
-main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-slate-9"]):nth-child(odd) {
+main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(odd) {
   background-color: #ffffff;
 }
 
-main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-slate-9"]):nth-child(even) {
-  background-color: #f1f5f9;
+main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(even) {
+  background-color: #eef2f7;
 }
 
 main table:not([data-no-zebra]) tbody tr:not([class*="bg-slate-9"]):hover {

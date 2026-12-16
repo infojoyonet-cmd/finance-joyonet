@@ -137,6 +137,7 @@ export default function AccountingAndReportsView({
   const [jrnEndDate, setJrnEndDate] = useState('');
   const [jrnTypeFilter, setJrnTypeFilter] = useState('ALL');
   const [jrnStatusFilter, setJrnStatusFilter] = useState('ALL');
+  const [jrnSourceFilter, setJrnSourceFilter] = useState('ALL');
   const [jrnCompactMode, setJrnCompactMode] = useState(
     () => appearance?.feature_prefs?.journal_default_view !== 'expanded',
   );
@@ -216,6 +217,13 @@ export default function AccountingAndReportsView({
     if (initialSearch !== undefined) {
       setJrnSearch(initialSearch);
       setCoaSearch('');
+      if (initialSubTab === 'journals' && initialSearch.trim()) {
+        setJrnStartDate('');
+        setJrnEndDate('');
+        setJrnTypeFilter('ALL');
+        setJrnStatusFilter('ALL');
+        setJrnSourceFilter('ALL');
+      }
     }
     if (initialReportType) {
       setReportType(initialReportType);
@@ -249,6 +257,7 @@ export default function AccountingAndReportsView({
       if (jrnEndDate) jQs.set('endDate', jrnEndDate);
       if (jrnStatusFilter !== 'ALL') jQs.set('status', jrnStatusFilter);
       if (jrnTypeFilter !== 'ALL') jQs.set('referenceType', jrnTypeFilter);
+      if (jrnSourceFilter !== 'ALL') jQs.set('sourceChannel', jrnSourceFilter);
       if (jrnSearch.trim()) jQs.set('search', jrnSearch.trim());
 
       const [cRes, pmRes, jRes, plRes, grpRes, obRes] = await Promise.all([
@@ -262,6 +271,11 @@ export default function AccountingAndReportsView({
       setCoaList(cRes);
       setPaymentMethods(pmRes);
       setJournals(jRes);
+      if (jrnSearch.trim() && Array.isArray(jRes) && jRes.length > 0 && jRes.length <= 5) {
+        const autoExp: Record<number, boolean> = {};
+        for (const item of jRes) autoExp[item.id] = true;
+        setExpandedJournalIds(autoExp);
+      }
       setPeriodLocks(plRes);
       setCustomerGroups(Array.isArray(grpRes) ? grpRes : []);
       if (obRes) {
@@ -307,7 +321,7 @@ export default function AccountingAndReportsView({
   useEffect(() => {
     setJrnPage(1);
     loadAccountingData();
-  }, [jrnStartDate, jrnEndDate, jrnStatusFilter, jrnTypeFilter, jrnSearch]);
+  }, [jrnStartDate, jrnEndDate, jrnStatusFilter, jrnTypeFilter, jrnSourceFilter, jrnSearch]);
 
   useEffect(() => {
     if (subTab === 'journals') {
@@ -1635,6 +1649,17 @@ export default function AccountingAndReportsView({
                   <option value="REVERSAL">Jurnal Pembalik</option>
                 </select>
                 <select
+                  value={jrnSourceFilter}
+                  onChange={(e) => setJrnSourceFilter(e.target.value)}
+                  className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                >
+                  <option value="ALL">Semua Sumber Input</option>
+                  <option value="AI_ALL">Semua AI &amp; Bot Telegram</option>
+                  <option value="WEB_AI">Input via AI Web</option>
+                  <option value="TELEGRAM">Input via Bot Telegram</option>
+                  <option value="SYSTEM">Input Manual / Sistem</option>
+                </select>
+                <select
                   value={jrnStatusFilter}
                   onChange={(e) => setJrnStatusFilter(e.target.value)}
                   className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
@@ -1705,7 +1730,19 @@ export default function AccountingAndReportsView({
                               <div className="font-mono font-semibold text-slate-900">{j.journal_number}</div>
                               <div className="text-[10px] text-slate-500">{j.reference_type}</div>
                             </td>
-                            <td className="py-2.5 px-3 text-slate-800">{j.description}</td>
+                            <td className="py-2.5 px-3 text-slate-800">
+                              <div>{j.description}</div>
+                              {j.source_channel === 'WEB_AI' && (
+                                <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-medium">
+                                  Input via AI Web
+                                </div>
+                              )}
+                              {j.source_channel === 'TELEGRAM' && (
+                                <div className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-medium">
+                                  Input via Bot Telegram{j.source_meta ? ` · ${j.source_meta}` : ''}
+                                </div>
+                              )}
+                            </td>
                             <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums whitespace-nowrap">
                               {formatRp(j.total_debit)}
                             </td>
@@ -1772,12 +1809,22 @@ export default function AccountingAndReportsView({
                     className="border border-slate-200 rounded-lg p-4 space-y-2 odd:bg-white even:bg-slate-100/70 hover:border-sky-300 transition-colors"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                      <div className="text-xs">
+                      <div className="text-xs flex flex-wrap items-center gap-y-1">
                         <span className="font-mono font-semibold text-slate-900">{j.journal_number}</span>
                         <span className="mx-2 text-slate-300">·</span>
                         <span className="tabular-nums text-slate-600">{formatDateID(j.journal_date)}</span>
                         <span className="mx-2 text-slate-300">·</span>
                         <span className="font-medium text-slate-800">{j.description}</span>
+                        {j.source_channel === 'WEB_AI' && (
+                          <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-medium">
+                            Input via AI Web
+                          </span>
+                        )}
+                        {j.source_channel === 'TELEGRAM' && (
+                          <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-medium">
+                            Input via Bot Telegram{j.source_meta ? ` · ${j.source_meta}` : ''}
+                          </span>
+                        )}
                       </div>
                       <div className="flex items-center gap-3 text-xs">
                         <span className="text-slate-500">
@@ -2059,13 +2106,15 @@ export default function AccountingAndReportsView({
           </div>
 
           {/* REPORT CANVAS */}
-          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-5">
-            <div className="border-b border-slate-200 pb-4 flex flex-wrap items-start justify-between gap-2">
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-sky-900 text-white px-5 py-4 flex flex-wrap items-start justify-between gap-2">
               <div>
-                <div className="text-xs text-slate-500">Sistem Akuntansi Double-Entry ISP</div>
-                <h3 className="text-lg font-semibold text-slate-900 mt-0.5">{REPORT_TITLES[reportType]}</h3>
+                <div className="text-[11px] uppercase tracking-wider text-sky-200 font-medium">
+                  Sistem Akuntansi Double-Entry ISP
+                </div>
+                <h3 className="text-lg font-semibold text-white mt-0.5">{REPORT_TITLES[reportType]}</h3>
               </div>
-              <div className="text-xs text-slate-500 sm:text-right tabular-nums">
+              <div className="text-xs text-sky-100 sm:text-right tabular-nums bg-white/10 px-3 py-1.5 rounded-lg border border-white/15">
                 {reportType === 'balance-sheet'
                   ? `Per Tanggal: ${formatDateID(endDate)}`
                   : reportType === 'receivables' || reportType === 'fixed-assets'
@@ -2074,60 +2123,110 @@ export default function AccountingAndReportsView({
               </div>
             </div>
 
+            <div className="p-4 sm:p-6 space-y-5">
             {reportData && reportType === 'income-statement' && (
               <div className="space-y-6 text-xs">
-                <div>
-                  <h4 className="font-semibold text-slate-900 mb-2">PENDAPATAN</h4>
-                  <div className="divide-y divide-slate-100 border-t border-b border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <div className="text-emerald-800 font-medium">Total Pendapatan</div>
+                    <div className="text-base font-mono font-bold text-emerald-900 mt-1 tabular-nums">
+                      {formatRp(reportData.totalRevenue)}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200">
+                    <div className="text-rose-800 font-medium">Total Beban &amp; Biaya</div>
+                    <div className="text-base font-mono font-bold text-rose-900 mt-1 tabular-nums">
+                      {formatRp(reportData.totalExpense)}
+                    </div>
+                  </div>
+                  <div
+                    className={`p-3.5 rounded-xl border ${
+                      reportData.netProfit >= 0
+                        ? 'bg-sky-50 border-sky-200 text-sky-950'
+                        : 'bg-amber-50 border-amber-200 text-amber-950'
+                    }`}
+                  >
+                    <div className="font-medium">Laba / (Rugi) Bersih</div>
+                    <div
+                      className={`text-base font-mono font-bold mt-1 tabular-nums ${
+                        reportData.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                      }`}
+                    >
+                      {formatRp(reportData.netProfit)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="border border-emerald-200 rounded-xl overflow-hidden">
+                  <div className="px-4 py-2.5 bg-emerald-700 text-white font-semibold tracking-wide flex justify-between items-center">
+                    <span>PENDAPATAN</span>
+                    <span className="font-mono text-[11px] text-emerald-100">Kredit (+)</span>
+                  </div>
+                  <div className="divide-y divide-emerald-100">
                     {(reportData.revenues || [])
                       .filter((r: any) => !hideZeroAccounts || Math.abs(r.amount) > 0.01)
                       .map((r: any) => (
-                        <div key={r.code} className="py-2 flex justify-between">
+                        <div
+                          key={r.code}
+                          className="px-4 py-2.5 flex justify-between items-center odd:bg-white even:bg-emerald-50/55 hover:bg-emerald-100/50 transition-colors"
+                        >
                           <span>
-                            <span className="font-mono text-slate-500 mr-2">{r.code}</span>
-                            {r.name}
+                            <span className="font-mono font-semibold text-emerald-800 mr-2.5">{r.code}</span>
+                            <span className="text-slate-800">{r.name}</span>
                           </span>
-                          <span className="font-mono tabular-nums">{formatRp(r.amount)}</span>
+                          <span className="font-mono font-medium text-emerald-900 tabular-nums">{formatRp(r.amount)}</span>
                         </div>
                       ))}
                   </div>
-                  <div className="py-2 flex justify-between font-semibold text-slate-900">
+                  <div className="px-4 py-2.5 bg-emerald-100/90 border-t-2 border-emerald-300 flex justify-between font-semibold text-emerald-950">
                     <span>Total Pendapatan</span>
                     <span className="font-mono tabular-nums">{formatRp(reportData.totalRevenue)}</span>
                   </div>
                 </div>
 
-                <div>
-                  <h4 className="font-semibold text-slate-900 mb-2">BEBAN & BIAYA</h4>
-                  <div className="divide-y divide-slate-100 border-t border-b border-slate-200">
+                <div className="border border-rose-200 rounded-xl overflow-hidden">
+                  <div className="px-4 py-2.5 bg-rose-700 text-white font-semibold tracking-wide flex justify-between items-center">
+                    <span>BEBAN &amp; BIAYA</span>
+                    <span className="font-mono text-[11px] text-rose-100">Debit (-)</span>
+                  </div>
+                  <div className="divide-y divide-rose-100">
                     {(reportData.expenses || [])
                       .filter((e: any) => !hideZeroAccounts || Math.abs(e.amount) > 0.01)
                       .map((e: any) => (
-                        <div key={e.code} className="py-2 flex justify-between">
+                        <div
+                          key={e.code}
+                          className="px-4 py-2.5 flex justify-between items-center odd:bg-white even:bg-rose-50/55 hover:bg-rose-100/50 transition-colors"
+                        >
                           <span>
-                            <span className="font-mono text-slate-500 mr-2">{e.code}</span>
-                            {e.name}
+                            <span className="font-mono font-semibold text-rose-800 mr-2.5">{e.code}</span>
+                            <span className="text-slate-800">{e.name}</span>
                           </span>
-                          <span className="font-mono tabular-nums">{formatRp(e.amount)}</span>
+                          <span className="font-mono font-medium text-rose-900 tabular-nums">{formatRp(e.amount)}</span>
                         </div>
                       ))}
                   </div>
-                  <div className="py-2 flex justify-between font-semibold text-slate-900">
+                  <div className="px-4 py-2.5 bg-rose-100/90 border-t-2 border-rose-300 flex justify-between font-semibold text-rose-950">
                     <span>Total Beban</span>
                     <span className="font-mono tabular-nums">{formatRp(reportData.totalExpense)}</span>
                   </div>
                 </div>
 
-                <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap justify-between items-center gap-3 text-sm font-semibold">
+                <div
+                  className={`p-4 rounded-xl border-2 flex flex-wrap justify-between items-center gap-3 text-sm font-semibold ${
+                    reportData.netProfit >= 0
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                      : 'bg-rose-50 border-rose-300 text-rose-950'
+                  }`}
+                >
                   <div>
                     <span>LABA / (RUGI) BERSIH PERIODE</span>
                     {reportData.totalRevenue > 0 && (
-                      <span className="ml-2 text-xs font-normal text-slate-500">
+                      <span className="ml-2 text-xs font-normal text-slate-600">
                         (Margin: {((reportData.netProfit / reportData.totalRevenue) * 100).toFixed(1)}%)
                       </span>
                     )}
                   </div>
-                  <span className={`font-mono tabular-nums ${reportData.netProfit >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                  <span className={`font-mono text-base tabular-nums ${reportData.netProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
                     {formatRp(reportData.netProfit)}
                   </span>
                 </div>
@@ -2137,60 +2236,102 @@ export default function AccountingAndReportsView({
             {reportData && reportType === 'balance-sheet' && (
               <div className="space-y-6 text-xs">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="space-y-4">
-                    <h4 className="font-semibold text-slate-900 border-b border-slate-200 pb-1">ASET LANCAR</h4>
-                    {(reportData.currentAssets || [])
-                      .filter((a: any) => !hideZeroAccounts || Math.abs(a.amount) > 0.01)
-                      .map((a: any) => (
-                        <div key={a.code} className="flex justify-between">
-                          <span>
-                            {a.code} — {a.name}
-                          </span>
-                          <span className="font-mono tabular-nums">{formatRp(a.amount)}</span>
-                        </div>
-                      ))}
-                    <h4 className="font-semibold text-slate-900 border-b border-slate-200 pb-1 pt-2">ASET TETAP</h4>
-                    {(reportData.fixedAssets || [])
-                      .filter((a: any) => !hideZeroAccounts || Math.abs(a.amount) > 0.01)
-                      .map((a: any) => (
-                        <div key={a.code} className="flex justify-between">
-                          <span>
-                            {a.code} — {a.name}
-                          </span>
-                          <span className="font-mono tabular-nums">{formatRp(a.amount)}</span>
-                        </div>
-                      ))}
-                    <div className="pt-2 border-t border-slate-300 flex justify-between font-semibold text-sm">
+                  <div className="border border-sky-200 rounded-xl overflow-hidden flex flex-col">
+                    <div className="px-4 py-2.5 bg-sky-700 text-white font-semibold tracking-wide">
+                      ASET LANCAR &amp; ASET TETAP
+                    </div>
+                    <div className="flex-1">
+                      <div className="px-4 py-1.5 bg-sky-100/70 text-[11px] font-semibold text-sky-900 uppercase tracking-wider">
+                        Aset Lancar
+                      </div>
+                      <div className="divide-y divide-sky-100">
+                        {(reportData.currentAssets || [])
+                          .filter((a: any) => !hideZeroAccounts || Math.abs(a.amount) > 0.01)
+                          .map((a: any) => (
+                            <div
+                              key={a.code}
+                              className="px-4 py-2 flex justify-between odd:bg-white even:bg-sky-50/55 hover:bg-sky-100/50"
+                            >
+                              <span>
+                                <span className="font-mono font-semibold text-sky-800 mr-2">{a.code}</span>
+                                <span className="text-slate-800">{a.name}</span>
+                              </span>
+                              <span className="font-mono tabular-nums text-slate-900">{formatRp(a.amount)}</span>
+                            </div>
+                          ))}
+                      </div>
+                      <div className="px-4 py-1.5 bg-sky-100/70 text-[11px] font-semibold text-sky-900 uppercase tracking-wider border-t border-sky-200">
+                        Aset Tetap
+                      </div>
+                      <div className="divide-y divide-sky-100">
+                        {(reportData.fixedAssets || [])
+                          .filter((a: any) => !hideZeroAccounts || Math.abs(a.amount) > 0.01)
+                          .map((a: any) => (
+                            <div
+                              key={a.code}
+                              className="px-4 py-2 flex justify-between odd:bg-white even:bg-sky-50/55 hover:bg-sky-100/50"
+                            >
+                              <span>
+                                <span className="font-mono font-semibold text-sky-800 mr-2">{a.code}</span>
+                                <span className="text-slate-800">{a.name}</span>
+                              </span>
+                              <span className="font-mono tabular-nums text-slate-900">{formatRp(a.amount)}</span>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                    <div className="px-4 py-2.5 bg-sky-100 border-t-2 border-sky-300 flex justify-between font-semibold text-sm text-sky-950">
                       <span>TOTAL ASET</span>
                       <span className="font-mono tabular-nums">{formatRp(reportData.totalAssets)}</span>
                     </div>
                   </div>
 
-                  <div className="space-y-4">
-                    <h4 className="font-semibold text-slate-900 border-b border-slate-200 pb-1">KEWAJIBAN</h4>
-                    {(reportData.liabilities || [])
-                      .filter((l: any) => !hideZeroAccounts || Math.abs(l.amount) > 0.01)
-                      .map((l: any) => (
-                        <div key={l.code} className="flex justify-between">
-                          <span>
-                            {l.code} — {l.name}
-                          </span>
-                          <span className="font-mono tabular-nums">{formatRp(l.amount)}</span>
-                        </div>
-                      ))}
-                    <h4 className="font-semibold text-slate-900 border-b border-slate-200 pb-1 pt-2">EKUITAS & SALDO LABA</h4>
-                    {(reportData.equity || [])
-                      .filter((e: any) => !hideZeroAccounts || Math.abs(e.amount) > 0.01)
-                      .map((e: any) => (
-                        <div key={e.code} className="flex justify-between">
-                          <span>
-                            {e.code} — {e.name}
-                          </span>
-                          <span className="font-mono tabular-nums">{formatRp(e.amount)}</span>
-                        </div>
-                      ))}
-                    <div className="pt-2 border-t border-slate-300 flex justify-between font-semibold text-sm">
-                      <span>TOTAL KEWAJIBAN & EKUITAS</span>
+                  <div className="border border-indigo-200 rounded-xl overflow-hidden flex flex-col">
+                    <div className="px-4 py-2.5 bg-indigo-700 text-white font-semibold tracking-wide">
+                      KEWAJIBAN &amp; EKUITAS
+                    </div>
+                    <div className="flex-1">
+                      <div className="px-4 py-1.5 bg-amber-100/80 text-[11px] font-semibold text-amber-950 uppercase tracking-wider">
+                        Kewajiban
+                      </div>
+                      <div className="divide-y divide-amber-100">
+                        {(reportData.liabilities || [])
+                          .filter((l: any) => !hideZeroAccounts || Math.abs(l.amount) > 0.01)
+                          .map((l: any) => (
+                            <div
+                              key={l.code}
+                              className="px-4 py-2 flex justify-between odd:bg-white even:bg-amber-50/55 hover:bg-amber-100/50"
+                            >
+                              <span>
+                                <span className="font-mono font-semibold text-amber-800 mr-2">{l.code}</span>
+                                <span className="text-slate-800">{l.name}</span>
+                              </span>
+                              <span className="font-mono tabular-nums text-slate-900">{formatRp(l.amount)}</span>
+                            </div>
+                          ))}
+                      </div>
+                      <div className="px-4 py-1.5 bg-indigo-100/80 text-[11px] font-semibold text-indigo-950 uppercase tracking-wider border-t border-indigo-200">
+                        Ekuitas &amp; Saldo Laba
+                      </div>
+                      <div className="divide-y divide-indigo-100">
+                        {(reportData.equity || [])
+                          .filter((e: any) => !hideZeroAccounts || Math.abs(e.amount) > 0.01)
+                          .map((e: any) => (
+                            <div
+                              key={e.code}
+                              className="px-4 py-2 flex justify-between odd:bg-white even:bg-indigo-50/55 hover:bg-indigo-100/50"
+                            >
+                              <span>
+                                <span className="font-mono font-semibold text-indigo-800 mr-2">{e.code}</span>
+                                <span className="text-slate-800">{e.name}</span>
+                              </span>
+                              <span className="font-mono tabular-nums text-slate-900">{formatRp(e.amount)}</span>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                    <div className="px-4 py-2.5 bg-indigo-100 border-t-2 border-indigo-300 flex justify-between font-semibold text-sm text-indigo-950">
+                      <span>TOTAL KEWAJIBAN &amp; EKUITAS</span>
                       <span className="font-mono tabular-nums">{formatRp(reportData.totalLiabilitiesAndEquity)}</span>
                     </div>
                   </div>
@@ -2208,48 +2349,48 @@ export default function AccountingAndReportsView({
             {reportData && reportType === 'cash-flow' && (
               <div className="space-y-4 text-xs">
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                    <div className="text-slate-500">Saldo Kas Awal</div>
-                    <div className="font-mono font-semibold text-slate-900 mt-1 tabular-nums">{formatRp(reportData.openingCash)}</div>
+                  <div className="p-3 bg-sky-50 border border-sky-200 rounded-lg">
+                    <div className="text-sky-800 font-medium">Saldo Kas Awal</div>
+                    <div className="font-mono font-semibold text-sky-950 mt-1 tabular-nums">{formatRp(reportData.openingCash)}</div>
                   </div>
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                    <div className="text-slate-500">Arus Operasi</div>
-                    <div className="font-mono font-semibold text-slate-900 mt-1 tabular-nums">{formatRp(reportData.netOperating)}</div>
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg">
+                    <div className="text-emerald-800 font-medium">Arus Operasi</div>
+                    <div className="font-mono font-semibold text-emerald-950 mt-1 tabular-nums">{formatRp(reportData.netOperating)}</div>
                   </div>
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                    <div className="text-slate-500">Arus Investasi</div>
-                    <div className="font-mono font-semibold text-slate-900 mt-1 tabular-nums">{formatRp(reportData.netInvesting)}</div>
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                    <div className="text-amber-800 font-medium">Arus Investasi</div>
+                    <div className="font-mono font-semibold text-amber-950 mt-1 tabular-nums">{formatRp(reportData.netInvesting)}</div>
                   </div>
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                    <div className="text-slate-500">Arus Pendanaan</div>
-                    <div className="font-mono font-semibold text-slate-900 mt-1 tabular-nums">{formatRp(reportData.netFinancing)}</div>
+                  <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-lg">
+                    <div className="text-indigo-800 font-medium">Arus Pendanaan</div>
+                    <div className="font-mono font-semibold text-indigo-950 mt-1 tabular-nums">{formatRp(reportData.netFinancing)}</div>
                   </div>
                   <div className="p-3 bg-slate-900 text-white rounded-lg">
-                    <div className="text-slate-300">Saldo Kas Akhir</div>
+                    <div className="text-sky-200">Saldo Kas Akhir</div>
                     <div className="font-mono font-semibold mt-1 tabular-nums">{formatRp(reportData.endingCash)}</div>
                   </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
+                <div className="overflow-x-auto border border-sky-200 rounded-xl">
+                  <table data-no-zebra="1" className="w-full text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 text-slate-500 text-left">
-                        <th className="py-2 px-2">Tanggal</th>
-                        <th className="py-2 px-2">No. Jurnal</th>
-                        <th className="py-2 px-2">Aktivitas</th>
-                        <th className="py-2 px-2">Akun Kas/Bank</th>
-                        <th className="py-2 px-2">Keterangan</th>
-                        <th className="py-2 px-2 text-right">Arus Kas</th>
+                      <tr className="bg-sky-700 text-white text-left">
+                        <th className="py-2.5 px-3 font-medium">Tanggal</th>
+                        <th className="py-2.5 px-3 font-medium">No. Jurnal</th>
+                        <th className="py-2.5 px-3 font-medium">Aktivitas</th>
+                        <th className="py-2.5 px-3 font-medium">Akun Kas/Bank</th>
+                        <th className="py-2.5 px-3 font-medium">Keterangan</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Arus Kas</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-sky-100">
                       {paginateList(reportData.items || []).map((i: any, idx: number) => (
-                        <tr key={idx}>
-                          <td className="py-2 px-2 tabular-nums whitespace-nowrap">{formatDateID(i.journal_date)}</td>
-                          <td className="py-2 px-2 font-mono whitespace-nowrap">{i.journal_number}</td>
-                          <td className="py-2 px-2 whitespace-nowrap">{i.activity}</td>
-                          <td className="py-2 px-2 whitespace-nowrap">{i.coa_name}</td>
-                          <td className="py-2 px-2">{i.description}</td>
-                          <td className={`py-2 px-2 text-right font-mono tabular-nums whitespace-nowrap ${i.net_cash >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
+                        <tr key={idx} className="odd:bg-white even:bg-sky-50/55 hover:bg-sky-100/60">
+                          <td className="py-2 px-3 tabular-nums whitespace-nowrap">{formatDateID(i.journal_date)}</td>
+                          <td className="py-2 px-3 font-mono whitespace-nowrap text-sky-900">{i.journal_number}</td>
+                          <td className="py-2 px-3 whitespace-nowrap">{i.activity}</td>
+                          <td className="py-2 px-3 whitespace-nowrap">{i.coa_name}</td>
+                          <td className="py-2 px-3">{i.description}</td>
+                          <td className={`py-2 px-3 text-right font-mono font-semibold tabular-nums whitespace-nowrap ${i.net_cash >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
                             {formatRp(i.net_cash)}
                           </td>
                         </tr>
@@ -2268,19 +2409,19 @@ export default function AccountingAndReportsView({
             )}
 
             {reportData && reportType === 'trial-balance' && (
-              <div className="space-y-4 overflow-x-auto">
-                <table className="w-full text-xs">
+              <div className="space-y-4 overflow-x-auto border border-indigo-200 rounded-xl">
+                <table data-no-zebra="1" className="w-full text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 text-slate-500 text-left">
-                      <th className="py-2 px-2">Kode</th>
-                      <th className="py-2 px-2">Nama Akun</th>
-                      <th className="py-2 px-2 text-right">Mutasi Debit</th>
-                      <th className="py-2 px-2 text-right">Mutasi Kredit</th>
-                      <th className="py-2 px-2 text-right">Saldo Akhir Debit</th>
-                      <th className="py-2 px-2 text-right">Saldo Akhir Kredit</th>
+                    <tr className="bg-indigo-700 text-white text-left">
+                      <th className="py-2.5 px-3 font-medium">Kode</th>
+                      <th className="py-2.5 px-3 font-medium">Nama Akun</th>
+                      <th className="py-2.5 px-3 font-medium text-right">Mutasi Debit</th>
+                      <th className="py-2.5 px-3 font-medium text-right">Mutasi Kredit</th>
+                      <th className="py-2.5 px-3 font-medium text-right">Saldo Akhir Debit</th>
+                      <th className="py-2.5 px-3 font-medium text-right">Saldo Akhir Kredit</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-indigo-100">
                     {(reportData.rows || [])
                       .filter(
                         (r: any) =>
@@ -2291,21 +2432,21 @@ export default function AccountingAndReportsView({
                           Math.abs(r.ending_credit) > 0.01,
                       )
                       .map((r: any) => (
-                        <tr key={r.coa_id}>
-                          <td className="py-2 px-2 font-mono">{r.code}</td>
-                          <td className="py-2 px-2">{r.name}</td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums">{formatRp(r.period_debit)}</td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums">{formatRp(r.period_credit)}</td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums">{formatRp(r.ending_debit)}</td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums">{formatRp(r.ending_credit)}</td>
+                        <tr key={r.coa_id} className="odd:bg-white even:bg-indigo-50/55 hover:bg-indigo-100/50">
+                          <td className="py-2 px-3 font-mono font-semibold text-indigo-900">{r.code}</td>
+                          <td className="py-2 px-3 text-slate-800">{r.name}</td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">{formatRp(r.period_debit)}</td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">{formatRp(r.period_credit)}</td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-800">{formatRp(r.ending_debit)}</td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-sky-800">{formatRp(r.ending_credit)}</td>
                         </tr>
                       ))}
-                    <tr className="border-t-2 border-slate-300 font-semibold">
-                      <td colSpan={4} className="py-2.5 px-2">
+                    <tr className="bg-indigo-100 border-t-2 border-indigo-300 font-semibold text-indigo-950">
+                      <td colSpan={4} className="py-2.5 px-3">
                         TOTAL NERACA SALDO
                       </td>
-                      <td className="py-2.5 px-2 text-right font-mono tabular-nums">{formatRp(reportData.totalDebit)}</td>
-                      <td className="py-2.5 px-2 text-right font-mono tabular-nums">{formatRp(reportData.totalCredit)}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatRp(reportData.totalDebit)}</td>
+                      <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatRp(reportData.totalCredit)}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -2314,36 +2455,36 @@ export default function AccountingAndReportsView({
 
             {reportData && reportType === 'general-ledger' && (
               <div className="space-y-3 text-xs">
-                <div className="flex flex-wrap justify-between gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200">
+                <div className="flex flex-wrap justify-between gap-2 p-3.5 bg-indigo-50 rounded-xl border border-indigo-200 text-indigo-950">
                   <span>
                     Akun: <strong>{reportData.account?.code} — {reportData.account?.name}</strong>
                   </span>
                   <span className="font-mono">
                     Saldo Awal: <strong>{formatRp(reportData.openingBalance)}</strong> · Saldo Akhir:{' '}
-                    <strong>{formatRp(reportData.endingBalance)}</strong>
+                    <strong className="text-emerald-800">{formatRp(reportData.endingBalance)}</strong>
                   </span>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
+                <div className="overflow-x-auto border border-indigo-200 rounded-xl">
+                  <table data-no-zebra="1" className="w-full text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 text-slate-500 text-left">
-                        <th className="py-2 px-2">Tanggal</th>
-                        <th className="py-2 px-2">No. Jurnal</th>
-                        <th className="py-2 px-2">Keterangan</th>
-                        <th className="py-2 px-2 text-right">Debit</th>
-                        <th className="py-2 px-2 text-right">Kredit</th>
-                        <th className="py-2 px-2 text-right">Saldo Berjalan</th>
+                      <tr className="bg-indigo-700 text-white text-left">
+                        <th className="py-2.5 px-3 font-medium">Tanggal</th>
+                        <th className="py-2.5 px-3 font-medium">No. Jurnal</th>
+                        <th className="py-2.5 px-3 font-medium">Keterangan</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Debit</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Kredit</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Saldo Berjalan</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-indigo-100">
                       {paginateList(reportData.entries || []).map((e: any, idx: number) => (
-                        <tr key={idx}>
-                          <td className="py-2 px-2 tabular-nums whitespace-nowrap">{formatDateID(e.journal_date)}</td>
-                          <td className="py-2 px-2 font-mono whitespace-nowrap">{e.journal_number}</td>
-                          <td className="py-2 px-2">{e.line_description || e.journal_description}</td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums">{e.debit > 0 ? formatRp(e.debit) : '-'}</td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums">{e.credit > 0 ? formatRp(e.credit) : '-'}</td>
-                          <td className="py-2 px-2 text-right font-mono font-medium tabular-nums">{formatRp(e.running_balance)}</td>
+                        <tr key={idx} className="odd:bg-white even:bg-indigo-50/55 hover:bg-indigo-100/50">
+                          <td className="py-2 px-3 tabular-nums whitespace-nowrap">{formatDateID(e.journal_date)}</td>
+                          <td className="py-2 px-3 font-mono whitespace-nowrap text-indigo-900">{e.journal_number}</td>
+                          <td className="py-2 px-3">{e.line_description || e.journal_description}</td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-700">{e.debit > 0 ? formatRp(e.debit) : '-'}</td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums text-rose-700">{e.credit > 0 ? formatRp(e.credit) : '-'}</td>
+                          <td className="py-2 px-3 text-right font-mono font-semibold tabular-nums text-slate-900">{formatRp(e.running_balance)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -2362,60 +2503,60 @@ export default function AccountingAndReportsView({
             {reportData && reportType === 'cash-bank' && (
               <div className="space-y-4 text-xs">
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                    <div className="text-slate-500">Total Saldo Awal</div>
-                    <div className="font-mono font-semibold text-slate-900 mt-1 tabular-nums">
+                  <div className="p-3 bg-sky-50 border border-sky-200 rounded-lg">
+                    <div className="text-sky-800 font-medium">Total Saldo Awal</div>
+                    <div className="font-mono font-semibold text-sky-950 mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_opening)}
                     </div>
                   </div>
-                  <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-lg">
-                    <div className="text-emerald-800">Total Dana Masuk</div>
+                  <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-lg">
+                    <div className="text-emerald-800 font-medium">Total Dana Masuk</div>
                     <div className="font-mono font-semibold text-emerald-900 mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_in)}
                     </div>
                   </div>
-                  <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-lg">
-                    <div className="text-rose-800">Total Dana Keluar</div>
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg">
+                    <div className="text-rose-800 font-medium">Total Dana Keluar</div>
                     <div className="font-mono font-semibold text-rose-900 mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_out)}
                     </div>
                   </div>
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                    <div className="text-slate-500">Mutasi Bersih</div>
-                    <div className="font-mono font-semibold text-slate-900 mt-1 tabular-nums">
+                  <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-lg">
+                    <div className="text-indigo-800 font-medium">Mutasi Bersih</div>
+                    <div className="font-mono font-semibold text-indigo-950 mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_net_change)}
                     </div>
                   </div>
                   <div className="p-3 bg-slate-900 text-white rounded-lg">
-                    <div className="text-slate-300">Total Saldo Akhir</div>
+                    <div className="text-sky-200">Total Saldo Akhir</div>
                     <div className="font-mono font-semibold mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_ending)}
                     </div>
                   </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
+                <div className="overflow-x-auto border border-sky-200 rounded-xl">
+                  <table data-no-zebra="1" className="w-full text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 text-slate-500 text-left">
-                        <th className="py-2 px-3">Kode</th>
-                        <th className="py-2 px-3">Rekening Kas / Bank</th>
-                        <th className="py-2 px-3 text-right">Saldo Awal</th>
-                        <th className="py-2 px-3 text-right">Dana Masuk (Debit)</th>
-                        <th className="py-2 px-3 text-right">Dana Keluar (Kredit)</th>
-                        <th className="py-2 px-3 text-right">Mutasi Bersih</th>
-                        <th className="py-2 px-3 text-right">Saldo Akhir</th>
+                      <tr className="bg-sky-700 text-white text-left">
+                        <th className="py-2.5 px-3 font-medium">Kode</th>
+                        <th className="py-2.5 px-3 font-medium">Rekening Kas / Bank</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Saldo Awal</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Dana Masuk (Debit)</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Dana Keluar (Kredit)</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Mutasi Bersih</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Saldo Akhir</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-sky-100">
                       {(reportData.accounts || []).map((a: any) => (
-                        <tr key={a.coa_id}>
-                          <td className="py-2.5 px-3 font-mono font-semibold text-slate-900">{a.code}</td>
+                        <tr key={a.coa_id} className="odd:bg-white even:bg-sky-50/55 hover:bg-sky-100/60">
+                          <td className="py-2.5 px-3 font-mono font-semibold text-sky-900">{a.code}</td>
                           <td className="py-2.5 px-3 font-medium text-slate-900">{a.name}</td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatRp(a.opening_balance)}</td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums text-emerald-700">{formatRp(a.cash_in)}</td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums text-rose-700">{formatRp(a.cash_out)}</td>
                           <td className="py-2.5 px-3 text-right font-mono tabular-nums">{formatRp(a.net_change)}</td>
-                          <td className="py-2.5 px-3 text-right font-mono font-semibold text-slate-900 tabular-nums">
+                          <td className="py-2.5 px-3 text-right font-mono font-semibold text-sky-950 tabular-nums">
                             {formatRp(a.ending_balance)}
                           </td>
                         </tr>
@@ -2430,22 +2571,22 @@ export default function AccountingAndReportsView({
               <div className="space-y-4 text-xs">
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
                   <div className="p-3 bg-slate-900 text-white rounded-lg">
-                    <div>Total Piutang</div>
+                    <div className="text-amber-200">Total Piutang</div>
                     <div className="font-mono font-semibold text-sm mt-1 tabular-nums">{formatRp(reportData.summary?.totalReceivable)}</div>
                   </div>
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                  <div className="p-3 bg-sky-50 border border-sky-200 rounded-lg text-sky-950">
                     <div>Belum Jatuh Tempo</div>
                     <div className="font-mono font-semibold mt-1 tabular-nums">{formatRp(reportData.summary?.aging?.notDue)}</div>
                   </div>
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg text-amber-950">
                     <div>Terlambat 1-30 Hari</div>
                     <div className="font-mono font-semibold mt-1 tabular-nums">{formatRp(reportData.summary?.aging?.days1to30)}</div>
                   </div>
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
+                  <div className="p-3 bg-orange-50 border border-orange-200 rounded-lg text-orange-950">
                     <div>Terlambat 31-60 Hari</div>
                     <div className="font-mono font-semibold mt-1 tabular-nums">{formatRp(reportData.summary?.aging?.days31to60)}</div>
                   </div>
-                  <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-800">
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-900">
                     <div>&gt; 60 Hari</div>
                     <div className="font-mono font-semibold mt-1 tabular-nums">{formatRp(reportData.summary?.aging?.over60)}</div>
                   </div>
@@ -2456,41 +2597,41 @@ export default function AccountingAndReportsView({
                     <h4 className="font-semibold text-slate-900 mb-2">Piutang per Kelompok Pelanggan</h4>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                       {(reportData.byGroup || []).map((g: any) => (
-                        <div key={g.group_name} className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                          <div className="font-medium text-slate-900">{g.group_name}</div>
-                          <div className="font-mono font-semibold text-red-700 mt-1 tabular-nums">
+                        <div key={g.group_name} className="p-3 bg-amber-50/70 border border-amber-200 rounded-lg">
+                          <div className="font-medium text-amber-950">{g.group_name}</div>
+                          <div className="font-mono font-semibold text-rose-700 mt-1 tabular-nums">
                             {formatRp(g.total_remaining)}
                           </div>
-                          <div className="text-slate-500">{g.count} tagihan</div>
+                          <div className="text-amber-800/80">{g.count} tagihan</div>
                         </div>
                       ))}
                     </div>
                   </div>
                 )}
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
+                <div className="overflow-x-auto border border-amber-200 rounded-xl">
+                  <table data-no-zebra="1" className="w-full text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 text-slate-500 text-left">
-                        <th className="py-2 px-2">Invoice</th>
-                        <th className="py-2 px-2">Pelanggan</th>
-                        <th className="py-2 px-2">Kelompok</th>
-                        <th className="py-2 px-2">Jatuh Tempo</th>
-                        <th className="py-2 px-2">Status</th>
-                        <th className="py-2 px-2 text-right">Sisa Piutang</th>
+                      <tr className="bg-amber-700 text-white text-left">
+                        <th className="py-2.5 px-3 font-medium">Invoice</th>
+                        <th className="py-2.5 px-3 font-medium">Pelanggan</th>
+                        <th className="py-2.5 px-3 font-medium">Kelompok</th>
+                        <th className="py-2.5 px-3 font-medium">Jatuh Tempo</th>
+                        <th className="py-2.5 px-3 font-medium">Status</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Sisa Piutang</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-amber-100">
                       {paginateList(reportData.rows || []).map((r: any) => (
-                        <tr key={r.id}>
-                          <td className="py-2 px-2 font-mono">{r.invoice_number}</td>
-                          <td className="py-2 px-2">{r.customer_name_snapshot}</td>
-                          <td className="py-2 px-2">{r.group_name || '-'}</td>
-                          <td className="py-2 px-2 tabular-nums">
+                        <tr key={r.id} className="odd:bg-white even:bg-amber-50/55 hover:bg-amber-100/50">
+                          <td className="py-2 px-3 font-mono text-amber-950">{r.invoice_number}</td>
+                          <td className="py-2 px-3 font-medium text-slate-900">{r.customer_name_snapshot}</td>
+                          <td className="py-2 px-3">{r.group_name || '-'}</td>
+                          <td className="py-2 px-3 tabular-nums">
                             {formatDateID(r.due_date)} ({r.overdue_days}h)
                           </td>
-                          <td className="py-2 px-2">{r.status}</td>
-                          <td className="py-2 px-2 text-right font-mono font-medium text-red-700 tabular-nums">
+                          <td className="py-2 px-3">{r.status}</td>
+                          <td className="py-2 px-3 text-right font-mono font-semibold text-rose-700 tabular-nums">
                             {formatRp(r.remaining_amount)}
                           </td>
                         </tr>
@@ -2514,37 +2655,37 @@ export default function AccountingAndReportsView({
                   <h4 className="font-semibold text-slate-900 mb-2">Penerimaan per Kelompok Pelanggan</h4>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     {(reportData.byGroup || []).map((g: any) => (
-                      <div key={g.group_name} className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                        <div className="font-medium text-slate-900">{g.group_name}</div>
+                      <div key={g.group_name} className="p-3 bg-emerald-50/80 border border-emerald-200 rounded-lg">
+                        <div className="font-medium text-emerald-950">{g.group_name}</div>
                         <div className="font-mono font-semibold text-emerald-700 mt-1 tabular-nums">{formatRp(g.net_amount)}</div>
-                        <div className="text-slate-500">{g.count} transaksi</div>
+                        <div className="text-emerald-800/80">{g.count} transaksi</div>
                       </div>
                     ))}
                   </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
+                <div className="overflow-x-auto border border-emerald-200 rounded-xl">
+                  <table data-no-zebra="1" className="w-full text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 text-slate-500 text-left">
-                        <th className="py-2 px-2">Tanggal</th>
-                        <th className="py-2 px-2">Kanal / Ref</th>
-                        <th className="py-2 px-2">Pelanggan</th>
-                        <th className="py-2 px-2">Kelompok</th>
-                        <th className="py-2 px-2">Metode</th>
-                        <th className="py-2 px-2 text-right">Dana Bersih</th>
+                      <tr className="bg-emerald-700 text-white text-left">
+                        <th className="py-2.5 px-3 font-medium">Tanggal</th>
+                        <th className="py-2.5 px-3 font-medium">Kanal / Ref</th>
+                        <th className="py-2.5 px-3 font-medium">Pelanggan</th>
+                        <th className="py-2.5 px-3 font-medium">Kelompok</th>
+                        <th className="py-2.5 px-3 font-medium">Metode</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Dana Bersih</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-emerald-100">
                       {paginateList(reportData.rows || []).map((r: any, idx: number) => (
-                        <tr key={idx}>
-                          <td className="py-2 px-2 tabular-nums">{formatDateID(r.receipt_date)}</td>
-                          <td className="py-2 px-2 font-mono">
+                        <tr key={idx} className="odd:bg-white even:bg-emerald-50/55 hover:bg-emerald-100/50">
+                          <td className="py-2 px-3 tabular-nums">{formatDateID(r.receipt_date)}</td>
+                          <td className="py-2 px-3 font-mono text-emerald-900">
                             {r.channel} · {r.ref_code}
                           </td>
-                          <td className="py-2 px-2">{r.customer_name}</td>
-                          <td className="py-2 px-2">{r.group_name}</td>
-                          <td className="py-2 px-2">{r.payment_method}</td>
-                          <td className="py-2 px-2 text-right font-mono font-medium text-emerald-700 tabular-nums">
+                          <td className="py-2 px-3 font-medium text-slate-900">{r.customer_name}</td>
+                          <td className="py-2 px-3">{r.group_name}</td>
+                          <td className="py-2 px-3">{r.payment_method}</td>
+                          <td className="py-2 px-3 text-right font-mono font-semibold text-emerald-700 tabular-nums">
                             {formatRp(r.net_amount)}
                           </td>
                         </tr>
@@ -2565,21 +2706,21 @@ export default function AccountingAndReportsView({
             {reportData && reportType === 'expenses' && (
               <div className="space-y-6 text-xs">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="p-3 bg-slate-900 text-white rounded-lg">
-                    <div className="text-slate-300">Total Biaya & Belanja</div>
+                  <div className="p-3 bg-rose-800 text-white rounded-lg">
+                    <div className="text-rose-100">Total Biaya &amp; Belanja</div>
                     <div className="font-mono font-semibold text-sm mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_amount)}
                     </div>
-                    <div className="text-slate-300 text-[11px]">{reportData.summary?.tx_count || 0} transaksi</div>
+                    <div className="text-rose-200 text-[11px]">{reportData.summary?.tx_count || 0} transaksi</div>
                   </div>
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                    <div className="text-slate-500">Biaya Operasional</div>
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-950">
+                    <div className="text-rose-700">Biaya Operasional</div>
                     <div className="font-mono font-semibold mt-1 tabular-nums">
                       {formatRp(reportData.summary?.operational_total)}
                     </div>
                   </div>
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                    <div className="text-slate-500">Pembelian Aset Tetap</div>
+                  <div className="p-3 bg-sky-50 border border-sky-200 rounded-lg text-sky-950">
+                    <div className="text-sky-700">Pembelian Aset Tetap</div>
                     <div className="font-mono font-semibold mt-1 tabular-nums">
                       {formatRp(reportData.summary?.asset_total)}
                     </div>
@@ -2593,66 +2734,66 @@ export default function AccountingAndReportsView({
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-                  <div>
-                    <h4 className="font-semibold text-slate-900 mb-2">Biaya per Kategori</h4>
-                    <table className="w-full">
+                  <div className="border border-rose-200 rounded-xl overflow-hidden">
+                    <div className="px-3 py-2 bg-rose-700 text-white font-semibold">Biaya per Kategori</div>
+                    <table data-no-zebra="1" className="w-full">
                       <thead>
-                        <tr className="border-b border-slate-200 text-slate-500 text-left">
-                          <th className="py-2">Kategori</th>
-                          <th className="py-2 text-right">Tx</th>
-                          <th className="py-2 text-right">Total</th>
+                        <tr className="bg-rose-100/80 text-rose-950 text-left">
+                          <th className="py-2 px-3">Kategori</th>
+                          <th className="py-2 px-2 text-right">Tx</th>
+                          <th className="py-2 px-3 text-right">Total</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-rose-100">
                         {(reportData.byCategory || []).map((c: any) => (
-                          <tr key={c.category_name}>
-                            <td className="py-2">{c.category_name}</td>
-                            <td className="py-2 text-right font-mono">{c.tx_count}</td>
-                            <td className="py-2 text-right font-mono font-medium tabular-nums">{formatRp(c.total_amount)}</td>
+                          <tr key={c.category_name} className="odd:bg-white even:bg-rose-50/55">
+                            <td className="py-2 px-3">{c.category_name}</td>
+                            <td className="py-2 px-2 text-right font-mono">{c.tx_count}</td>
+                            <td className="py-2 px-3 text-right font-mono font-medium text-rose-800 tabular-nums">{formatRp(c.total_amount)}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
 
-                  <div>
-                    <h4 className="font-semibold text-slate-900 mb-2">Per Rekening Sumber / Utang</h4>
-                    <table className="w-full">
+                  <div className="border border-amber-200 rounded-xl overflow-hidden">
+                    <div className="px-3 py-2 bg-amber-700 text-white font-semibold">Per Rekening Sumber / Utang</div>
+                    <table data-no-zebra="1" className="w-full">
                       <thead>
-                        <tr className="border-b border-slate-200 text-slate-500 text-left">
-                          <th className="py-2">Rekening</th>
-                          <th className="py-2 text-right">Total</th>
+                        <tr className="bg-amber-100/80 text-amber-950 text-left">
+                          <th className="py-2 px-3">Rekening</th>
+                          <th className="py-2 px-3 text-right">Total</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-amber-100">
                         {(reportData.byAccount || []).map((a: any) => (
-                          <tr key={a.code}>
-                            <td className="py-2">
+                          <tr key={a.code} className="odd:bg-white even:bg-amber-50/55">
+                            <td className="py-2 px-3">
                               {a.code} — {a.account_name}
                             </td>
-                            <td className="py-2 text-right font-mono tabular-nums">{formatRp(a.total_amount)}</td>
+                            <td className="py-2 px-3 text-right font-mono font-medium tabular-nums">{formatRp(a.total_amount)}</td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
                   </div>
 
-                  <div>
-                    <h4 className="font-semibold text-slate-900 mb-2">Perbandingan Bulanan</h4>
-                    <table className="w-full">
+                  <div className="border border-indigo-200 rounded-xl overflow-hidden">
+                    <div className="px-3 py-2 bg-indigo-700 text-white font-semibold">Perbandingan Bulanan</div>
+                    <table data-no-zebra="1" className="w-full">
                       <thead>
-                        <tr className="border-b border-slate-200 text-slate-500 text-left">
-                          <th className="py-2">Bulan</th>
-                          <th className="py-2 text-right">Tx</th>
-                          <th className="py-2 text-right">Total</th>
+                        <tr className="bg-indigo-100/80 text-indigo-950 text-left">
+                          <th className="py-2 px-3">Bulan</th>
+                          <th className="py-2 px-2 text-right">Tx</th>
+                          <th className="py-2 px-3 text-right">Total</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-indigo-100">
                         {(reportData.monthlyComparison || []).map((m: any) => (
-                          <tr key={m.month}>
-                            <td className="py-2">{formatBillingPeriodID(m.month)}</td>
-                            <td className="py-2 text-right font-mono">{m.tx_count}</td>
-                            <td className="py-2 text-right font-mono font-medium tabular-nums">{formatRp(m.total_amount)}</td>
+                          <tr key={m.month} className="odd:bg-white even:bg-indigo-50/55">
+                            <td className="py-2 px-3">{formatBillingPeriodID(m.month)}</td>
+                            <td className="py-2 px-2 text-right font-mono">{m.tx_count}</td>
+                            <td className="py-2 px-3 text-right font-mono font-medium tabular-nums">{formatRp(m.total_amount)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -2662,38 +2803,38 @@ export default function AccountingAndReportsView({
 
                 <div>
                   <h4 className="font-semibold text-slate-900 mb-2">Rincian Transaksi Pengeluaran</h4>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs">
+                  <div className="overflow-x-auto border border-rose-200 rounded-xl">
+                    <table data-no-zebra="1" className="w-full text-xs">
                       <thead>
-                        <tr className="border-b border-slate-200 text-slate-500 text-left">
-                          <th className="py-2 px-2">Tanggal</th>
-                          <th className="py-2 px-2">No. Bukti</th>
-                          <th className="py-2 px-2">Kategori</th>
-                          <th className="py-2 px-2">Deskripsi & Vendor</th>
-                          <th className="py-2 px-2">Sumber / Utang</th>
-                          <th className="py-2 px-2">Status</th>
-                          <th className="py-2 px-2 text-right">Nominal</th>
+                        <tr className="bg-rose-700 text-white text-left">
+                          <th className="py-2.5 px-3 font-medium">Tanggal</th>
+                          <th className="py-2.5 px-3 font-medium">No. Bukti</th>
+                          <th className="py-2.5 px-3 font-medium">Kategori</th>
+                          <th className="py-2.5 px-3 font-medium">Deskripsi &amp; Vendor</th>
+                          <th className="py-2.5 px-3 font-medium">Sumber / Utang</th>
+                          <th className="py-2.5 px-3 font-medium">Status</th>
+                          <th className="py-2.5 px-3 font-medium text-right">Nominal</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-rose-100">
                         {paginateList(reportData.rows || []).map((r: any) => (
-                          <tr key={r.id}>
-                            <td className="py-2 px-2 tabular-nums whitespace-nowrap">{formatDateID(r.transaction_date)}</td>
-                            <td className="py-2 px-2 font-mono whitespace-nowrap">{r.expense_number}</td>
-                            <td className="py-2 px-2">{r.category_name}</td>
-                            <td className="py-2 px-2">
+                          <tr key={r.id} className="odd:bg-white even:bg-rose-50/55 hover:bg-rose-100/50">
+                            <td className="py-2 px-3 tabular-nums whitespace-nowrap">{formatDateID(r.transaction_date)}</td>
+                            <td className="py-2 px-3 font-mono whitespace-nowrap text-rose-900">{r.expense_number}</td>
+                            <td className="py-2 px-3">{r.category_name}</td>
+                            <td className="py-2 px-3">
                               {r.description}
                               {r.vendor_name ? <span className="text-slate-500"> · {r.vendor_name}</span> : ''}
                             </td>
-                            <td className="py-2 px-2 whitespace-nowrap">
+                            <td className="py-2 px-3 whitespace-nowrap">
                               {r.source_coa_code} — {r.source_coa_name}
                             </td>
-                            <td className="py-2 px-2 whitespace-nowrap">
-                              <span className={r.payment_status === 'BELUM_DIBAYAR' ? 'text-amber-700 font-medium' : 'text-emerald-700'}>
+                            <td className="py-2 px-3 whitespace-nowrap">
+                              <span className={r.payment_status === 'BELUM_DIBAYAR' ? 'text-amber-700 font-semibold' : 'text-emerald-700 font-semibold'}>
                                 {r.payment_status === 'BELUM_DIBAYAR' ? 'HUTANG' : 'LUNAS'}
                               </span>
                             </td>
-                            <td className="py-2 px-2 text-right font-mono font-medium tabular-nums">{formatRp(r.amount)}</td>
+                            <td className="py-2 px-3 text-right font-mono font-semibold text-rose-800 tabular-nums">{formatRp(r.amount)}</td>
                           </tr>
                         ))}
                       </tbody>
@@ -2713,66 +2854,66 @@ export default function AccountingAndReportsView({
             {reportData && reportType === 'fixed-assets' && (
               <div className="space-y-4 text-xs">
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                    <div className="text-slate-500">Total Harga Perolehan</div>
-                    <div className="font-mono font-semibold text-slate-900 mt-1 tabular-nums">
+                  <div className="p-3 bg-sky-50 border border-sky-200 rounded-lg">
+                    <div className="text-sky-800 font-medium">Total Harga Perolehan</div>
+                    <div className="font-mono font-semibold text-sky-950 mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_acquisition_cost)}
                     </div>
-                    <div className="text-[11px] text-slate-500">{reportData.summary?.active_count || 0} aset aktif</div>
+                    <div className="text-[11px] text-sky-700">{reportData.summary?.active_count || 0} aset aktif</div>
                   </div>
-                  <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg">
-                    <div className="text-slate-500">Total Susut / Bulan</div>
-                    <div className="font-mono font-semibold text-slate-900 mt-1 tabular-nums">
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-lg">
+                    <div className="text-amber-800 font-medium">Total Susut / Bulan</div>
+                    <div className="font-mono font-semibold text-amber-950 mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_monthly_depreciation)}
                     </div>
                   </div>
-                  <div className="p-3 bg-rose-50/70 border border-rose-200 rounded-lg">
-                    <div className="text-rose-800">Total Akum. Penyusutan</div>
+                  <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg">
+                    <div className="text-rose-800 font-medium">Total Akum. Penyusutan</div>
                     <div className="font-mono font-semibold text-rose-800 mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_accumulated_depreciation)}
                     </div>
                   </div>
                   <div className="p-3 bg-slate-900 text-white rounded-lg">
-                    <div className="text-slate-300">Total Nilai Buku Bersih</div>
+                    <div className="text-sky-200">Total Nilai Buku Bersih</div>
                     <div className="font-mono font-semibold mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_net_book_value)}
                     </div>
                   </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
+                <div className="overflow-x-auto border border-sky-200 rounded-xl">
+                  <table data-no-zebra="1" className="w-full text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 text-slate-500 text-left">
-                        <th className="py-2 px-2">Kode</th>
-                        <th className="py-2 px-2">Nama Aset & Akun COA</th>
-                        <th className="py-2 px-2">Tgl Perolehan</th>
-                        <th className="py-2 px-2 text-right">Harga Perolehan</th>
-                        <th className="py-2 px-2 text-right">Susut/Bln</th>
-                        <th className="py-2 px-2 text-right">Akum. Susut</th>
-                        <th className="py-2 px-2 text-right">Nilai Buku</th>
-                        <th className="py-2 px-2">Status</th>
+                      <tr className="bg-sky-700 text-white text-left">
+                        <th className="py-2.5 px-3 font-medium">Kode</th>
+                        <th className="py-2.5 px-3 font-medium">Nama Aset &amp; Akun COA</th>
+                        <th className="py-2.5 px-3 font-medium">Tgl Perolehan</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Harga Perolehan</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Susut/Bln</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Akum. Susut</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Nilai Buku</th>
+                        <th className="py-2.5 px-3 font-medium">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-sky-100">
                       {paginateList(reportData.rows || []).map((fa: any) => (
-                        <tr key={fa.id}>
-                          <td className="py-2 px-2 font-mono">{fa.asset_code}</td>
-                          <td className="py-2 px-2">
+                        <tr key={fa.id} className="odd:bg-white even:bg-sky-50/55 hover:bg-sky-100/50">
+                          <td className="py-2 px-3 font-mono text-sky-900">{fa.asset_code}</td>
+                          <td className="py-2 px-3">
                             <div className="font-medium text-slate-900">{fa.name}</div>
                             <div className="text-[11px] text-slate-500">
                               {fa.asset_coa_code} — {fa.asset_coa_name}
                             </div>
                           </td>
-                          <td className="py-2 px-2 tabular-nums">{formatDateID(fa.acquisition_date)}</td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums">{formatRp(fa.acquisition_cost)}</td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums">{formatRp(fa.monthly_depreciation)}</td>
-                          <td className="py-2 px-2 text-right font-mono text-rose-700 tabular-nums">
+                          <td className="py-2 px-3 tabular-nums">{formatDateID(fa.acquisition_date)}</td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">{formatRp(fa.acquisition_cost)}</td>
+                          <td className="py-2 px-3 text-right font-mono tabular-nums">{formatRp(fa.monthly_depreciation)}</td>
+                          <td className="py-2 px-3 text-right font-mono text-rose-700 tabular-nums">
                             {formatRp(fa.accumulated_depreciation)}
                           </td>
-                          <td className="py-2 px-2 text-right font-mono font-semibold tabular-nums">
+                          <td className="py-2 px-3 text-right font-mono font-semibold text-emerald-800 tabular-nums">
                             {formatRp(fa.status === 'DIHAPUSBUKUKAN' ? 0 : fa.net_book_value)}
                           </td>
-                          <td className="py-2 px-2">{fa.status}</td>
+                          <td className="py-2 px-3">{fa.status}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -2791,17 +2932,17 @@ export default function AccountingAndReportsView({
             {reportData && reportType === 'tripay-billing' && (
               <div className="space-y-5 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-lg">
-                    <div className="text-blue-800">Total Dana Masuk (PAID)</div>
-                    <div className="font-mono font-semibold text-base text-blue-950 mt-1 tabular-nums">
+                  <div className="p-3.5 bg-sky-50 border border-sky-200 rounded-lg">
+                    <div className="text-sky-800 font-medium">Total Dana Masuk (PAID)</div>
+                    <div className="font-mono font-semibold text-base text-sky-950 mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_dana_masuk)}
                     </div>
-                    <div className="text-blue-700 mt-0.5 tabular-nums">
+                    <div className="text-sky-700 mt-0.5 tabular-nums">
                       {reportData.summary?.transaksi_paid || 0} transaksi lunas
                     </div>
                   </div>
-                  <div className="p-3.5 bg-rose-50/70 border border-rose-200 rounded-lg">
-                    <div className="text-rose-800">Total Biaya Merchant</div>
+                  <div className="p-3.5 bg-rose-50 border border-rose-200 rounded-lg">
+                    <div className="text-rose-800 font-medium">Total Biaya Merchant</div>
                     <div className="font-mono font-semibold text-base text-rose-800 mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_biaya_merchant)}
                     </div>
@@ -2809,37 +2950,37 @@ export default function AccountingAndReportsView({
                       Biaya pelanggan: {formatRp(reportData.summary?.total_biaya_pelanggan)}
                     </div>
                   </div>
-                  <div className="p-3.5 bg-emerald-50/70 border border-emerald-200 rounded-lg">
-                    <div className="text-emerald-800">Diterima di Rekening Tripay</div>
+                  <div className="p-3.5 bg-emerald-50 border border-emerald-200 rounded-lg">
+                    <div className="text-emerald-800 font-medium">Diterima di Rekening Tripay</div>
                     <div className="font-mono font-semibold text-base text-emerald-800 mt-1 tabular-nums">
                       {formatRp(reportData.summary?.total_diterima_tripay)}
                     </div>
                     <div className="text-emerald-700 mt-0.5">Dana bersih setelah biaya merchant</div>
                   </div>
-                  <div className="p-3.5 bg-indigo-50/70 border border-indigo-200 rounded-lg">
-                    <div className="text-indigo-800">Saldo Clearing Tripay (1105)</div>
+                  <div className="p-3.5 bg-indigo-50 border border-indigo-200 rounded-lg">
+                    <div className="text-indigo-800 font-medium">Saldo Clearing Tripay (1105)</div>
                     <div className="font-mono font-semibold text-base text-indigo-950 mt-1 tabular-nums">
                       {formatRp(reportData.summary?.saldo_clearing_tripay)}
                     </div>
                     <div className="text-indigo-700 mt-0.5">Saldo belum dicairkan ke bank</div>
                   </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
+                <div className="overflow-x-auto border border-sky-200 rounded-xl">
+                  <table data-no-zebra="1" className="w-full text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 text-slate-500 text-left">
-                        <th className="py-2 px-2">Waktu</th>
-                        <th className="py-2 px-2">Reference / Merchant Ref</th>
-                        <th className="py-2 px-2">Invoice & Bulan</th>
-                        <th className="py-2 px-2">Pelanggan</th>
-                        <th className="py-2 px-2">Metode</th>
-                        <th className="py-2 px-2 text-right">Dana Masuk</th>
-                        <th className="py-2 px-2 text-right">Biaya Merchant</th>
-                        <th className="py-2 px-2 text-right">Diterima Rek. Tripay</th>
-                        <th className="py-2 px-2">Status</th>
+                      <tr className="bg-sky-700 text-white text-left">
+                        <th className="py-2.5 px-3 font-medium">Waktu</th>
+                        <th className="py-2.5 px-3 font-medium">Reference / Merchant Ref</th>
+                        <th className="py-2.5 px-3 font-medium">Invoice &amp; Bulan</th>
+                        <th className="py-2.5 px-3 font-medium">Pelanggan</th>
+                        <th className="py-2.5 px-3 font-medium">Metode</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Dana Masuk</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Biaya Merchant</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Diterima Rek. Tripay</th>
+                        <th className="py-2.5 px-3 font-medium">Status</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-sky-100">
                       {(reportData.rows || []).length === 0 ? (
                         <tr>
                           <td colSpan={9} className="py-8 text-center text-slate-400">
@@ -2848,23 +2989,23 @@ export default function AccountingAndReportsView({
                         </tr>
                       ) : (
                         paginateList(reportData.rows || []).map((r: any) => (
-                          <tr key={r.id}>
-                            <td className="py-2 px-2 tabular-nums text-slate-600">{formatDateTimeID(r.tx_time)}</td>
-                            <td className="py-2 px-2 font-mono">{r.reference}</td>
-                            <td className="py-2 px-2">
+                          <tr key={r.id} className="odd:bg-white even:bg-sky-50/55 hover:bg-sky-100/50">
+                            <td className="py-2 px-3 tabular-nums text-slate-600">{formatDateTimeID(r.tx_time)}</td>
+                            <td className="py-2 px-3 font-mono text-sky-900">{r.reference}</td>
+                            <td className="py-2 px-3">
                               <span className="font-mono">{r.matched_invoice_number || '-'}</span>
                               {r.billing_period && (
                                 <span className="text-slate-500 ml-1">({formatBillingPeriodID(r.billing_period)})</span>
                               )}
                             </td>
-                            <td className="py-2 px-2">{r.customer_name || '-'}</td>
-                            <td className="py-2 px-2 font-medium text-blue-700">{r.payment_name}</td>
-                            <td className="py-2 px-2 text-right font-mono tabular-nums">{formatRp(r.dana_masuk)}</td>
-                            <td className="py-2 px-2 text-right font-mono tabular-nums text-rose-700">{formatRp(r.fee_merchant)}</td>
-                            <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-emerald-700">
+                            <td className="py-2 px-3">{r.customer_name || '-'}</td>
+                            <td className="py-2 px-3 font-medium text-sky-700">{r.payment_name}</td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums">{formatRp(r.dana_masuk)}</td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums text-rose-700">{formatRp(r.fee_merchant)}</td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-emerald-700">
                               {formatRp(r.diterima_rekening_tripay)}
                             </td>
-                            <td className="py-2 px-2 font-medium">{r.status}</td>
+                            <td className="py-2 px-3 font-medium">{r.status}</td>
                           </tr>
                         ))
                       )}
@@ -2883,25 +3024,25 @@ export default function AccountingAndReportsView({
 
             {reportType === 'payment-methods' && reportData && (
               <div className="space-y-4">
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-600 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg">
                   Dana Bersih Diterima = Total Dibayar Pelanggan - Biaya Merchant
                 </p>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
+                <div className="overflow-x-auto border border-emerald-200 rounded-xl">
+                  <table data-no-zebra="1" className="w-full text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 text-slate-500 text-left">
-                        <th className="py-2 px-2">Metode Pembayaran</th>
-                        <th className="py-2 px-2">Kanal</th>
-                        <th className="py-2 px-2 text-right">Jml Tx</th>
-                        <th className="py-2 px-2 text-right">Tagihan ISP</th>
-                        <th className="py-2 px-2 text-right">Biaya Pelanggan</th>
-                        <th className="py-2 px-2 text-right">Total Dibayar</th>
-                        <th className="py-2 px-2 text-right">Biaya Merchant</th>
-                        <th className="py-2 px-2 text-right">Rata-rata Biaya</th>
-                        <th className="py-2 px-2 text-right">Dana Bersih Diterima</th>
+                      <tr className="bg-emerald-700 text-white text-left">
+                        <th className="py-2.5 px-3 font-medium">Metode Pembayaran</th>
+                        <th className="py-2.5 px-3 font-medium">Kanal</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Jml Tx</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Tagihan ISP</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Biaya Pelanggan</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Total Dibayar</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Biaya Merchant</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Rata-rata Biaya</th>
+                        <th className="py-2.5 px-3 font-medium text-right">Dana Bersih Diterima</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-emerald-100">
                       {(reportData.methods || []).length === 0 ? (
                         <tr>
                           <td colSpan={9} className="py-8 text-center text-slate-400">
@@ -2910,22 +3051,22 @@ export default function AccountingAndReportsView({
                         </tr>
                       ) : (
                         (reportData.methods || []).map((m: any) => (
-                          <tr key={`${m.channel_type}-${m.code}`}>
-                            <td className="py-2 px-2 font-medium text-slate-900">{m.name}</td>
-                            <td className="py-2 px-2 text-slate-600">{m.channel_type}</td>
-                            <td className="py-2 px-2 text-right font-mono tabular-nums">{m.tx_count}</td>
-                            <td className="py-2 px-2 text-right font-mono tabular-nums">{formatRp(m.total_bill_isp)}</td>
-                            <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-500">
+                          <tr key={`${m.channel_type}-${m.code}`} className="odd:bg-white even:bg-emerald-50/55 hover:bg-emerald-100/50">
+                            <td className="py-2 px-3 font-medium text-slate-900">{m.name}</td>
+                            <td className="py-2 px-3 text-slate-600">{m.channel_type}</td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums">{m.tx_count}</td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums">{formatRp(m.total_bill_isp)}</td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-500">
                               {formatRp(m.total_fee_customer)}
                             </td>
-                            <td className="py-2 px-2 text-right font-mono tabular-nums">{formatRp(m.total_paid_customer)}</td>
-                            <td className="py-2 px-2 text-right font-mono tabular-nums text-rose-700">
+                            <td className="py-2 px-3 text-right font-mono tabular-nums">{formatRp(m.total_paid_customer)}</td>
+                            <td className="py-2 px-3 text-right font-mono tabular-nums text-rose-700">
                               {formatRp(m.total_fee_merchant)}
                             </td>
-                            <td className="py-2 px-2 text-right font-mono tabular-nums text-slate-600">
+                            <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-600">
                               {formatRp(m.avg_fee_merchant)}
                             </td>
-                            <td className="py-2 px-2 text-right font-mono tabular-nums font-semibold text-emerald-700">
+                            <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-emerald-700">
                               {formatRp(m.total_net_received)}
                             </td>
                           </tr>
@@ -2936,6 +3077,7 @@ export default function AccountingAndReportsView({
                 </div>
               </div>
             )}
+            </div>
           </div>
         </div>
       )}

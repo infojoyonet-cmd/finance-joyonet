@@ -2419,7 +2419,7 @@ financeRouter.post('/ai/commit-transactions', requireAuth, (req: AuthenticatedRe
     return;
   }
   try {
-    const { items } = req.body || {};
+    const { items, input_summary } = req.body || {};
     const committed = commitParsedTransactions({
       items,
       actorId: req.user!.id,
@@ -2427,11 +2427,38 @@ financeRouter.post('/ai/commit-transactions', requireAuth, (req: AuthenticatedRe
       actorRole: req.user!.role,
       actorPermissions: req.user!.permissions || {},
       sourceChannel: 'WEB_AI',
+      inputSummary: typeof input_summary === 'string' ? input_summary : undefined,
     });
     res.status(201).json({ ok: true, committed });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Gagal menyimpan transaksi ke pembukuan.' });
   }
+});
+
+financeRouter.get('/ai/entry-logs', requireAuth, (req: AuthenticatedRequest, res) => {
+  const canView =
+    req.user?.role === 'SUPERADMIN' ||
+    Boolean(req.user?.permissions?.view_ai) ||
+    canUseAiTransactionEntry(req.user);
+  if (!canView) {
+    res.status(403).json({ error: 'Anda tidak memiliki izin melihat log input transaksi AI.' });
+    return;
+  }
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT l.*,
+              COALESCE(NULLIF(l.journal_number, ''), j.journal_number, '') as journal_number,
+              COALESCE(l.journal_id, mp.journal_id) as resolved_journal_id,
+              COALESCE(mp.verification_status, '') as manual_verification_status
+       FROM ai_entry_logs l
+       LEFT JOIN manual_payments mp ON l.entry_type = 'PEMBAYARAN_PELANGGAN' AND mp.payment_number = l.ref_number
+       LEFT JOIN journals j ON j.id = COALESCE(l.journal_id, mp.journal_id)
+       ORDER BY l.id DESC
+       LIMIT 200`,
+    )
+    .all();
+  res.json(rows);
 });
 
 // ==================== PEMASUKAN UMUM (OTHER INCOMES) ====================
@@ -2576,7 +2603,14 @@ financeRouter.get('/telegram/logs', requireAuth, requirePermission('manage_ai_co
   const allowedSet = new Set(cfg.allowedChatIds);
 
   const logs = db
-    .prepare(`SELECT * FROM telegram_bot_logs ORDER BY id DESC LIMIT 100`)
+    .prepare(
+      `SELECT l.*,
+              COALESCE(NULLIF(l.journal_number, ''), j.journal_number, '') as journal_number
+       FROM telegram_bot_logs l
+       LEFT JOIN journals j ON j.id = l.journal_id
+       ORDER BY l.id DESC
+       LIMIT 150`,
+    )
     .all();
 
   const pendingChats = db

@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   DatabaseBackup,
   Download,
   Edit3,
@@ -34,6 +36,7 @@ import {
   exportToCsv,
   exportToExcel,
   formatDateTimeID,
+  formatRp,
   getJakartaCurrentMonthYm,
   getJakartaTodayYmd,
   getSessionToken,
@@ -223,8 +226,17 @@ export default function AiAndAdminView({
   const [aiPage, setAiPage] = useState(1);
   const [aiPageSize, setAiPageSize] = useState(5);
   const [showAiEntryModal, setShowAiEntryModal] = useState(false);
+  const [showRunAnalysisPanel, setShowRunAnalysisPanel] = useState(false);
+
+  // AI & Telegram Entry Logs state
+  const [aiEntryLogs, setAiEntryLogs] = useState<any[]>([]);
+  const [aiLogSearch, setAiLogSearch] = useState('');
+  const [aiLogSourceFilter, setAiLogSourceFilter] = useState<'ALL' | 'WEB_AI' | 'TELEGRAM'>('ALL');
+  const [aiLogPage, setAiLogPage] = useState(1);
+  const [aiLogPageSize, setAiLogPageSize] = useState(10);
 
   // Telegram Bot state
+  const [showTelegramSettings, setShowTelegramSettings] = useState(false);
   const [tgConfig, setTgConfig] = useState<any>(null);
   const [tgActorUsers, setTgActorUsers] = useState<any[]>([]);
   const [tgEnabled, setTgEnabled] = useState(false);
@@ -325,6 +337,14 @@ export default function AiAndAdminView({
         setAiEnabled(cfg.enabled);
         setAiMaxTokens(cfg.maxTokens);
         setAiAnalyses(hist);
+      }
+      if (canViewAi || canUseAiEntry) {
+        try {
+          const entryLogsRes = await apiFetch('/api/ai/entry-logs');
+          setAiEntryLogs(Array.isArray(entryLogsRes) ? entryLogsRes : []);
+        } catch {
+          setAiEntryLogs([]);
+        }
       }
       if (canManageAi) {
         const [tgRes, tgLogRes] = await Promise.all([apiFetch('/api/telegram/config'), apiFetch('/api/telegram/logs')]);
@@ -501,13 +521,20 @@ export default function AiAndAdminView({
 
   const handleRefreshTelegramLogs = async () => {
     try {
-      const [tgRes, tgLogRes] = await Promise.all([apiFetch('/api/telegram/config'), apiFetch('/api/telegram/logs')]);
+      const promises: Promise<any>[] = [apiFetch('/api/telegram/config'), apiFetch('/api/telegram/logs')];
+      if (canViewAi || canUseAiEntry) {
+        promises.push(apiFetch('/api/ai/entry-logs'));
+      }
+      const [tgRes, tgLogRes, entryLogsRes] = await Promise.all(promises);
       setTgConfig(tgRes.config);
       setTgIncomeTopicId(tgRes.config?.incomeTopicId || '');
       setTgExpenseTopicId(tgRes.config?.expenseTopicId || '');
       setTgTopicStrict(tgRes.config?.topicStrict !== false);
       setTgLogs(tgLogRes.logs || []);
       setTgPendingChats(tgLogRes.pendingChats || []);
+      if (Array.isArray(entryLogsRes)) {
+        setAiEntryLogs(entryLogsRes);
+      }
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }
@@ -724,6 +751,32 @@ export default function AiAndAdminView({
     [filteredAiAnalyses, aiPage, aiPageSize],
   );
 
+  // Derived filtered AI & Telegram transaction entry logs
+  const filteredAiEntryLogs = useMemo(() => {
+    const q = aiLogSearch.trim().toLowerCase();
+    return aiEntryLogs.filter((l) => {
+      if (aiLogSourceFilter !== 'ALL' && l.source_channel !== aiLogSourceFilter) return false;
+      if (!q) return true;
+      const hay = [
+        l.description,
+        l.input_summary,
+        l.ref_number,
+        l.journal_number,
+        l.actor_username,
+        l.telegram_username,
+        l.topic_label,
+        l.entry_type,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [aiEntryLogs, aiLogSearch, aiLogSourceFilter]);
+  const pagedAiEntryLogs = useMemo(
+    () => filteredAiEntryLogs.slice((aiLogPage - 1) * aiLogPageSize, aiLogPage * aiLogPageSize),
+    [filteredAiEntryLogs, aiLogPage, aiLogPageSize],
+  );
+
   // Derived filtered users
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
@@ -937,71 +990,91 @@ export default function AiAndAdminView({
 
       {/* ==================== SUBTAB 1: AI INTEGRATION ==================== */}
       {subTab === 'ai' && canViewAi && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <div className="lg:col-span-4 space-y-4">
-            {canRunAi ? (
-              <form onSubmit={handleRunAi} className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-                <h3 className="text-sm font-semibold text-slate-900">Jalankan Analisis Baru</h3>
-                <p className="text-xs text-slate-500">
-                  AI membaca data periode terpilih (Laba/Rugi, Arus Kas, kanal Tripay bulan ini, piutang menunggak, hutang vendor & aset aktif) tanpa mengubah saldo apa pun.
+        <div className="space-y-5">
+          {/* Collapsible Panel: Jalankan Analisis Keuangan Baru */}
+          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Jalankan Analisis Keuangan Baru</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  AI membaca Laba/Rugi, Arus Kas, kanal Tripay, piutang menunggak &amp; hutang vendor tanpa mengubah saldo apa pun.
                 </p>
+              </div>
+              {canRunAi ? (
+                <button
+                  type="button"
+                  onClick={() => setShowRunAnalysisPanel((v) => !v)}
+                  className="px-3.5 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  {showRunAnalysisPanel ? 'Tutup Form Analisis' : 'Buat Analisis Baru'}
+                  {showRunAnalysisPanel ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                </button>
+              ) : (
+                <span className="text-xs text-slate-500">Mode baca histori analisis AI</span>
+              )}
+            </div>
 
+            {canRunAi && showRunAnalysisPanel && (
+              <form onSubmit={handleRunAi} className="p-5 border-t border-slate-200 space-y-3 bg-white">
                 {aiConfig?.provider === 'GEMINI' && !aiConfig?.geminiConfigured && (
                   <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-800">
-                    Kunci Gemini server belum terdeteksi. Hubungi Superadmin atau gunakan provider OpenAI di Pengaturan AI.
+                    Kunci Gemini server belum terdeteksi. Hubungi Superadmin atau gunakan provider OpenAI di Pengaturan Provider AI.
                   </div>
                 )}
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Fokus Analisis</label>
-                  <select
-                    value={analysisType}
-                    onChange={(e) => setAnalysisType(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                  >
-                    {ANALYSIS_PRESETS.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                  <div className="md:col-span-5">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Fokus Analisis</label>
+                    <select
+                      value={analysisType}
+                      onChange={(e) => setAnalysisType(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                    >
+                      {ANALYSIS_PRESETS.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Periode Bulan</label>
+                    <input
+                      type="month"
+                      value={analysisPeriod}
+                      onChange={(e) => setAnalysisPeriod(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                    />
+                  </div>
+                  <div className="md:col-span-4 flex items-end">
+                    <button
+                      type="submit"
+                      disabled={aiRunning || !aiConfig?.enabled}
+                      className="w-full py-2 px-4 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800 disabled:opacity-40 flex items-center justify-center gap-1.5"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      {aiRunning ? 'Menganalisis Data...' : 'Jalankan Analisis AI'}
+                    </button>
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Periode Bulan</label>
-                  <input
-                    type="month"
-                    value={analysisPeriod}
-                    onChange={(e) => setAnalysisPeriod(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
-                  />
-                </div>
+
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Pertanyaan Tambahan (Opsional)</label>
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={customQuestion}
                     onChange={(e) => setCustomQuestion(e.target.value)}
                     placeholder="Contoh: Metode pembayaran mana yang paling hemat biaya merchant bulan ini?"
                     className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
                   />
                 </div>
-                <button
-                  type="submit"
-                  disabled={aiRunning || !aiConfig?.enabled}
-                  className="w-full py-2.5 bg-slate-900 text-white text-xs font-medium rounded-lg hover:bg-slate-800 disabled:opacity-40 flex items-center justify-center gap-1.5"
-                >
-                  <Play className="w-3.5 h-3.5" />
-                  {aiRunning ? 'Menganalisis Data...' : 'Jalankan Analisis AI'}
-                </button>
               </form>
-            ) : (
-              <div className="bg-white border border-slate-200 rounded-xl p-5 text-xs text-slate-500">
-                Akun Anda hanya memiliki akses membaca histori hasil analisis AI.
-              </div>
             )}
           </div>
 
-          <div className="lg:col-span-8 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          {/* Full-width Histori Hasil Analisis Keuangan AI */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-sm font-semibold text-slate-900">
                 Histori Hasil Analisis Keuangan AI ({filteredAiAnalyses.length})
@@ -1022,9 +1095,9 @@ export default function AiAndAdminView({
             </div>
 
             {pagedAiAnalyses.length === 0 ? (
-              <div className="py-12 text-center text-xs text-slate-400">
+              <div className="py-10 text-center text-xs text-slate-400">
                 {aiAnalyses.length === 0
-                  ? 'Belum ada analisis AI dijalankan. Pilih fokus analisis di sebelah kiri untuk memulai.'
+                  ? 'Belum ada analisis AI dijalankan. Klik "Buat Analisis Baru" di atas untuk memulai.'
                   : 'Tidak ada histori analisis yang cocok dengan pencarian.'}
               </div>
             ) : (
@@ -1121,20 +1194,225 @@ export default function AiAndAdminView({
         </div>
       )}
 
+      {/* ==================== LOG INPUT TRANSAKSI VIA AI & BOT TELEGRAM ==================== */}
+      {subTab === 'ai' && (canViewAi || canUseAiEntry) && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-indigo-600" />
+                Log Input Transaksi via AI &amp; Bot Telegram ({filteredAiEntryLogs.length})
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Riwayat seluruh transaksi pemasukan, pengeluaran &amp; pembayaran pelanggan yang dicatat lewat AI Web atau Bot Telegram. Klik <strong>View Jurnal</strong> untuk langsung membuka jurnalnya.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={aiLogSourceFilter}
+                onChange={(e) => {
+                  setAiLogSourceFilter(e.target.value as 'ALL' | 'WEB_AI' | 'TELEGRAM');
+                  setAiLogPage(1);
+                }}
+                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-700"
+              >
+                <option value="ALL">Semua Sumber</option>
+                <option value="WEB_AI">Input AI Web</option>
+                <option value="TELEGRAM">Bot Telegram</option>
+              </select>
+              <div className="relative w-56">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={aiLogSearch}
+                  onChange={(e) => {
+                    setAiLogSearch(e.target.value);
+                    setAiLogPage(1);
+                  }}
+                  placeholder="Cari keterangan, ref, jurnal..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleRefreshTelegramLogs}
+                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 text-left">
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Waktu</th>
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Sumber</th>
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Jenis</th>
+                  <th className="py-2.5 px-3 font-semibold min-w-[260px]">Input &amp; Keterangan</th>
+                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Nominal</th>
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Referensi &amp; Jurnal</th>
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Status</th>
+                  <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {pagedAiEntryLogs.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="py-10 text-center text-xs text-slate-400">
+                      Belum ada riwayat transaksi yang diinput via AI Web maupun Bot Telegram.
+                    </td>
+                  </tr>
+                ) : (
+                  pagedAiEntryLogs.map((log) => {
+                    const effectiveStatus =
+                      log.entry_type === 'PEMBAYARAN_PELANGGAN' && log.manual_verification_status
+                        ? log.manual_verification_status
+                        : log.status;
+                    return (
+                      <tr key={log.id} className="hover:bg-slate-50/80">
+                        <td className="py-2.5 px-3 tabular-nums text-slate-500 whitespace-nowrap align-top">
+                          <div>{formatDateTimeID(log.created_at)}</div>
+                          <div className="text-[11px] text-slate-400">Tgl Tx: {log.tx_date || '-'}</div>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap align-top">
+                          {log.source_channel === 'TELEGRAM' ? (
+                            <div>
+                              <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 font-semibold text-[11px]">
+                                Bot Telegram
+                              </span>
+                              <div className="text-[11px] text-slate-500 mt-1">
+                                {log.telegram_username ? `@${log.telegram_username}` : log.telegram_chat_id || '-'}
+                                {log.topic_label ? ` · ${log.topic_label}` : ''}
+                              </div>
+                            </div>
+                          ) : (
+                            <div>
+                              <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold text-[11px]">
+                                Input AI Web
+                              </span>
+                              <div className="text-[11px] text-slate-500 mt-1">
+                                oleh {log.actor_username || '-'}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap align-top">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                              log.entry_type === 'PENGELUARAN'
+                                ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                : log.entry_type === 'PEMASUKAN_UMUM'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-sky-50 text-sky-700 border border-sky-200'
+                            }`}
+                          >
+                            {log.entry_type === 'PENGELUARAN'
+                              ? 'Pengeluaran'
+                              : log.entry_type === 'PEMASUKAN_UMUM'
+                              ? 'Pemasukan Umum'
+                              : 'Bayar Tagihan'}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-slate-800 align-top">
+                          <div className="font-medium text-slate-900">{log.description}</div>
+                          {log.input_summary && (
+                            <div className="text-[11px] text-slate-500 mt-0.5 whitespace-normal break-words">
+                              Prompt: “{log.input_summary}”
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap align-top">
+                          {formatRp(log.amount)}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[11px] whitespace-nowrap align-top">
+                          <div className="text-slate-700">{log.ref_number || '-'}</div>
+                          {log.journal_number && (
+                            <div className="text-indigo-700 font-semibold mt-0.5">{log.journal_number}</div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap align-top">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                              effectiveStatus === 'TERJURNAL' || effectiveStatus === 'TERVERIFIKASI'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : effectiveStatus === 'MENUNGGU_VERIFIKASI'
+                                ? 'bg-amber-50 text-amber-800'
+                                : 'bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {effectiveStatus}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap align-top">
+                          {log.journal_number && onNavigate ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate('accounting', {
+                                  subTab: 'journals',
+                                  search: log.journal_number,
+                                })
+                              }
+                              className="px-2.5 py-1 text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md hover:bg-indigo-100 inline-flex items-center gap-1"
+                            >
+                              <Eye className="w-3 h-3" />
+                              View Jurnal
+                            </button>
+                          ) : log.entry_type === 'PEMBAYARAN_PELANGGAN' &&
+                            log.ref_number &&
+                            effectiveStatus !== 'DITOLAK' &&
+                            onNavigate ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onNavigate('manual-payments', {
+                                  search: log.ref_number,
+                                })
+                              }
+                              className="px-2.5 py-1 text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded-md hover:bg-amber-100 inline-flex items-center gap-1"
+                            >
+                              <Eye className="w-3 h-3" />
+                              View Antrian
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">-</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <PaginationBar
+            total={filteredAiEntryLogs.length}
+            page={aiLogPage}
+            pageSize={aiLogPageSize}
+            onPageChange={setAiLogPage}
+            onPageSizeChange={setAiLogPageSize}
+          />
+        </div>
+      )}
+
       {/* ==================== BOT TELEGRAM INPUT PEMASUKAN & PENGELUARAN ==================== */}
       {subTab === 'ai' && canManageAi && (
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-5">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                 <Send className="w-4 h-4 text-sky-600" />
-                Bot Telegram Pembukuan (Input Pemasukan & Pengeluaran)
+                Bot Telegram Pembukuan (Input Pemasukan &amp; Pengeluaran)
               </h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Catat pemasukan & pengeluaran cukup lewat chat teks atau foto nota di Telegram. Bot mengirim pratinjau + tombol konfirmasi sebelum menulis jurnal.
+                Pantau seluruh aktivitas bot di bawah ini. Pengaturan token, whitelist ID &amp; topic disembunyikan agar tampilan tetap ringkas.
               </p>
             </div>
-            <div className="flex items-center gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <span
                 className={`px-2.5 py-1 rounded-md font-medium ${
                   tgConfig?.pollingRunning
@@ -1146,6 +1424,16 @@ export default function AiAndAdminView({
                   ? `Bot Aktif${tgConfig?.botUsername ? ` (@${tgConfig.botUsername})` : ''}`
                   : 'Bot Nonaktif'}
               </span>
+              {tgConfig?.incomeTopicId && (
+                <span className="px-2 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[11px]">
+                  Pemasukan: #{tgConfig.incomeTopicId}
+                </span>
+              )}
+              {tgConfig?.expenseTopicId && (
+                <span className="px-2 py-1 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[11px]">
+                  Pengeluaran: #{tgConfig.expenseTopicId}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={handleRefreshTelegramLogs}
@@ -1153,6 +1441,19 @@ export default function AiAndAdminView({
               >
                 <RefreshCw className="w-3 h-3" />
                 Refresh
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTelegramSettings((v) => !v)}
+                className={`px-3 py-1 text-xs font-medium rounded-lg border inline-flex items-center gap-1.5 ${
+                  showTelegramSettings
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <Settings2 className="w-3.5 h-3.5" />
+                {showTelegramSettings ? 'Tutup Pengaturan Telegram' : 'Pengaturan Telegram'}
+                {showTelegramSettings ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
               </button>
             </div>
           </div>
@@ -1163,260 +1464,293 @@ export default function AiAndAdminView({
             </div>
           )}
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            <form onSubmit={handleSaveTelegramConfig} className="lg:col-span-5 space-y-3">
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={tgEnabled}
-                  onChange={(e) => setTgEnabled(e.target.checked)}
-                />
-                <span>Aktifkan Bot Telegram (Long Polling Otomatis)</span>
-              </label>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Bot Token (@BotFather){' '}
-                  {tgConfig?.hasToken ? (
-                    <span className="font-mono text-emerald-700 font-normal">
-                      ({tgConfig.maskedToken} · {tgConfig.tokenSource})
-                    </span>
-                  ) : null}
+          {/* Collapsible Telegram Settings Form */}
+          {showTelegramSettings && (
+            <form
+              onSubmit={handleSaveTelegramConfig}
+              className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-3"
+            >
+              <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                <div className="text-xs font-semibold text-slate-800">Konfigurasi Bot Telegram &amp; Topic Grup</div>
+                <label className="flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={tgEnabled}
+                    onChange={(e) => setTgEnabled(e.target.checked)}
+                  />
+                  <span>Aktifkan Bot Telegram (Long Polling Otomatis)</span>
                 </label>
-                <input
-                  type="password"
-                  value={tgBotTokenInput}
-                  onChange={(e) => setTgBotTokenInput(e.target.value)}
-                  placeholder="123456789:ABCdef... (kosongkan jika tidak diubah)"
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
-                />
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Chat ID / User ID Telegram Diizinkan (pisahkan koma)
-                </label>
-                <input
-                  type="text"
-                  value={tgAllowedIdsInput}
-                  onChange={(e) => setTgAllowedIdsInput(e.target.value)}
-                  placeholder="Contoh: 123456789, -100987654321"
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
-                />
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Kirim <code className="px-1 bg-slate-100 rounded">/start</code> atau{' '}
-                  <code className="px-1 bg-slate-100 rounded">/myid</code> ke bot Anda untuk mengetahui Chat ID lalu izinkan.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Akun Pencatat Default (Audit & Izin Bot)
-                </label>
-                <select
-                  value={tgActorUserId}
-                  onChange={(e) => setTgActorUserId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                >
-                  <option value="">Otomatis (Superadmin Pertama Aktif)</option>
-                  {tgActorUsers.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.full_name} (@{u.username} · {u.role})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="pt-2 border-t border-slate-100 space-y-2.5">
-                <div className="text-xs font-semibold text-slate-800">
-                  Pemisahan Topic Grup Forum Telegram
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-medium text-emerald-800 mb-1">
-                      Thread ID Topic Pemasukan (<code className="px-1 bg-emerald-50 rounded">bot_pemasukan</code>)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={tgIncomeTopicId}
-                      onChange={(e) => setTgIncomeTopicId(e.target.value)}
-                      placeholder="Otomatis via /set_pemasukan"
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-medium text-rose-800 mb-1">
-                      Thread ID Topic Pengeluaran (<code className="px-1 bg-rose-50 rounded">bot_pengeluaran</code>)
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={tgExpenseTopicId}
-                      onChange={(e) => setTgExpenseTopicId(e.target.value)}
-                      placeholder="Otomatis via /set_pengeluaran"
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
-                    />
-                  </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Bot Token (@BotFather){' '}
+                    {tgConfig?.hasToken ? (
+                      <span className="font-mono text-emerald-700 font-normal">
+                        ({tgConfig.maskedToken} · {tgConfig.tokenSource})
+                      </span>
+                    ) : null}
+                  </label>
+                  <input
+                    type="password"
+                    value={tgBotTokenInput}
+                    onChange={(e) => setTgBotTokenInput(e.target.value)}
+                    placeholder="123456789:ABCdef... (kosongkan jika tetap)"
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono bg-white"
+                  />
                 </div>
 
-                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Chat ID / User ID Diizinkan (pisahkan koma)
+                  </label>
+                  <input
+                    type="text"
+                    value={tgAllowedIdsInput}
+                    onChange={(e) => setTgAllowedIdsInput(e.target.value)}
+                    placeholder="Contoh: 123456789, -100987654321"
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono bg-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Akun Pencatat Default (Audit &amp; Izin Bot)
+                  </label>
+                  <select
+                    value={tgActorUserId}
+                    onChange={(e) => setTgActorUserId(e.target.value)}
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                  >
+                    <option value="">Otomatis (Superadmin Pertama Aktif)</option>
+                    {tgActorUsers.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.full_name} (@{u.username} · {u.role})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-200 grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-[11px] font-medium text-emerald-800 mb-1">
+                    Thread ID Topic Pemasukan (<code className="px-1 bg-emerald-50 rounded">bot_pemasukan</code>)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={tgIncomeTopicId}
+                    onChange={(e) => setTgIncomeTopicId(e.target.value)}
+                    placeholder="Otomatis via /set_pemasukan"
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-rose-800 mb-1">
+                    Thread ID Topic Pengeluaran (<code className="px-1 bg-rose-50 rounded">bot_pengeluaran</code>)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={tgExpenseTopicId}
+                    onChange={(e) => setTgExpenseTopicId(e.target.value)}
+                    placeholder="Otomatis via /set_pengeluaran"
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono bg-white"
+                  />
+                </div>
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pb-2">
                   <input
                     type="checkbox"
                     checked={tgTopicStrict}
                     onChange={(e) => setTgTopicStrict(e.target.checked)}
-                    className="mt-0.5"
                   />
                   <span>Abaikan pesan grup di luar 2 topic di atas (Mode Topic Ketat)</span>
                 </label>
-
-                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-1">
-                  <div>
-                    <strong>Cara setup Grup Topic:</strong> Buat Grup Telegram dengan mode <strong>Topics</strong> aktif lalu buat 2 topic bernama{' '}
-                    <code className="px-1 bg-white border border-slate-200 rounded">bot_pemasukan</code> dan{' '}
-                    <code className="px-1 bg-white border border-slate-200 rounded">bot_pengeluaran</code>.
-                  </div>
-                  <div>
-                    Jadikan bot sebagai <strong>Admin grup</strong> (atau matikan Privacy Mode via{' '}
-                    <code className="px-1 bg-white border border-slate-200 rounded">/setprivacy</code> → Disable di @BotFather) agar bot bisa membaca teks &amp; foto nota, lalu kirim{' '}
-                    <code className="px-1 bg-white border border-slate-200 rounded">/set_pemasukan</code> di topic pemasukan dan{' '}
-                    <code className="px-1 bg-white border border-slate-200 rounded">/set_pengeluaran</code> di topic pengeluaran.
-                  </div>
-                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={tgTesting}
-                  onClick={handleTestTelegram}
-                  className="px-3 py-2 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
-                >
-                  {tgTesting ? 'Menguji...' : 'Uji Koneksi Bot'}
-                </button>
-                <button
-                  type="submit"
-                  disabled={tgSaving}
-                  className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
-                >
-                  {tgSaving ? 'Menyimpan...' : 'Simpan Pengaturan Telegram'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-[11px] text-slate-500">
+                  Kirim <code className="px-1 bg-white border border-slate-200 rounded">/start</code> /{' '}
+                  <code className="px-1 bg-white border border-slate-200 rounded">/myid</code> untuk lihat ID, atau{' '}
+                  <code className="px-1 bg-white border border-slate-200 rounded">/set_pemasukan</code> &amp;{' '}
+                  <code className="px-1 bg-white border border-slate-200 rounded">/set_pengeluaran</code> di masing-masing topic.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={tgTesting}
+                    onClick={handleTestTelegram}
+                    className="px-3 py-2 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    {tgTesting ? 'Menguji...' : 'Uji Koneksi Bot'}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={tgSaving}
+                    className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {tgSaving ? 'Menyimpan...' : 'Simpan Pengaturan Telegram'}
+                  </button>
+                </div>
               </div>
             </form>
+          )}
 
-            <div className="lg:col-span-7 space-y-3">
-              {tgPendingChats.length > 0 && (
-                <div className="border border-amber-200 bg-amber-50/70 rounded-xl p-3 space-y-2">
-                  <div className="text-xs font-semibold text-amber-900">
-                    Chat ID Terbaru yang Mencoba Menghubungi Bot (Belum Diizinkan)
+          {tgPendingChats.length > 0 && (
+            <div className="border border-amber-200 bg-amber-50/70 rounded-xl p-3 space-y-2">
+              <div className="text-xs font-semibold text-amber-900">
+                Chat ID Terbaru yang Mencoba Menghubungi Bot (Belum Diizinkan)
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {tgPendingChats.map((c) => (
+                  <div
+                    key={c.chat_id}
+                    className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-3 py-1.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono font-semibold text-slate-900">{c.chat_id}</span>{' '}
+                      {c.telegram_username && (
+                        <span className="text-slate-600">(@{c.telegram_username})</span>
+                      )}
+                      <span className="text-[11px] text-slate-400 ml-2">
+                        {formatDateTimeID(c.last_seen)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleAllowTelegramChat(String(c.chat_id))}
+                      className="px-2.5 py-1 text-[11px] font-medium bg-emerald-700 text-white rounded-md hover:bg-emerald-800 whitespace-nowrap shrink-0"
+                    >
+                      + Izinkan
+                    </button>
                   </div>
-                  <div className="space-y-1.5">
-                    {tgPendingChats.map((c) => (
-                      <div
-                        key={c.chat_id}
-                        className="flex items-center justify-between gap-2 bg-white border border-amber-200 rounded-lg px-3 py-1.5 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-mono font-semibold text-slate-900">{c.chat_id}</span>{' '}
-                          {c.telegram_username && (
-                            <span className="text-slate-600">(@{c.telegram_username})</span>
-                          )}
-                          <span className="text-[11px] text-slate-400 ml-2">
-                            {formatDateTimeID(c.last_seen)}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => handleAllowTelegramChat(String(c.chat_id))}
-                          className="px-2.5 py-1 text-[11px] font-medium bg-emerald-700 text-white rounded-md hover:bg-emerald-800 whitespace-nowrap shrink-0"
-                        >
-                          + Izinkan
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+                ))}
+              </div>
+            </div>
+          )}
 
-              <div>
-                <div className="text-xs font-semibold text-slate-800 mb-2">
-                  Log Aktivitas Bot Telegram ({tgLogs.length})
-                </div>
-                <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-64">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 text-left">
-                        <th className="py-2 px-3 font-medium whitespace-nowrap">Waktu</th>
-                        <th className="py-2 px-3 font-medium whitespace-nowrap">Chat / User</th>
-                        <th className="py-2 px-3 font-medium whitespace-nowrap">Topic</th>
-                        <th className="py-2 px-3 font-medium whitespace-nowrap">Aksi</th>
-                        <th className="py-2 px-3 font-medium">Pesan & Detail</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {tgLogs.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="py-6 text-center text-slate-400">
-                            Belum ada aktivitas pesan bot Telegram.
+          {/* Full-width Expanded Log Aktivitas Bot Telegram */}
+          <div>
+            <div className="text-xs font-semibold text-slate-800 mb-2">
+              Log Aktivitas Bot Telegram ({tgLogs.length})
+            </div>
+            <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-[460px] overflow-y-auto">
+              <table className="w-full text-xs">
+                <thead className="sticky top-0 z-10">
+                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 text-left">
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Waktu</th>
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap min-w-[160px]">Chat / User</th>
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap min-w-[130px]">Topic</th>
+                    <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Aksi</th>
+                    <th className="py-2.5 px-3 font-semibold min-w-[320px]">Pesan &amp; Detail</th>
+                    <th className="py-2.5 px-3 font-semibold text-right whitespace-nowrap">Jurnal / View</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {tgLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-400">
+                        Belum ada aktivitas pesan bot Telegram.
+                      </td>
+                    </tr>
+                  ) : (
+                    tgLogs.map((log) => {
+                      const manMatch = String(log.detail || '').match(/\bMAN-\d{6,}-\d+\b/i);
+                      return (
+                        <tr key={log.id} className="hover:bg-slate-50/80">
+                          <td className="py-2.5 px-3 tabular-nums text-slate-500 whitespace-nowrap align-top">
+                            {formatDateTimeID(log.created_at)}
                           </td>
-                        </tr>
-                      ) : (
-                        tgLogs.slice(0, 30).map((log) => (
-                          <tr key={log.id} className="hover:bg-slate-50">
-                            <td className="py-2 px-3 tabular-nums text-slate-500 whitespace-nowrap">
-                              {formatDateTimeID(log.created_at)}
-                            </td>
-                            <td className="py-2 px-3 whitespace-nowrap">
-                              <div className="font-mono text-slate-800">{log.chat_id}</div>
-                              {log.telegram_username && (
-                                <div className="text-[11px] text-slate-500">@{log.telegram_username}</div>
-                              )}
-                            </td>
-                            <td className="py-2 px-3 whitespace-nowrap">
-                              {log.topic_label ? (
-                                <span
-                                  className={`px-2 py-0.5 rounded text-[11px] font-medium font-mono ${
-                                    log.topic_label === 'bot_pemasukan'
-                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                      : log.topic_label === 'bot_pengeluaran'
-                                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                      : 'bg-slate-100 text-slate-700'
-                                  }`}
-                                >
-                                  {log.topic_label}
-                                </span>
-                              ) : log.topic_thread_id ? (
-                                <span className="font-mono text-[11px] text-slate-500">
-                                  #{log.topic_thread_id}
-                                </span>
-                              ) : (
-                                <span className="text-[11px] text-slate-400">-</span>
-                              )}
-                            </td>
-                            <td className="py-2 px-3 whitespace-nowrap">
+                          <td className="py-2.5 px-3 whitespace-nowrap align-top">
+                            <div className="font-mono text-slate-800">{log.chat_id}</div>
+                            {log.telegram_username && (
+                              <div className="text-[11px] text-slate-500">@{log.telegram_username}</div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap align-top">
+                            {log.topic_label ? (
                               <span
-                                className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-                                  log.status === 'OK'
-                                    ? 'bg-emerald-50 text-emerald-700'
-                                    : log.status === 'BLOCKED'
-                                    ? 'bg-amber-50 text-amber-800'
-                                    : 'bg-rose-50 text-rose-700'
+                                className={`px-2 py-0.5 rounded text-[11px] font-medium font-mono ${
+                                  log.topic_label === 'bot_pemasukan'
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : log.topic_label === 'bot_pengeluaran'
+                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    : 'bg-slate-100 text-slate-700'
                                 }`}
                               >
-                                {log.action_taken}
+                                {log.topic_label}
                               </span>
-                            </td>
-                            <td className="py-2 px-3 text-slate-700">
-                              <div className="truncate max-w-xs">{log.message_text || '-'}</div>
-                              {log.detail && <div className="text-[11px] text-slate-500">{log.detail}</div>}
-                            </td>
-                          </tr>
-                        ))
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+                            ) : log.topic_thread_id ? (
+                              <span className="font-mono text-[11px] text-slate-500">
+                                #{log.topic_thread_id}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">-</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap align-top">
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                                log.status === 'OK'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : log.status === 'BLOCKED'
+                                  ? 'bg-amber-50 text-amber-800'
+                                  : 'bg-rose-50 text-rose-700'
+                              }`}
+                            >
+                              {log.action_taken}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-700 align-top">
+                            <div className="whitespace-normal break-words leading-relaxed font-medium text-slate-800">
+                              {log.message_text || '-'}
+                            </div>
+                            {log.detail && (
+                              <div className="text-[11px] text-slate-500 whitespace-normal break-words mt-0.5">
+                                {log.detail}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right whitespace-nowrap align-top">
+                            {log.journal_number && onNavigate ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNavigate('accounting', {
+                                    subTab: 'journals',
+                                    search: log.journal_number,
+                                  })
+                                }
+                                className="px-2.5 py-1 text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md hover:bg-indigo-100 inline-flex items-center gap-1"
+                              >
+                                <Eye className="w-3 h-3" />
+                                View Jurnal
+                              </button>
+                            ) : manMatch && onNavigate ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNavigate('manual-payments', {
+                                    search: manMatch[0],
+                                  })
+                                }
+                                className="px-2.5 py-1 text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded-md hover:bg-amber-100 inline-flex items-center gap-1"
+                              >
+                                <Eye className="w-3 h-3" />
+                                View Antrian
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">-</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

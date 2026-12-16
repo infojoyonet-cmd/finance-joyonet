@@ -3260,6 +3260,7 @@ coreRouter.post(
           db.prepare(
             `UPDATE manual_payments SET verification_status = 'DITOLAK', verified_by = ?, verified_at = datetime('now'), notes = COALESCE(?, notes), updated_at = datetime('now') WHERE id = ?`,
           ).run(req.user!.id, notes ? `${mp.notes} | Ditolak: ${notes}` : null, id);
+          db.prepare(`UPDATE ai_entry_logs SET status = 'DITOLAK' WHERE ref_number = ?`).run(mp.payment_number);
           logAudit(db, {
             userId: req.user!.id,
             username: req.user!.username,
@@ -3363,17 +3364,44 @@ coreRouter.post(
           });
         }
 
+        const aiLogRow = db
+          .prepare(
+            `SELECT source_channel, telegram_username, topic_label
+             FROM ai_entry_logs WHERE ref_number = ? ORDER BY id DESC LIMIT 1`,
+          )
+          .get(mp.payment_number) as
+          | { source_channel?: string; telegram_username?: string; topic_label?: string }
+          | undefined;
+        const mpSourceChannel = aiLogRow?.source_channel || '';
+        const mpSourceMeta =
+          mpSourceChannel === 'TELEGRAM'
+            ? `${aiLogRow?.telegram_username ? `@${aiLogRow.telegram_username} ` : ''}${aiLogRow?.topic_label ? `(${aiLogRow.topic_label})` : 'Bot Telegram'}`.trim()
+            : mpSourceChannel === 'WEB_AI'
+            ? 'Input AI Web'
+            : '';
+
         const journalId = createJournal(db, {
           journalDate: mp.payment_date,
           referenceType: 'MANUAL_PAYMENT',
           referenceId: mp.id,
           referenceCode: mp.payment_number,
           description: `Verifikasi pembayaran manual ${mp.payment_number} via ${pm.name}`,
+          sourceChannel: mpSourceChannel,
+          sourceMeta: mpSourceMeta,
           createdBy: mp.received_by_user_id,
           approvedBy: req.user!.id,
           prefix: 'MAN',
           lines,
         });
+
+        const jRow = db.prepare(`SELECT journal_number FROM journals WHERE id = ?`).get(journalId) as
+          | { journal_number?: string }
+          | undefined;
+        const jNumber = String(jRow?.journal_number || '');
+
+        db.prepare(
+          `UPDATE ai_entry_logs SET journal_id = ?, journal_number = ?, status = 'TERVERIFIKASI' WHERE ref_number = ?`,
+        ).run(journalId, jNumber, mp.payment_number);
 
         db.prepare(
           `UPDATE manual_payments SET verification_status = 'TERVERIFIKASI', verified_by = ?, verified_at = datetime('now'), journal_id = ?, updated_at = datetime('now') WHERE id = ?`,
@@ -4107,7 +4135,7 @@ coreRouter.post('/fixed-assets/depreciate', requireAuth, requirePermission('mana
 // ==================== JOURNALS (DOUBLE-ENTRY) ====================
 coreRouter.get('/journals', requireAuth, (req, res) => {
   const db = getDb();
-  const { startDate, endDate, status, referenceType, search } = req.query as Record<string, string>;
+  const { startDate, endDate, status, referenceType, sourceChannel, search } = req.query as Record<string, string>;
   const clauses: string[] = [];
   const params: string[] = [];
   if (startDate) {
@@ -4121,6 +4149,16 @@ coreRouter.get('/journals', requireAuth, (req, res) => {
   if (status && status !== 'ALL') {
     clauses.push(`j.status = ?`);
     params.push(status);
+  }
+  if (sourceChannel && sourceChannel !== 'ALL') {
+    if (sourceChannel === 'SYSTEM') {
+      clauses.push(`COALESCE(j.source_channel, '') = ''`);
+    } else if (sourceChannel === 'AI_ALL') {
+      clauses.push(`j.source_channel IN ('WEB_AI', 'TELEGRAM')`);
+    } else {
+      clauses.push(`j.source_channel = ?`);
+      params.push(sourceChannel);
+    }
   }
   if (referenceType && referenceType !== 'ALL') {
     if (referenceType === 'INVOICE') {
@@ -4137,9 +4175,9 @@ coreRouter.get('/journals', requireAuth, (req, res) => {
   if (search) {
     const q = `%${search.trim().toLowerCase()}%`;
     clauses.push(
-      `(LOWER(j.journal_number) LIKE ? OR LOWER(j.description) LIKE ? OR LOWER(COALESCE(j.reference_code, '')) LIKE ?)`,
+      `(LOWER(j.journal_number) LIKE ? OR LOWER(j.description) LIKE ? OR LOWER(COALESCE(j.reference_code, '')) LIKE ? OR LOWER(COALESCE(j.source_channel, '')) LIKE ? OR LOWER(COALESCE(j.source_meta, '')) LIKE ?)`,
     );
-    params.push(q, q, q);
+    params.push(q, q, q, q, q);
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const journals = db

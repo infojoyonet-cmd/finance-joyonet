@@ -262,12 +262,14 @@ function logTelegramActivity(params: {
   actionTaken: string;
   status: 'OK' | 'BLOCKED' | 'ERROR';
   detail?: string;
+  journalId?: number | null;
+  journalNumber?: string;
 }) {
   try {
     const db = getDb();
     db.prepare(
-      `INSERT INTO telegram_bot_logs (chat_id, topic_thread_id, topic_label, telegram_user_id, telegram_username, message_text, action_taken, status, detail)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO telegram_bot_logs (chat_id, topic_thread_id, topic_label, telegram_user_id, telegram_username, message_text, action_taken, status, detail, journal_id, journal_number)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       params.chatId,
       params.topicThreadId || '',
@@ -278,6 +280,8 @@ function logTelegramActivity(params: {
       params.actionTaken,
       params.status,
       String(params.detail || '').slice(0, 1000),
+      params.journalId ?? null,
+      params.journalNumber || '',
     );
   } catch (err) {
     console.error('Failed to log telegram bot activity:', err);
@@ -1039,6 +1043,10 @@ async function handleCallbackQuery(token: string, cb: any) {
         actorPermissions: actor.permissions,
         sourceChannel: 'TELEGRAM',
         telegramMeta: `${username ? `@${username} ` : ''}chat:${chatId}${draft.topic_label ? ` (${draft.topic_label})` : ''}`,
+        inputSummary: draft.raw_text,
+        telegramChatId: chatId,
+        telegramUsername: username,
+        topicLabel: draft.topic_label || '',
       });
     } catch (commitErr) {
       db.prepare(`UPDATE telegram_pending_drafts SET status = 'PENDING', resolved_at = NULL WHERE id = ?`).run(draft.id);
@@ -1046,7 +1054,11 @@ async function handleCallbackQuery(token: string, cb: any) {
     }
 
     const summaryLines = committed.map((c) => {
-      const jPart = c.journal_id ? ` · Jurnal #${c.journal_id}` : ' · Menunggu Verifikasi';
+      const jPart = c.journal_number
+        ? ` · Jurnal ${c.journal_number}`
+        : c.journal_id
+        ? ` · Jurnal #${c.journal_id}`
+        : ' · Menunggu Verifikasi';
       return `• <code>${escapeHtml(c.ref_number)}</code> — <b>${formatRpSimple(c.amount)}</b> (${escapeHtml(c.description)}${escapeHtml(jPart)})`;
     });
 
@@ -1065,6 +1077,7 @@ async function handleCallbackQuery(token: string, cb: any) {
       text: `${committed.length} transaksi tersimpan!`,
     }).catch(() => {});
 
+    const firstWithJournal = committed.find((c) => c.journal_id || c.journal_number);
     logTelegramActivity({
       chatId,
       topicThreadId: draft.topic_thread_id || '',
@@ -1074,7 +1087,11 @@ async function handleCallbackQuery(token: string, cb: any) {
       messageText: draft.raw_text,
       actionTaken: 'COMMIT_TX',
       status: 'OK',
-      detail: committed.map((c) => `${c.ref_number} (${formatRpSimple(c.amount)})`).join('; '),
+      detail: committed
+        .map((c) => `${c.ref_number}${c.journal_number ? ` → ${c.journal_number}` : ''} (${formatRpSimple(c.amount)})`)
+        .join('; '),
+      journalId: firstWithJournal?.journal_id ?? null,
+      journalNumber: firstWithJournal?.journal_number || '',
     });
   } catch (err: any) {
     const errMsg = err?.message || 'Gagal menyimpan transaksi.';

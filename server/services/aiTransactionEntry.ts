@@ -52,6 +52,7 @@ export interface CommittedTransactionResult {
   id: number;
   ref_number: string;
   journal_id?: number;
+  journal_number?: string;
   amount: number;
   description: string;
   status: string;
@@ -592,6 +593,10 @@ export function commitParsedTransactions(params: {
   actorPermissions: Partial<RolePermissions> | Record<string, boolean>;
   sourceChannel: 'WEB_AI' | 'TELEGRAM' | 'MANUAL';
   telegramMeta?: string;
+  inputSummary?: string;
+  telegramChatId?: string;
+  telegramUsername?: string;
+  topicLabel?: string;
 }): CommittedTransactionResult[] {
   const db = getDb();
   const isSuper = params.actorRole === 'SUPERADMIN';
@@ -603,6 +608,39 @@ export function commitParsedTransactions(params: {
   if (!Array.isArray(params.items) || params.items.length === 0) {
     throw new Error('Tidak ada item transaksi untuk disimpan.');
   }
+
+  const actorRow = db.prepare(`SELECT full_name FROM users WHERE id = ?`).get(params.actorId) as
+    | { full_name?: string }
+    | undefined;
+  const actorDisplayName = String(actorRow?.full_name || params.actorUsername || '');
+  const journalSourceMeta =
+    params.sourceChannel === 'TELEGRAM'
+      ? params.telegramMeta || 'Bot Telegram'
+      : params.sourceChannel === 'WEB_AI'
+      ? 'Input AI Web'
+      : '';
+  const sourceLabelForDesc =
+    params.sourceChannel === 'TELEGRAM'
+      ? `Bot Telegram${params.topicLabel ? ` · ${params.topicLabel}` : ''}`
+      : params.sourceChannel === 'WEB_AI'
+      ? 'Input AI'
+      : '';
+
+  const insertAiEntryLogStmt = db.prepare(
+    `INSERT INTO ai_entry_logs (
+      source_channel, input_summary, entry_type, ref_number, journal_id, journal_number,
+      amount, description, status, telegram_chat_id, telegram_username, topic_label,
+      created_by, created_by_name
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+
+  const getJournalNumById = (jId?: number): string => {
+    if (!jId) return '';
+    const row = db.prepare(`SELECT journal_number FROM journals WHERE id = ?`).get(jId) as
+      | { journal_number?: string }
+      | undefined;
+    return String(row?.journal_number || '');
+  };
 
   const results: CommittedTransactionResult[] = [];
   const todayYmd = getJakartaTodayYmd();
@@ -660,7 +698,9 @@ export function commitParsedTransactions(params: {
           journalDate: txDate,
           referenceType: isFixedAsset ? 'ASSET_PURCHASE' : isUnpaidBill ? 'VENDOR_BILL' : 'EXPENSE',
           referenceCode: expNumber,
-          description: `${isFixedAsset ? 'Pembelian Aset Tetap' : isUnpaidBill ? 'Tagihan Vendor (Hutang)' : 'Pengeluaran'}: ${desc}${vendorName ? ` · ${vendorName}` : ''}`,
+          description: `${isFixedAsset ? 'Pembelian Aset Tetap' : isUnpaidBill ? 'Tagihan Vendor (Hutang)' : 'Pengeluaran'}${sourceLabelForDesc ? ` (${sourceLabelForDesc})` : ''}: ${desc}${vendorName ? ` · ${vendorName}` : ''}`,
+          sourceChannel: params.sourceChannel === 'MANUAL' ? '' : params.sourceChannel,
+          sourceMeta: journalSourceMeta,
           createdBy: params.actorId,
           approvedBy: params.actorId,
           prefix: isUnpaidBill ? 'AP' : 'EXP',
@@ -674,6 +714,7 @@ export function commitParsedTransactions(params: {
             },
           ],
         });
+        const journalNumber = getJournalNumById(journalId);
 
         const info = db
           .prepare(
@@ -726,11 +767,31 @@ export function commitParsedTransactions(params: {
           summary: `[${params.sourceChannel}${params.telegramMeta ? ` ${params.telegramMeta}` : ''}] Mencatat pengeluaran ${expNumber} Rp${amount.toLocaleString('id-ID')} (${desc})`,
         });
 
+        if (params.sourceChannel !== 'MANUAL') {
+          insertAiEntryLogStmt.run(
+            params.sourceChannel,
+            String(params.inputSummary || desc).slice(0, 500),
+            'PENGELUARAN',
+            expNumber,
+            journalId,
+            journalNumber,
+            amount,
+            `${desc}${vendorName ? ` · ${vendorName}` : ''}`,
+            paymentStatus,
+            params.telegramChatId || '',
+            params.telegramUsername || '',
+            params.topicLabel || '',
+            params.actorId,
+            actorDisplayName,
+          );
+        }
+
         results.push({
           entry_type: 'PENGELUARAN',
           id: expId,
           ref_number: expNumber,
           journal_id: journalId,
+          journal_number: journalNumber,
           amount,
           description: desc,
           status: paymentStatus,
@@ -760,7 +821,9 @@ export function commitParsedTransactions(params: {
           journalDate: txDate,
           referenceType: 'OTHER_INCOME',
           referenceCode: incNumber,
-          description: `Pemasukan (${params.sourceChannel}): ${desc}${payerName ? ` · ${payerName}` : ''}`,
+          description: `Pemasukan${sourceLabelForDesc ? ` (${sourceLabelForDesc})` : ''}: ${desc}${payerName ? ` · ${payerName}` : ''}`,
+          sourceChannel: params.sourceChannel === 'MANUAL' ? '' : params.sourceChannel,
+          sourceMeta: journalSourceMeta,
           createdBy: params.actorId,
           approvedBy: params.actorId,
           prefix: 'INC',
@@ -769,6 +832,7 @@ export function commitParsedTransactions(params: {
             { coaId: revCoaId, debit: 0, credit: amount, description: desc },
           ],
         });
+        const journalNumber = getJournalNumById(journalId);
 
         const info = db
           .prepare(
@@ -802,11 +866,31 @@ export function commitParsedTransactions(params: {
           summary: `[${params.sourceChannel}${params.telegramMeta ? ` ${params.telegramMeta}` : ''}] Mencatat pemasukan ${incNumber} Rp${amount.toLocaleString('id-ID')} (${desc})`,
         });
 
+        if (params.sourceChannel !== 'MANUAL') {
+          insertAiEntryLogStmt.run(
+            params.sourceChannel,
+            String(params.inputSummary || desc).slice(0, 500),
+            'PEMASUKAN_UMUM',
+            incNumber,
+            journalId,
+            journalNumber,
+            amount,
+            `${desc}${payerName ? ` · ${payerName}` : ''}`,
+            'TERCATAT',
+            params.telegramChatId || '',
+            params.telegramUsername || '',
+            params.topicLabel || '',
+            params.actorId,
+            actorDisplayName,
+          );
+        }
+
         results.push({
           entry_type: 'PEMASUKAN_UMUM',
           id: incId,
           ref_number: incNumber,
           journal_id: journalId,
+          journal_number: journalNumber,
           amount,
           description: desc,
           status: 'TERCATAT',
@@ -895,6 +979,25 @@ export function commitParsedTransactions(params: {
           entityId: mpId,
           summary: `[${params.sourceChannel}${params.telegramMeta ? ` ${params.telegramMeta}` : ''}] Mencatat pembayaran pelanggan ${cust.name} (${payNumber}) Rp${amount.toLocaleString('id-ID')}`,
         });
+
+        if (params.sourceChannel !== 'MANUAL') {
+          insertAiEntryLogStmt.run(
+            params.sourceChannel,
+            String(params.inputSummary || desc).slice(0, 500),
+            'PEMBAYARAN_PELANGGAN',
+            payNumber,
+            null,
+            '',
+            amount,
+            `Pembayaran ${cust.name} (${pm.name})`,
+            'MENUNGGU_VERIFIKASI',
+            params.telegramChatId || '',
+            params.telegramUsername || '',
+            params.topicLabel || '',
+            params.actorId,
+            actorDisplayName,
+          );
+        }
 
         results.push({
           entry_type: 'PEMBAYARAN_PELANGGAN',
