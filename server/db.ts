@@ -473,6 +473,7 @@ export function initializeSchema(database: Database.Database) {
 
   seedInitialReferenceData(database);
   migrateDeferredInvoiceRevenue(database);
+  migrateBrandNameToJoyonetLedger(database);
 }
 
 export function seedInitialReferenceData(database: Database.Database) {
@@ -643,7 +644,7 @@ export function seedInitialReferenceData(database: Database.Database) {
     [
       'appearance_config',
       JSON.stringify({
-        app_name: 'Perwira Ledger',
+        app_name: 'Joyonet Ledger',
         company_name: 'Perwira Media ISP',
         app_tagline: 'Sistem Keuangan & Akuntansi ISP',
         company_address: '',
@@ -678,6 +679,36 @@ export function seedInitialReferenceData(database: Database.Database) {
   `);
   for (const s of defaultSettings) {
     insertSetting.run(...s);
+  }
+}
+
+function migrateBrandNameToJoyonetLedger(database: Database.Database) {
+  const doneRow = database
+    .prepare(`SELECT value_plain FROM app_settings WHERE key = 'migration_brand_joyonet_ledger_v1'`)
+    .get() as { value_plain: string } | undefined;
+  if (doneRow?.value_plain === 'done') return;
+
+  try {
+    const row = database
+      .prepare(`SELECT value_plain FROM app_settings WHERE key = 'appearance_config'`)
+      .get() as { value_plain: string } | undefined;
+    if (row?.value_plain) {
+      const parsed = JSON.parse(row.value_plain);
+      if (parsed && typeof parsed === 'object' && (!parsed.app_name || parsed.app_name === 'Perwira Ledger')) {
+        parsed.app_name = 'Joyonet Ledger';
+        database
+          .prepare(`UPDATE app_settings SET value_plain = ?, updated_at = datetime('now') WHERE key = 'appearance_config'`)
+          .run(JSON.stringify(parsed));
+      }
+    }
+    database
+      .prepare(
+        `INSERT INTO app_settings (key, value_plain, is_secret) VALUES ('migration_brand_joyonet_ledger_v1', 'done', 0)
+         ON CONFLICT(key) DO UPDATE SET value_plain = 'done', updated_at = datetime('now')`,
+      )
+      .run();
+  } catch {
+    // ignore JSON parse issues
   }
 }
 

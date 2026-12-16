@@ -88,7 +88,7 @@ function getTripayTxEpochMs(t: {
 }
 
 export const DEFAULT_APPEARANCE_CONFIG = {
-  app_name: 'Perwira Ledger',
+  app_name: 'Joyonet Ledger',
   company_name: 'Perwira Media ISP',
   app_tagline: 'Sistem Keuangan & Akuntansi ISP',
   company_address: '',

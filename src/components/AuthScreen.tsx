@@ -81,7 +81,7 @@ export default function AuthScreen({ initialized, branding, sessionNotice, onAut
           )}
           <div>
             <h1 className="text-lg font-semibold text-slate-900 leading-tight">
-              {branding?.app_name || 'Perwira Ledger'}
+              {branding?.app_name || 'Joyonet Ledger'}
             </h1>
             <p className="text-xs text-slate-500">
               {branding?.app_tagline || 'Sistem Keuangan & Akuntansi ISP'} · {branding?.company_name || 'Perwira Media'}

@@ -580,7 +580,7 @@ async function handleIncomingMessage(token: string, message: any) {
         fromId !== chatId ? `User ID Anda: <code>${escapeHtml(fromId)}</code>` : '',
         threadId ? `Topic Thread ID: <code>${escapeHtml(threadId)}</code>` : '',
         '',
-        'Kirim Chat ID di atas ke Superadmin atau klik <b>+ Izinkan</b> pada panel Pengaturan Bot Telegram di web Perwira Ledger.',
+        'Kirim Chat ID di atas ke Superadmin atau klik <b>+ Izinkan</b> pada panel Pengaturan Bot Telegram di web Joyonet Ledger.',
       ]
         .filter(Boolean)
         .join('\n');
@@ -722,7 +722,7 @@ async function handleIncomingMessage(token: string, message: any) {
 
   if (lowerCmd === '/start' || lowerCmd === '/help') {
     const helpText = [
-      `<b>Asisten Pembukuan Perwira Ledger</b>`,
+      `<b>Asisten Pembukuan Joyonet Ledger</b>`,
       '',
       'Kirim pesan teks atau <b>foto nota/bukti transfer</b>, AI akan menganalisis lalu menampilkan tombol konfirmasi sebelum disimpan ke jurnal.',
       '',
@@ -1176,5 +1176,7 @@ export function restartTelegramBotPolling() {
   const runId = activeRunId;
   const controller = new AbortController();
   activeAbortController = controller;
+  pollingRunning = true;
+  lastPollError = '';
   void runTelegramPollingLoop(runId, token, controller.signal);
 }

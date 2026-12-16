@@ -292,7 +292,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const appTitle = appearance.app_name || 'Perwira Ledger';
+    const appTitle = appearance.app_name || 'Joyonet Ledger';
     const companyTitle = appearance.company_name || 'Perwira Media ISP';
     document.title = `${appTitle} — ${companyTitle}`;
   }, [appearance.app_name, appearance.company_name]);
@@ -617,7 +617,7 @@ export default function App() {
   if (bootLoading) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
-        Memuat {appearance.app_name || 'Perwira Ledger'}...
+        Memuat {appearance.app_name || 'Joyonet Ledger'}...
       </div>
     );
   }

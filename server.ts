@@ -42,7 +42,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Perwira Ledger server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Joyonet Ledger server listening on http://0.0.0.0:${PORT}`);
     rescheduleTripayPolling();
     restartTelegramBotPolling();
 

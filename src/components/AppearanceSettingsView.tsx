@@ -347,7 +347,7 @@ export default function AppearanceSettingsView({ appearance, onUpdated }: Appear
                   required
                   value={form.app_name}
                   onChange={(e) => setForm({ ...form, app_name: e.target.value })}
-                  placeholder="Perwira Ledger"
+                  placeholder="Joyonet Ledger"
                   className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
@@ -442,7 +442,7 @@ export default function AppearanceSettingsView({ appearance, onUpdated }: Appear
                         ISP
                       </div>
                     )}
-                    <span className="text-[10px] font-semibold truncate">{form.app_name || 'Perwira'}</span>
+                    <span className="text-[10px] font-semibold truncate">{form.app_name || 'Joyonet Ledger'}</span>
                   </div>
                   <div className="text-[9px] opacity-75 truncate">{form.company_name || 'Perusahaan'}</div>
                 </div>
