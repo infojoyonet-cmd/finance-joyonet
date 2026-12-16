@@ -6,6 +6,7 @@ import { getJakartaCurrentMonthYm, getJakartaTodayYmd, getTrialBalance, roundMon
 import {
   commitParsedTransactions,
   parseTransactionsWithAi,
+  type AiTopicMode,
   type ParsedTransactionDraft,
 } from './aiTransactionEntry.ts';
 
@@ -63,6 +64,9 @@ export function getTelegramConfig() {
   const { token, source } = getRawTelegramToken();
   const allowedChatIds = parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain);
   const rawActorId = Number(getSettingRow('telegram_actor_user_id').plain || 0);
+  const incomeTopicId = getSettingRow('telegram_income_topic_id').plain.trim();
+  const expenseTopicId = getSettingRow('telegram_expense_topic_id').plain.trim();
+  const topicStrict = getSettingRow('telegram_topic_strict').plain !== 'false';
 
   return {
     enabled,
@@ -71,6 +75,9 @@ export function getTelegramConfig() {
     maskedToken: token ? maskSecret(token) : '',
     allowedChatIds,
     actorUserId: rawActorId > 0 ? rawActorId : null,
+    incomeTopicId,
+    expenseTopicId,
+    topicStrict,
     pollingRunning,
     botUsername: cachedBotUsername,
     lastPollError,
@@ -85,6 +92,9 @@ export function saveTelegramConfig(
     clearToken?: boolean;
     allowedChatIds?: string | string[];
     actorUserId?: number | null;
+    incomeTopicId?: string;
+    expenseTopicId?: string;
+    topicStrict?: boolean;
   },
   actorId: number,
   actorUsername: string,
@@ -116,6 +126,26 @@ export function saveTelegramConfig(
       : String(params.allowedChatIds || '');
     const normalized = parseAllowedChatIds(rawStr);
     upsertPlainSetting('telegram_allowed_chat_ids', normalized.join(','), actorId);
+  }
+
+  if (params.incomeTopicId !== undefined) {
+    const cleanTopic = String(params.incomeTopicId || '').trim();
+    if (cleanTopic && !/^\d+$/.test(cleanTopic)) {
+      throw new Error('Thread ID Topic Pemasukan harus berupa angka positif.');
+    }
+    upsertPlainSetting('telegram_income_topic_id', cleanTopic, actorId);
+  }
+
+  if (params.expenseTopicId !== undefined) {
+    const cleanTopic = String(params.expenseTopicId || '').trim();
+    if (cleanTopic && !/^\d+$/.test(cleanTopic)) {
+      throw new Error('Thread ID Topic Pengeluaran harus berupa angka positif.');
+    }
+    upsertPlainSetting('telegram_expense_topic_id', cleanTopic, actorId);
+  }
+
+  if (typeof params.topicStrict === 'boolean') {
+    upsertPlainSetting('telegram_topic_strict', params.topicStrict ? 'true' : 'false', actorId);
   }
 
   if (params.actorUserId !== undefined) {
@@ -224,6 +254,8 @@ export async function testTelegramBotConnection(overrideToken?: string) {
 
 function logTelegramActivity(params: {
   chatId: string;
+  topicThreadId?: string;
+  topicLabel?: string;
   userId?: string;
   username?: string;
   messageText?: string;
@@ -234,10 +266,12 @@ function logTelegramActivity(params: {
   try {
     const db = getDb();
     db.prepare(
-      `INSERT INTO telegram_bot_logs (chat_id, telegram_user_id, telegram_username, message_text, action_taken, status, detail)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO telegram_bot_logs (chat_id, topic_thread_id, topic_label, telegram_user_id, telegram_username, message_text, action_taken, status, detail)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       params.chatId,
+      params.topicThreadId || '',
+      params.topicLabel || '',
       params.userId || '',
       params.username || '',
       String(params.messageText || '').slice(0, 500),
@@ -335,7 +369,12 @@ async function downloadTelegramPhoto(
   }
 }
 
-function buildPreviewMessage(items: ParsedTransactionDraft[], provider: string, model: string): string {
+function buildPreviewMessage(
+  items: ParsedTransactionDraft[],
+  provider: string,
+  model: string,
+  topicLabel?: string,
+): string {
   const db = getDb();
   const coaRows = db.prepare(`SELECT id, code, name FROM coa_accounts`).all() as Array<{
     id: number;
@@ -349,8 +388,15 @@ function buildPreviewMessage(items: ParsedTransactionDraft[], provider: string, 
   const catMap = new Map(catRows.map((c) => [c.id, c.name]));
   const pmMap = new Map(pmRows.map((p) => [p.id, p.name]));
 
+  const topicTag =
+    topicLabel === 'bot_pemasukan'
+      ? ' · Topic <b>bot_pemasukan</b> (Khusus Pemasukan)'
+      : topicLabel === 'bot_pengeluaran'
+      ? ' · Topic <b>bot_pengeluaran</b> (Khusus Pengeluaran)'
+      : '';
+
   const lines: string[] = [
-    `<b>Pratinjau Transaksi AI</b> (${escapeHtml(provider)} · ${escapeHtml(model)})`,
+    `<b>Pratinjau Transaksi AI</b> (${escapeHtml(provider)} · ${escapeHtml(model)})${topicTag}`,
     `Ditemukan <b>${items.length}</b> transaksi. Periksa lalu klik <b>Simpan &amp; Jurnal</b>:`,
     '',
   ];
@@ -494,10 +540,20 @@ function buildSummaryMessage(): string {
 async function handleIncomingMessage(token: string, message: any) {
   const chatId = String(message?.chat?.id ?? '');
   const chatType = String(message?.chat?.type || 'private');
+  const isGroup = chatType === 'group' || chatType === 'supergroup';
+  const threadIdNum = Number(message?.message_thread_id || 0);
+  const threadId = threadIdNum > 0 ? String(threadIdNum) : '';
+  const threadProps = threadIdNum > 0 && (message?.is_topic_message || threadIdNum > 1) ? { message_thread_id: threadIdNum } : {};
   const fromId = String(message?.from?.id ?? chatId);
   const username = String(message?.from?.username || message?.from?.first_name || '');
   const rawText = String(message?.text || message?.caption || '').trim();
   const photos = Array.isArray(message?.photo) ? message.photo : [];
+  const detectedTopicName = String(
+    message?.forum_topic_created?.name ||
+      message?.forum_topic_edited?.name ||
+      message?.reply_to_message?.forum_topic_created?.name ||
+      '',
+  ).trim();
 
   if (!chatId) return;
 
@@ -507,6 +563,8 @@ async function handleIncomingMessage(token: string, message: any) {
   if (!isAuthorized) {
     logTelegramActivity({
       chatId,
+      topicThreadId: threadId,
+      topicLabel: detectedTopicName,
       userId: fromId,
       username,
       messageText: rawText || (photos.length > 0 ? '[Foto Nota/Transfer]' : ''),
@@ -518,15 +576,17 @@ async function handleIncomingMessage(token: string, message: any) {
     if (chatType === 'private' || rawText.startsWith('/')) {
       const reply = [
         `<b>Akses Bot Belum Diizinkan</b>`,
-        `Chat ID Anda: <code>${escapeHtml(chatId)}</code>`,
+        `Chat ID ini: <code>${escapeHtml(chatId)}</code>`,
         fromId !== chatId ? `User ID Anda: <code>${escapeHtml(fromId)}</code>` : '',
+        threadId ? `Topic Thread ID: <code>${escapeHtml(threadId)}</code>` : '',
         '',
-        'Kirim ID di atas ke Superadmin atau klik <b>+ Izinkan</b> pada panel Pengaturan Bot Telegram di web Perwira Ledger.',
+        'Kirim Chat ID di atas ke Superadmin atau klik <b>+ Izinkan</b> pada panel Pengaturan Bot Telegram di web Perwira Ledger.',
       ]
         .filter(Boolean)
         .join('\n');
       await callTelegramApi(token, 'sendMessage', {
         chat_id: chatId,
+        ...threadProps,
         text: reply,
         parse_mode: 'HTML',
       }).catch(() => {});
@@ -534,34 +594,179 @@ async function handleIncomingMessage(token: string, message: any) {
     return;
   }
 
-  const lowerCmd = rawText.split(/\s+/)[0]?.toLowerCase() || '';
+  // Auto-bind forum topic IDs when topic name matches bot_pemasukan / bot_pengeluaran
+  if (isGroup && threadId && detectedTopicName) {
+    const normTopic = detectedTopicName.toLowerCase().replace(/\s+/g, '_');
+    const curIncome = getSettingRow('telegram_income_topic_id').plain.trim();
+    const curExpense = getSettingRow('telegram_expense_topic_id').plain.trim();
+    if ((normTopic === 'bot_pemasukan' || normTopic === 'pemasukan') && curIncome !== threadId) {
+      upsertPlainSetting('telegram_income_topic_id', threadId);
+      logTelegramActivity({
+        chatId,
+        topicThreadId: threadId,
+        topicLabel: 'bot_pemasukan',
+        userId: fromId,
+        username,
+        messageText: detectedTopicName,
+        actionTaken: 'AUTO_BIND_TOPIC',
+        status: 'OK',
+        detail: `Otomatis menetapkan Thread ID ${threadId} sebagai bot_pemasukan`,
+      });
+      if (message?.forum_topic_created) {
+        await callTelegramApi(token, 'sendMessage', {
+          chat_id: chatId,
+          ...threadProps,
+          text: `✅ Topic <b>${escapeHtml(detectedTopicName)}</b> (ID: <code>${escapeHtml(threadId)}</code>) otomatis terhubung sebagai kanal <b>bot_pemasukan</b> (khusus input Pemasukan).`,
+          parse_mode: 'HTML',
+        }).catch(() => {});
+        return;
+      }
+    } else if ((normTopic === 'bot_pengeluaran' || normTopic === 'pengeluaran') && curExpense !== threadId) {
+      upsertPlainSetting('telegram_expense_topic_id', threadId);
+      logTelegramActivity({
+        chatId,
+        topicThreadId: threadId,
+        topicLabel: 'bot_pengeluaran',
+        userId: fromId,
+        username,
+        messageText: detectedTopicName,
+        actionTaken: 'AUTO_BIND_TOPIC',
+        status: 'OK',
+        detail: `Otomatis menetapkan Thread ID ${threadId} sebagai bot_pengeluaran`,
+      });
+      if (message?.forum_topic_created) {
+        await callTelegramApi(token, 'sendMessage', {
+          chat_id: chatId,
+          ...threadProps,
+          text: `✅ Topic <b>${escapeHtml(detectedTopicName)}</b> (ID: <code>${escapeHtml(threadId)}</code>) otomatis terhubung sebagai kanal <b>bot_pengeluaran</b> (khusus input Pengeluaran).`,
+          parse_mode: 'HTML',
+        }).catch(() => {});
+        return;
+      }
+    }
+  }
+
+  const lowerCmd = rawText.split(/\s+/)[0]?.split('@')[0]?.toLowerCase() || '';
+
+  if (lowerCmd === '/set_pemasukan') {
+    if (!threadId) {
+      await callTelegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        ...threadProps,
+        text: '⚠️ Jalankan perintah <code>/set_pemasukan</code> di dalam topic <b>bot_pemasukan</b> pada grup Telegram Anda.',
+        parse_mode: 'HTML',
+      });
+      return;
+    }
+    upsertPlainSetting('telegram_income_topic_id', threadId);
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: 'bot_pemasukan',
+      userId: fromId,
+      username,
+      messageText: rawText,
+      actionTaken: 'BIND_INCOME_TOPIC',
+      status: 'OK',
+      detail: `Thread ID ${threadId} ditetapkan sebagai bot_pemasukan`,
+    });
+    await callTelegramApi(token, 'sendMessage', {
+      chat_id: chatId,
+      ...threadProps,
+      text: `✅ Topic ini (Thread ID: <code>${escapeHtml(threadId)}</code>) berhasil ditetapkan sebagai <b>bot_pemasukan</b>.\nSemua teks &amp; foto nota di topic ini akan otomatis dicatat sebagai <b>Pemasukan</b>.`,
+      parse_mode: 'HTML',
+    });
+    return;
+  }
+
+  if (lowerCmd === '/set_pengeluaran') {
+    if (!threadId) {
+      await callTelegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        ...threadProps,
+        text: '⚠️ Jalankan perintah <code>/set_pengeluaran</code> di dalam topic <b>bot_pengeluaran</b> pada grup Telegram Anda.',
+        parse_mode: 'HTML',
+      });
+      return;
+    }
+    upsertPlainSetting('telegram_expense_topic_id', threadId);
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: 'bot_pengeluaran',
+      userId: fromId,
+      username,
+      messageText: rawText,
+      actionTaken: 'BIND_EXPENSE_TOPIC',
+      status: 'OK',
+      detail: `Thread ID ${threadId} ditetapkan sebagai bot_pengeluaran`,
+    });
+    await callTelegramApi(token, 'sendMessage', {
+      chat_id: chatId,
+      ...threadProps,
+      text: `✅ Topic ini (Thread ID: <code>${escapeHtml(threadId)}</code>) berhasil ditetapkan sebagai <b>bot_pengeluaran</b>.\nSemua teks &amp; foto nota di topic ini akan otomatis dicatat sebagai <b>Pengeluaran</b>.`,
+      parse_mode: 'HTML',
+    });
+    return;
+  }
+
+  const incomeTopicId = getSettingRow('telegram_income_topic_id').plain.trim();
+  const expenseTopicId = getSettingRow('telegram_expense_topic_id').plain.trim();
+  const topicStrict = getSettingRow('telegram_topic_strict').plain !== 'false';
+  const currentTopicRole =
+    threadId && incomeTopicId && threadId === incomeTopicId
+      ? 'bot_pemasukan'
+      : threadId && expenseTopicId && threadId === expenseTopicId
+      ? 'bot_pengeluaran'
+      : '';
 
   if (lowerCmd === '/start' || lowerCmd === '/help') {
     const helpText = [
       `<b>Asisten Pembukuan Perwira Ledger</b>`,
       '',
-      'Kirim pesan teks atau <b>foto nota/bukti transfer</b> dengan keterangan transaksi, AI akan menganalisis lalu menampilkan tombol konfirmasi sebelum disimpan ke jurnal.',
+      'Kirim pesan teks atau <b>foto nota/bukti transfer</b>, AI akan menganalisis lalu menampilkan tombol konfirmasi sebelum disimpan ke jurnal.',
+      '',
+      '<b>Mode Topic Grup Terpisah:</b>',
+      `• Topic <b>bot_pemasukan</b>${incomeTopicId ? ` (ID <code>${escapeHtml(incomeTopicId)}</code>)` : ' (belum diset — ketik /set_pemasukan di topic)'}: khusus input <i>Pemasukan Umum &amp; Bayar Pelanggan</i>`,
+      `• Topic <b>bot_pengeluaran</b>${expenseTopicId ? ` (ID <code>${escapeHtml(expenseTopicId)}</code>)` : ' (belum diset — ketik /set_pengeluaran di topic)'}: khusus input <i>Pengeluaran &amp; Hutang Vendor</i>`,
       '',
       '<b>Contoh Input:</b>',
-      '• <i>Bayar listrik kantor 350rb dari BCA</i>',
-      '• <i>Pasang baru Budi Santoso 250rb masuk kas tunai</i>',
-      '• <i>Andi Wijaya bayar tagihan internet 185rb transfer BRI</i>',
-      '• <i>Beli kabel FO 1,2jt belum dibayar ke Vendor Jaya</i>',
+      '• Di <b>bot_pemasukan</b>: <i>Pasang baru Budi 250rb kas tunai</i> / <i>Andi bayar tagihan 185rb BCA</i>',
+      '• Di <b>bot_pengeluaran</b>: <i>Bayar listrik 350rb dari BCA</i> / <i>Beli kabel FO 1,2jt belum bayar</i>',
       '',
       '<b>Perintah Cepat:</b>',
+      '/set_pemasukan — Tetapkan topic aktif sebagai bot_pemasukan',
+      '/set_pengeluaran — Tetapkan topic aktif sebagai bot_pengeluaran',
       '/saldo — Cek saldo Kas &amp; Bank (110x)',
       '/ringkasan — Ringkasan pemasukan &amp; pengeluaran',
-      '/myid — Tampilkan Chat ID Anda',
+      '/myid — Tampilkan Chat ID &amp; Topic Thread ID',
     ].join('\n');
-    await callTelegramApi(token, 'sendMessage', { chat_id: chatId, text: helpText, parse_mode: 'HTML' });
-    logTelegramActivity({ chatId, userId: fromId, username, messageText: rawText, actionTaken: 'COMMAND_HELP', status: 'OK' });
+    await callTelegramApi(token, 'sendMessage', { chat_id: chatId, ...threadProps, text: helpText, parse_mode: 'HTML' });
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: currentTopicRole,
+      userId: fromId,
+      username,
+      messageText: rawText,
+      actionTaken: 'COMMAND_HELP',
+      status: 'OK',
+    });
     return;
   }
 
   if (lowerCmd === '/myid') {
     await callTelegramApi(token, 'sendMessage', {
       chat_id: chatId,
-      text: `Chat ID: <code>${escapeHtml(chatId)}</code>\nUser ID: <code>${escapeHtml(fromId)}</code>`,
+      ...threadProps,
+      text: [
+        `Chat ID: <code>${escapeHtml(chatId)}</code>`,
+        `User ID: <code>${escapeHtml(fromId)}</code>`,
+        threadId ? `Topic Thread ID: <code>${escapeHtml(threadId)}</code>` : 'Topic Thread ID: <i>(bukan topic forum)</i>',
+        currentTopicRole ? `Fungsi Topic: <b>${escapeHtml(currentTopicRole)}</b>` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
       parse_mode: 'HTML',
     });
     return;
@@ -570,26 +775,61 @@ async function handleIncomingMessage(token: string, message: any) {
   if (lowerCmd === '/saldo') {
     await callTelegramApi(token, 'sendMessage', {
       chat_id: chatId,
+      ...threadProps,
       text: buildBalancesMessage(),
       parse_mode: 'HTML',
     });
-    logTelegramActivity({ chatId, userId: fromId, username, messageText: rawText, actionTaken: 'COMMAND_SALDO', status: 'OK' });
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: currentTopicRole,
+      userId: fromId,
+      username,
+      messageText: rawText,
+      actionTaken: 'COMMAND_SALDO',
+      status: 'OK',
+    });
     return;
   }
 
   if (lowerCmd === '/ringkasan') {
     await callTelegramApi(token, 'sendMessage', {
       chat_id: chatId,
+      ...threadProps,
       text: buildSummaryMessage(),
       parse_mode: 'HTML',
     });
-    logTelegramActivity({ chatId, userId: fromId, username, messageText: rawText, actionTaken: 'COMMAND_RINGKASAN', status: 'OK' });
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: currentTopicRole,
+      userId: fromId,
+      username,
+      messageText: rawText,
+      actionTaken: 'COMMAND_RINGKASAN',
+      status: 'OK',
+    });
     return;
   }
 
   if (!rawText && photos.length === 0) return;
 
-  await callTelegramApi(token, 'sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => {});
+  // Determine topic mode (bot_pemasukan vs bot_pengeluaran)
+  let topicMode: AiTopicMode = 'AUTO';
+  let topicLabel = currentTopicRole || (threadId ? detectedTopicName || `topic:${threadId}` : isGroup ? 'group' : 'private');
+
+  if (currentTopicRole === 'bot_pemasukan') {
+    topicMode = 'INCOME_ONLY';
+    topicLabel = 'bot_pemasukan';
+  } else if (currentTopicRole === 'bot_pengeluaran') {
+    topicMode = 'EXPENSE_ONLY';
+    topicLabel = 'bot_pengeluaran';
+  } else if (isGroup && topicStrict && (incomeTopicId || expenseTopicId)) {
+    // Ignore unrelated group chatter outside bot_pemasukan and bot_pengeluaran topics
+    return;
+  }
+
+  await callTelegramApi(token, 'sendChatAction', { chat_id: chatId, ...threadProps, action: 'typing' }).catch(() => {});
 
   try {
     let imageBase64: string | undefined;
@@ -606,19 +846,21 @@ async function handleIncomingMessage(token: string, message: any) {
       text: rawText,
       imageBase64,
       imageMimeType,
+      topicMode,
     });
 
     const draftToken = crypto.randomBytes(12).toString('hex');
     const db = getDb();
     db.prepare(
-      `INSERT INTO telegram_pending_drafts (token, chat_id, telegram_user_id, telegram_username, raw_text, parsed_json, status)
-       VALUES (?, ?, ?, ?, ?, ?, 'PENDING')`,
-    ).run(draftToken, chatId, fromId, username, rawText || '[Foto]', JSON.stringify(parsed.items));
+      `INSERT INTO telegram_pending_drafts (token, chat_id, topic_thread_id, topic_label, telegram_user_id, telegram_username, raw_text, parsed_json, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')`,
+    ).run(draftToken, chatId, threadId, topicLabel, fromId, username, rawText || '[Foto]', JSON.stringify(parsed.items));
 
-    const previewText = buildPreviewMessage(parsed.items, parsed.provider, parsed.model);
+    const previewText = buildPreviewMessage(parsed.items, parsed.provider, parsed.model, topicLabel);
 
     await callTelegramApi(token, 'sendMessage', {
       chat_id: chatId,
+      ...threadProps,
       text: previewText,
       parse_mode: 'HTML',
       reply_to_message_id: message.message_id,
@@ -634,23 +876,28 @@ async function handleIncomingMessage(token: string, message: any) {
 
     logTelegramActivity({
       chatId,
+      topicThreadId: threadId,
+      topicLabel,
       userId: fromId,
       username,
       messageText: rawText || '[Foto Nota]',
       actionTaken: 'AI_PREVIEW',
       status: 'OK',
-      detail: `${parsed.items.length} item diparsing (${parsed.provider}/${parsed.model})`,
+      detail: `${parsed.items.length} item diparsing (${parsed.provider}/${parsed.model}, mode=${topicMode})`,
     });
   } catch (err: any) {
     const errMsg = err?.message || 'Gagal menganalisis pesan transaksi.';
     await callTelegramApi(token, 'sendMessage', {
       chat_id: chatId,
+      ...threadProps,
       text: `⚠️ <b>Gagal Memproses:</b> ${escapeHtml(errMsg)}`,
       parse_mode: 'HTML',
       reply_to_message_id: message.message_id,
     }).catch(() => {});
     logTelegramActivity({
       chatId,
+      topicThreadId: threadId,
+      topicLabel,
       userId: fromId,
       username,
       messageText: rawText || '[Foto]',
@@ -693,6 +940,8 @@ async function handleCallbackQuery(token: string, cb: any) {
         id: number;
         token: string;
         chat_id: string;
+        topic_thread_id: string;
+        topic_label: string;
         telegram_user_id: string;
         telegram_username: string;
         raw_text: string;
@@ -750,6 +999,8 @@ async function handleCallbackQuery(token: string, cb: any) {
     await callTelegramApi(token, 'answerCallbackQuery', { callback_query_id: cbId, text: 'Dibatalkan.' }).catch(() => {});
     logTelegramActivity({
       chatId,
+      topicThreadId: draft.topic_thread_id || '',
+      topicLabel: draft.topic_label || '',
       userId: fromId,
       username,
       messageText: draft.raw_text,
@@ -787,7 +1038,7 @@ async function handleCallbackQuery(token: string, cb: any) {
         actorRole: actor.role,
         actorPermissions: actor.permissions,
         sourceChannel: 'TELEGRAM',
-        telegramMeta: `${username ? `@${username} ` : ''}chat:${chatId}`,
+        telegramMeta: `${username ? `@${username} ` : ''}chat:${chatId}${draft.topic_label ? ` (${draft.topic_label})` : ''}`,
       });
     } catch (commitErr) {
       db.prepare(`UPDATE telegram_pending_drafts SET status = 'PENDING', resolved_at = NULL WHERE id = ?`).run(draft.id);
@@ -800,10 +1051,11 @@ async function handleCallbackQuery(token: string, cb: any) {
     });
 
     if (msgId > 0) {
+      const topicHeading = draft.topic_label ? ` (${escapeHtml(draft.topic_label)})` : '';
       await callTelegramApi(token, 'editMessageText', {
         chat_id: chatId,
         message_id: msgId,
-        text: [`✅ <b>Berhasil Dicatat ke Pembukuan</b>`, '', ...summaryLines].join('\n'),
+        text: [`✅ <b>Berhasil Dicatat ke Pembukuan${topicHeading}</b>`, '', ...summaryLines].join('\n'),
         parse_mode: 'HTML',
       }).catch(() => {});
     }
@@ -815,6 +1067,8 @@ async function handleCallbackQuery(token: string, cb: any) {
 
     logTelegramActivity({
       chatId,
+      topicThreadId: draft.topic_thread_id || '',
+      topicLabel: draft.topic_label || '',
       userId: fromId,
       username,
       messageText: draft.raw_text,

@@ -119,15 +119,19 @@ function inferManualPaymentMethodId(
   return cash ? cash.id : null;
 }
 
+export type AiTopicMode = 'AUTO' | 'INCOME_ONLY' | 'EXPENSE_ONLY';
+
 export async function parseTransactionsWithAi(params: {
   text: string;
   imageBase64?: string;
   imageMimeType?: string;
+  topicMode?: AiTopicMode;
 }): Promise<{
   items: ParsedTransactionDraft[];
   provider: string;
   model: string;
 }> {
+  const topicMode: AiTopicMode = params.topicMode || 'AUTO';
   const cleanText = String(params.text || '').trim();
   const hasImage = Boolean(params.imageBase64 && params.imageMimeType);
   if (!cleanText && !hasImage) {
@@ -227,7 +231,13 @@ ATURAN PARSING:
   * Daftar Pelanggan (customer_id, untuk PEMBAYARAN_PELANGGAN): ${JSON.stringify(customers.map((c) => ({ id: c.id, name: c.name, tagihan_belum_bayar: c.unpaid_total })))}
 - Untuk PENGELUARAN: default payment_status = "LUNAS" kecuali eksplisit disebut hutang / tempo / belum dibayar ("BELUM_DIBAYAR").
 - Untuk PEMASUKAN_UMUM: isi target_coa_id dari daftar Akun Pendapatan/Modal (mis. pasang baru -> 4102, jual perangkat -> 4103, lain-lain -> 4109).
-- Jika bank tidak disebut, pilih 1101 Kas Tunai untuk tunai/cash atau tebak paling sesuai dan jelaskan singkat di confidence_note.`;
+- Jika bank tidak disebut, pilih 1101 Kas Tunai untuk tunai/cash atau tebak paling sesuai dan jelaskan singkat di confidence_note.${
+    topicMode === 'INCOME_ONLY'
+      ? '\n\nATURAN KHUSUS TOPIC PEMASUKAN (bot_pemasukan): Pesan ini dikirim di kanal khusus PEMASUKAN. Semua item WAJIB bertipe "PEMBAYARAN_PELANGGAN" (jika cocok dengan pelanggan yang membayar tagihan) atau "PEMASUKAN_UMUM". DILARANG memilih "PENGELUARAN".'
+      : topicMode === 'EXPENSE_ONLY'
+      ? '\n\nATURAN KHUSUS TOPIC PENGELUARAN (bot_pengeluaran): Pesan ini dikirim di kanal khusus PENGELUARAN. Semua item WAJIB bertipe "PENGELUARAN". DILARANG memilih "PEMASUKAN_UMUM" atau "PEMBAYARAN_PELANGGAN".'
+      : ''
+  }`;
 
   const userPrompt = cleanText
     ? `Ekstrak transaksi dari input berikut:\n"""\n${cleanText}\n"""`
@@ -376,10 +386,21 @@ ATURAN PARSING:
   const items: ParsedTransactionDraft[] = [];
 
   for (const raw of rawItems) {
-    const entryType: ParsedEntryType =
+    let entryType: ParsedEntryType =
       raw.entry_type === 'PEMASUKAN_UMUM' || raw.entry_type === 'PEMBAYARAN_PELANGGAN'
         ? raw.entry_type
         : 'PENGELUARAN';
+
+    if (topicMode === 'EXPENSE_ONLY') {
+      entryType = 'PENGELUARAN';
+    } else if (topicMode === 'INCOME_ONLY' && entryType === 'PENGELUARAN') {
+      const hasCustHint =
+        Boolean(raw.customer_id && customerMap.has(Number(raw.customer_id))) ||
+        (typeof raw.party_name === 'string' &&
+          raw.party_name.trim() !== '' &&
+          customers.some((c) => c.name.toLowerCase().includes(raw.party_name.trim().toLowerCase())));
+      entryType = hasCustHint ? 'PEMBAYARAN_PELANGGAN' : 'PEMASUKAN_UMUM';
+    }
 
     const amount = roundMoney(Number(raw.amount || 0));
     if (amount <= 0) continue;

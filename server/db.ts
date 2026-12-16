@@ -380,6 +380,8 @@ export function initializeSchema(database: Database.Database) {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       token TEXT NOT NULL UNIQUE,
       chat_id TEXT NOT NULL,
+      topic_thread_id TEXT DEFAULT '',
+      topic_label TEXT DEFAULT '',
       telegram_user_id TEXT NOT NULL,
       telegram_username TEXT DEFAULT '',
       raw_text TEXT NOT NULL DEFAULT '',
@@ -392,6 +394,8 @@ export function initializeSchema(database: Database.Database) {
     CREATE TABLE IF NOT EXISTS telegram_bot_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       chat_id TEXT NOT NULL,
+      topic_thread_id TEXT DEFAULT '',
+      topic_label TEXT DEFAULT '',
       telegram_user_id TEXT DEFAULT '',
       telegram_username TEXT DEFAULT '',
       message_text TEXT DEFAULT '',
@@ -449,6 +453,22 @@ export function initializeSchema(database: Database.Database) {
   const payoutCols = database.prepare(`PRAGMA table_info(customer_group_fee_payouts)`).all() as Array<{ name: string }>;
   if (!payoutCols.some((c) => c.name === 'admin_fee')) {
     database.exec(`ALTER TABLE customer_group_fee_payouts ADD COLUMN admin_fee REAL NOT NULL DEFAULT 0`);
+  }
+
+  const tgDraftCols = database.prepare(`PRAGMA table_info(telegram_pending_drafts)`).all() as Array<{ name: string }>;
+  if (!tgDraftCols.some((c) => c.name === 'topic_thread_id')) {
+    database.exec(`ALTER TABLE telegram_pending_drafts ADD COLUMN topic_thread_id TEXT DEFAULT ''`);
+  }
+  if (!tgDraftCols.some((c) => c.name === 'topic_label')) {
+    database.exec(`ALTER TABLE telegram_pending_drafts ADD COLUMN topic_label TEXT DEFAULT ''`);
+  }
+
+  const tgLogCols = database.prepare(`PRAGMA table_info(telegram_bot_logs)`).all() as Array<{ name: string }>;
+  if (!tgLogCols.some((c) => c.name === 'topic_thread_id')) {
+    database.exec(`ALTER TABLE telegram_bot_logs ADD COLUMN topic_thread_id TEXT DEFAULT ''`);
+  }
+  if (!tgLogCols.some((c) => c.name === 'topic_label')) {
+    database.exec(`ALTER TABLE telegram_bot_logs ADD COLUMN topic_label TEXT DEFAULT ''`);
   }
 
   seedInitialReferenceData(database);
@@ -615,6 +635,9 @@ export function seedInitialReferenceData(database: Database.Database) {
     ['ai_max_tokens_per_run', '2000', 0],
     ['telegram_enabled', 'false', 0],
     ['telegram_allowed_chat_ids', '', 0],
+    ['telegram_income_topic_id', '', 0],
+    ['telegram_expense_topic_id', '', 0],
+    ['telegram_topic_strict', 'true', 0],
     ['auto_backup_enabled', 'true', 0],
     ['company_name', 'Perwira Media ISP', 0],
     [

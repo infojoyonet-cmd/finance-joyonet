@@ -2530,9 +2530,27 @@ financeRouter.get('/telegram/config', requireAuth, requirePermission('manage_ai_
 
 financeRouter.post('/telegram/config', requireAuth, requirePermission('manage_ai_config'), (req: AuthenticatedRequest, res) => {
   try {
-    const { enabled, botToken, clearToken, allowedChatIds, actorUserId } = req.body || {};
+    const {
+      enabled,
+      botToken,
+      clearToken,
+      allowedChatIds,
+      actorUserId,
+      incomeTopicId,
+      expenseTopicId,
+      topicStrict,
+    } = req.body || {};
     const config = saveTelegramConfig(
-      { enabled, botToken, clearToken, allowedChatIds, actorUserId },
+      {
+        enabled,
+        botToken,
+        clearToken,
+        allowedChatIds,
+        actorUserId,
+        incomeTopicId,
+        expenseTopicId,
+        topicStrict,
+      },
       req.user!.id,
       req.user!.username,
     );

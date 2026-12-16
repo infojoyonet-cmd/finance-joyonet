@@ -231,6 +231,9 @@ export default function AiAndAdminView({
   const [tgBotTokenInput, setTgBotTokenInput] = useState('');
   const [tgAllowedIdsInput, setTgAllowedIdsInput] = useState('');
   const [tgActorUserId, setTgActorUserId] = useState('');
+  const [tgIncomeTopicId, setTgIncomeTopicId] = useState('');
+  const [tgExpenseTopicId, setTgExpenseTopicId] = useState('');
+  const [tgTopicStrict, setTgTopicStrict] = useState(true);
   const [tgLogs, setTgLogs] = useState<any[]>([]);
   const [tgPendingChats, setTgPendingChats] = useState<any[]>([]);
   const [tgSaving, setTgSaving] = useState(false);
@@ -330,6 +333,9 @@ export default function AiAndAdminView({
         setTgEnabled(Boolean(tgRes.config?.enabled));
         setTgAllowedIdsInput((tgRes.config?.allowedChatIds || []).join(', '));
         setTgActorUserId(tgRes.config?.actorUserId ? String(tgRes.config.actorUserId) : '');
+        setTgIncomeTopicId(tgRes.config?.incomeTopicId || '');
+        setTgExpenseTopicId(tgRes.config?.expenseTopicId || '');
+        setTgTopicStrict(tgRes.config?.topicStrict !== false);
         setTgLogs(tgLogRes.logs || []);
         setTgPendingChats(tgLogRes.pendingChats || []);
       }
@@ -434,11 +440,17 @@ export default function AiAndAdminView({
           botToken: tgBotTokenInput.trim() || undefined,
           allowedChatIds: tgAllowedIdsInput,
           actorUserId: tgActorUserId ? Number(tgActorUserId) : null,
+          incomeTopicId: tgIncomeTopicId.trim(),
+          expenseTopicId: tgExpenseTopicId.trim(),
+          topicStrict: tgTopicStrict,
         }),
       });
       setTgConfig(res.config);
       setTgBotTokenInput('');
       setTgAllowedIdsInput((res.config?.allowedChatIds || []).join(', '));
+      setTgIncomeTopicId(res.config?.incomeTopicId || '');
+      setTgExpenseTopicId(res.config?.expenseTopicId || '');
+      setTgTopicStrict(res.config?.topicStrict !== false);
       setFeedback({
         type: 'ok',
         text: tgEnabled
@@ -491,6 +503,9 @@ export default function AiAndAdminView({
     try {
       const [tgRes, tgLogRes] = await Promise.all([apiFetch('/api/telegram/config'), apiFetch('/api/telegram/logs')]);
       setTgConfig(tgRes.config);
+      setTgIncomeTopicId(tgRes.config?.incomeTopicId || '');
+      setTgExpenseTopicId(tgRes.config?.expenseTopicId || '');
+      setTgTopicStrict(tgRes.config?.topicStrict !== false);
       setTgLogs(tgLogRes.logs || []);
       setTgPendingChats(tgLogRes.pendingChats || []);
     } catch (err: any) {
@@ -1212,6 +1227,64 @@ export default function AiAndAdminView({
                 </select>
               </div>
 
+              <div className="pt-2 border-t border-slate-100 space-y-2.5">
+                <div className="text-xs font-semibold text-slate-800">
+                  Pemisahan Topic Grup Forum Telegram
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-emerald-800 mb-1">
+                      Thread ID Topic Pemasukan (<code className="px-1 bg-emerald-50 rounded">bot_pemasukan</code>)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={tgIncomeTopicId}
+                      onChange={(e) => setTgIncomeTopicId(e.target.value)}
+                      placeholder="Otomatis via /set_pemasukan"
+                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-rose-800 mb-1">
+                      Thread ID Topic Pengeluaran (<code className="px-1 bg-rose-50 rounded">bot_pengeluaran</code>)
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={tgExpenseTopicId}
+                      onChange={(e) => setTgExpenseTopicId(e.target.value)}
+                      placeholder="Otomatis via /set_pengeluaran"
+                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={tgTopicStrict}
+                    onChange={(e) => setTgTopicStrict(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>Abaikan pesan grup di luar 2 topic di atas (Mode Topic Ketat)</span>
+                </label>
+
+                <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 space-y-1">
+                  <div>
+                    <strong>Cara setup Grup Topic:</strong> Buat Grup Telegram dengan mode <strong>Topics</strong> aktif lalu buat 2 topic bernama{' '}
+                    <code className="px-1 bg-white border border-slate-200 rounded">bot_pemasukan</code> dan{' '}
+                    <code className="px-1 bg-white border border-slate-200 rounded">bot_pengeluaran</code>.
+                  </div>
+                  <div>
+                    Jadikan bot sebagai <strong>Admin grup</strong> (atau matikan Privacy Mode via{' '}
+                    <code className="px-1 bg-white border border-slate-200 rounded">/setprivacy</code> → Disable di @BotFather) agar bot bisa membaca teks &amp; foto nota, lalu kirim{' '}
+                    <code className="px-1 bg-white border border-slate-200 rounded">/set_pemasukan</code> di topic pemasukan dan{' '}
+                    <code className="px-1 bg-white border border-slate-200 rounded">/set_pengeluaran</code> di topic pengeluaran.
+                  </div>
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
@@ -1275,6 +1348,7 @@ export default function AiAndAdminView({
                       <tr className="border-b border-slate-200 bg-slate-50 text-slate-500 text-left">
                         <th className="py-2 px-3 font-medium whitespace-nowrap">Waktu</th>
                         <th className="py-2 px-3 font-medium whitespace-nowrap">Chat / User</th>
+                        <th className="py-2 px-3 font-medium whitespace-nowrap">Topic</th>
                         <th className="py-2 px-3 font-medium whitespace-nowrap">Aksi</th>
                         <th className="py-2 px-3 font-medium">Pesan & Detail</th>
                       </tr>
@@ -1282,7 +1356,7 @@ export default function AiAndAdminView({
                     <tbody className="divide-y divide-slate-100">
                       {tgLogs.length === 0 ? (
                         <tr>
-                          <td colSpan={4} className="py-6 text-center text-slate-400">
+                          <td colSpan={5} className="py-6 text-center text-slate-400">
                             Belum ada aktivitas pesan bot Telegram.
                           </td>
                         </tr>
@@ -1296,6 +1370,27 @@ export default function AiAndAdminView({
                               <div className="font-mono text-slate-800">{log.chat_id}</div>
                               {log.telegram_username && (
                                 <div className="text-[11px] text-slate-500">@{log.telegram_username}</div>
+                              )}
+                            </td>
+                            <td className="py-2 px-3 whitespace-nowrap">
+                              {log.topic_label ? (
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[11px] font-medium font-mono ${
+                                    log.topic_label === 'bot_pemasukan'
+                                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                      : log.topic_label === 'bot_pengeluaran'
+                                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                      : 'bg-slate-100 text-slate-700'
+                                  }`}
+                                >
+                                  {log.topic_label}
+                                </span>
+                              ) : log.topic_thread_id ? (
+                                <span className="font-mono text-[11px] text-slate-500">
+                                  #{log.topic_thread_id}
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">-</span>
                               )}
                             </td>
                             <td className="py-2 px-3 whitespace-nowrap">
