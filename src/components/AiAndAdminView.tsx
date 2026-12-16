@@ -2020,6 +2020,7 @@ export default function AiAndAdminView({
                   {aiProvider === 'GEMINI' ? (
                     <>
                       <option value="gemini-4-hydrogen">gemini-4-hydrogen (Cepat)</option>
+                      <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Stabil &amp; Ringan)</option>
                       <option value="gemini-4-neon">gemini-4-neon (Analisis Mendalam)</option>
                     </>
                   ) : (
@@ -2031,12 +2032,19 @@ export default function AiAndAdminView({
                 </select>
               </div>
               {aiProvider === 'GEMINI' ? (
-                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600">
-                  Gemini API terkonfigurasi aman melalui environment server ({aiConfig?.geminiConfigured ? 'Aktif' : 'Belum diset di Secrets'}).
+                <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 space-y-1">
+                  <div>
+                    Gemini API dikonfigurasi aman melalui environment server (
+                    <strong>{aiConfig?.geminiConfigured ? 'Aktif' : 'Belum diset'}</strong>).
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Di VPS, tambahkan <code className="px-1 bg-white border border-slate-200 rounded">GEMINI_API_KEY=...</code> pada file{' '}
+                    <code className="px-1 bg-white border border-slate-200 rounded">.env</code> server lalu restart service.
+                  </div>
                 </div>
               ) : (
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                <div className="space-y-1">
+                  <label className="block text-xs font-medium text-slate-700">
                     OpenAI API Key {aiConfig?.hasOpenaiKey ? `(${aiConfig.maskedOpenaiKey})` : ''}
                   </label>
                   <input
@@ -2046,6 +2054,9 @@ export default function AiAndAdminView({
                     placeholder="sk-... (kosongkan jika tidak diubah)"
                     className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
                   />
+                  <p className="text-[11px] text-slate-500">
+                    Khusus API Key OpenAI yang diawali <code className="px-1 bg-slate-100 rounded">sk-</code> (bukan key Gemini <code className="px-1 bg-slate-100 rounded">AIza...</code> / <code className="px-1 bg-slate-100 rounded">AQ...</code>).
+                  </p>
                 </div>
               )}
               <div>

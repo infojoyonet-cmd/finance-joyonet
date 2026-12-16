@@ -59,12 +59,25 @@ export function saveAiConfig(
     upsertPlain.run('ai_max_tokens_per_run', String(Math.max(500, Math.min(8000, params.maxTokens))), actorId);
   }
   if (params.openaiApiKey !== undefined && params.openaiApiKey.trim() !== '') {
-    const encrypted = encryptSecret(params.openaiApiKey.trim());
+    const trimmedKey = params.openaiApiKey.trim();
+    if (/^(AIza|AQ\.)/i.test(trimmedKey)) {
+      throw new Error(
+        'Key yang dimasukkan (AIza.../AQ...) adalah API Key Google/Gemini, bukan OpenAI (sk-...). Untuk Gemini, pilih provider Google Gemini lalu pasang GEMINI_API_KEY di file .env server.',
+      );
+    }
+    const encrypted = encryptSecret(trimmedKey);
     db.prepare(
       `INSERT INTO app_settings (key, value_encrypted, is_secret, updated_by, updated_at)
        VALUES ('openai_api_key', ?, 1, ?, datetime('now'))
        ON CONFLICT(key) DO UPDATE SET value_encrypted = excluded.value_encrypted, updated_by = excluded.updated_by, updated_at = datetime('now')`,
     ).run(encrypted, actorId);
+  } else if (params.provider === 'GEMINI') {
+    const existingOpenai = getSetting('openai_api_key').secret;
+    if (existingOpenai && /^(AIza|AQ\.)/i.test(existingOpenai.trim())) {
+      db.prepare(
+        `UPDATE app_settings SET value_encrypted = '', updated_by = ?, updated_at = datetime('now') WHERE key = 'openai_api_key'`,
+      ).run(actorId);
+    }
   }
 
   logAudit(db, {
@@ -269,19 +282,41 @@ ${JSON.stringify(snapshot, null, 2)}`;
       httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
     });
     usedModel = cfg.model.startsWith('gemini-') ? cfg.model : 'gemini-4-hydrogen';
-    const response = await ai.models.generateContent({
-      model: usedModel,
-      contents: userPrompt,
-      config: {
-        systemInstruction: systemPrompt,
-      },
-    });
+    const invokeGemini = (modelName: string) =>
+      ai.models.generateContent({
+        model: modelName,
+        contents: userPrompt,
+        config: {
+          systemInstruction: systemPrompt,
+        },
+      });
+    let response;
+    try {
+      response = await invokeGemini(usedModel);
+    } catch (gemErr: any) {
+      const msg = String(gemErr?.message || '');
+      const status = Number(gemErr?.status || 0);
+      const shouldFallback =
+        usedModel !== 'gemini-3.5-flash-lite' &&
+        (status === 503 ||
+          status === 429 ||
+          status === 404 ||
+          /UNAVAILABLE|high demand|overloaded|NOT_FOUND/i.test(msg));
+      if (!shouldFallback) throw gemErr;
+      usedModel = 'gemini-3.5-flash-lite';
+      response = await invokeGemini(usedModel);
+    }
     resultMarkdown = (response.text || '').trim();
     tokensUsed = Number(response.usageMetadata?.totalTokenCount || 0);
   } else {
     const openaiKey = process.env.OPENAI_API_KEY || getSetting('openai_api_key').secret;
     if (!openaiKey) {
       throw new Error('API Key OpenAI belum diisi di menu Pengaturan AI.');
+    }
+    if (/^(AIza|AQ\.)/i.test(openaiKey.trim())) {
+      throw new Error(
+        'API Key OpenAI yang tersimpan adalah key Google/Gemini (AIza.../AQ...). Ubah Provider AI ke "Google Gemini" dan pasang GEMINI_API_KEY di file .env server (lalu restart server).',
+      );
     }
     usedModel = cfg.model.startsWith('gpt-') ? cfg.model : 'gpt-4o-mini';
     const response = await fetch('https://api.openai.com/v1/chat/completions', {

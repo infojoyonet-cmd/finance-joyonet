@@ -267,53 +267,79 @@ ATURAN PARSING:
     }
     parts.push({ text: userPrompt });
 
-    const response = await ai.models.generateContent({
-      model: usedModel,
-      contents: { parts },
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
+    const requestConfig = {
+      systemInstruction,
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          items: {
+            type: Type.ARRAY,
             items: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  entry_type: {
-                    type: Type.STRING,
-                    description: 'One of PENGELUARAN, PEMASUKAN_UMUM, or PEMBAYARAN_PELANGGAN',
-                  },
-                  description: { type: Type.STRING },
-                  amount: { type: Type.NUMBER },
-                  transaction_date: { type: Type.STRING },
-                  payment_status: { type: Type.STRING, description: 'LUNAS or BELUM_DIBAYAR' },
-                  due_date: { type: Type.STRING },
-                  party_name: { type: Type.STRING },
-                  cash_coa_id: { type: Type.NUMBER },
-                  category_id: { type: Type.NUMBER },
-                  target_coa_id: { type: Type.NUMBER },
-                  customer_id: { type: Type.NUMBER },
-                  payment_method_id: { type: Type.NUMBER },
-                  reference_number: { type: Type.STRING },
-                  notes: { type: Type.STRING },
-                  confidence_note: { type: Type.STRING },
+              type: Type.OBJECT,
+              properties: {
+                entry_type: {
+                  type: Type.STRING,
+                  description: 'One of PENGELUARAN, PEMASUKAN_UMUM, or PEMBAYARAN_PELANGGAN',
                 },
-                required: ['entry_type', 'description', 'amount'],
+                description: { type: Type.STRING },
+                amount: { type: Type.NUMBER },
+                transaction_date: { type: Type.STRING },
+                payment_status: { type: Type.STRING, description: 'LUNAS or BELUM_DIBAYAR' },
+                due_date: { type: Type.STRING },
+                party_name: { type: Type.STRING },
+                cash_coa_id: { type: Type.NUMBER },
+                category_id: { type: Type.NUMBER },
+                target_coa_id: { type: Type.NUMBER },
+                customer_id: { type: Type.NUMBER },
+                payment_method_id: { type: Type.NUMBER },
+                reference_number: { type: Type.STRING },
+                notes: { type: Type.STRING },
+                confidence_note: { type: Type.STRING },
               },
+              required: ['entry_type', 'description', 'amount'],
             },
           },
-          required: ['items'],
         },
+        required: ['items'],
       },
-    });
+    };
+
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: usedModel,
+        contents: { parts },
+        config: requestConfig,
+      });
+    } catch (gemErr: any) {
+      const msg = String(gemErr?.message || '');
+      const status = Number(gemErr?.status || 0);
+      const shouldFallback =
+        usedModel !== 'gemini-3.5-flash-lite' &&
+        (status === 503 ||
+          status === 429 ||
+          status === 404 ||
+          /UNAVAILABLE|high demand|overloaded|NOT_FOUND/i.test(msg));
+      if (!shouldFallback) throw gemErr;
+      usedModel = 'gemini-3.5-flash-lite';
+      response = await ai.models.generateContent({
+        model: usedModel,
+        contents: { parts },
+        config: requestConfig,
+      });
+    }
     rawJsonText = (response.text ?? '{"items":[]}').trim();
   } else {
     const openaiKey = process.env.OPENAI_API_KEY || getSettingSecret('openai_api_key');
     if (!openaiKey) {
       throw new Error('API Key OpenAI belum diisi di menu Pengaturan AI.');
+    }
+    if (/^(AIza|AQ\.)/i.test(openaiKey.trim())) {
+      throw new Error(
+        'API Key yang tersimpan di kolom OpenAI adalah key Google/Gemini (AIza.../AQ...). Ubah Provider AI ke "Google Gemini" dan pasang GEMINI_API_KEY di file .env server (lalu restart server).',
+      );
     }
     usedModel = cfg.model.startsWith('gpt-') ? cfg.model : 'gpt-4o-mini';
 
