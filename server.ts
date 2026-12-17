@@ -1,5 +1,4 @@
 import 'dotenv/config';
-import compression from 'compression';
 import express from 'express';
 import path from 'path';
 import { getDb } from './server/db.ts';
@@ -17,7 +16,15 @@ async function startServer() {
   getDb();
 
   app.set('trust proxy', 1);
-  app.use(compression({ threshold: 1024 }));
+  try {
+    const mod = await import('compression');
+    const compressionMiddleware = mod.default || (mod as any);
+    if (typeof compressionMiddleware === 'function') {
+      app.use(compressionMiddleware({ threshold: 1024 }));
+    }
+  } catch {
+    // Fallback gracefully if compression package is not yet installed on target host
+  }
   app.use(express.json({ limit: '15mb' }));
 
   // Mount API routes
