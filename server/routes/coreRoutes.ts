@@ -1936,7 +1936,7 @@ coreRouter.get('/invoices/pending-verification-count', requireAuth, (_req, res) 
 
 coreRouter.post('/invoices/sync-overdue', requireAuth, requirePermission('manage_invoices'), (req: AuthenticatedRequest, res) => {
   const db = getDb();
-  const updated = syncOverdueInvoices(db);
+  const updated = syncOverdueInvoices(db, true);
   if (updated > 0) {
     logAudit(db, {
       userId: req.user!.id,

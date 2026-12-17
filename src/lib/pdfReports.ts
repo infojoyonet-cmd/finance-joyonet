@@ -1,6 +1,13 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import type jsPDF from 'jspdf';
 import { formatDateID, formatRp, getJakartaTodayYmd } from './api.ts';
+
+async function loadPdfLibs() {
+  const [{ default: JsPDF }, { default: autoTable }] = await Promise.all([
+    import('jspdf'),
+    import('jspdf-autotable'),
+  ]);
+  return { JsPDF, autoTable };
+}
 
 export interface KadokanPdfCustomerRow {
   name: string;
@@ -124,8 +131,9 @@ function addPageFooters(doc: jsPDF, footerLeft: string) {
   }
 }
 
-export function exportKadokanFeeRecapPdf(params: KadokanRecapPdfParams) {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+export async function exportKadokanFeeRecapPdf(params: KadokanRecapPdfParams) {
+  const { JsPDF, autoTable } = await loadPdfLibs();
+  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const marginX = 14;
   const contentWidth = pageWidth - marginX * 2;
@@ -338,8 +346,9 @@ export function exportKadokanFeeRecapPdf(params: KadokanRecapPdfParams) {
   doc.save(`pembayaran-fee-kompensasi-${slug}-${params.periodSlug}.pdf`);
 }
 
-export function exportInternalFeeRecapPdf(params: KadokanInternalPdfParams) {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+export async function exportInternalFeeRecapPdf(params: KadokanInternalPdfParams) {
+  const { JsPDF, autoTable } = await loadPdfLibs();
+  const doc = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const marginX = 14;
   const contentWidth = pageWidth - marginX * 2;

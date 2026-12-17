@@ -135,14 +135,17 @@ export default function TripayAndReconciliationView({
 
   const loadAll = async () => {
     try {
-      const [cfgRes, logsRes, settleRes, reconRes, coaRes, invRes, custRes, billingSummaryRes] = await Promise.all([
+      if (modeView === 'reconciliation') {
+        const reconRes = await apiFetch('/api/reconciliation/queue');
+        setReconData(reconRes);
+        return;
+      }
+
+      const [cfgRes, logsRes, settleRes, coaRes, billingSummaryRes] = await Promise.all([
         apiFetch('/api/tripay/config'),
         apiFetch('/api/tripay/sync-logs'),
         apiFetch('/api/tripay/settlements'),
-        apiFetch('/api/reconciliation/queue'),
         apiFetch('/api/coa'),
-        apiFetch('/api/invoices'),
-        apiFetch('/api/customers'),
         apiFetch('/api/reports/tripay-billing'),
       ]);
 
@@ -165,7 +168,6 @@ export default function TripayAndReconciliationView({
       }
       setSyncLogs(Array.isArray(logsRes) ? logsRes : []);
       setSettlements(Array.isArray(settleRes) ? settleRes : []);
-      setReconData(reconRes);
       setClearingBalance(Number(billingSummaryRes?.summary?.saldo_clearing_tripay || 0));
 
       setCoaBanks(
@@ -185,16 +187,31 @@ export default function TripayAndReconciliationView({
         ...prev,
         fee_coa_id: prev.fee_coa_id || (defaultFeeCoa ? String(defaultFeeCoa.id) : ''),
       }));
-      setInvoices(invRes.filter((i: any) => i.status !== 'Dibatalkan'));
-      setCustomers(custRes);
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }
   };
 
+  const openConfirmModal = async (t: any) => {
+    setConfirmTx(t);
+    setConfirmInvoiceIds(t.matched_invoice_id ? [Number(t.matched_invoice_id)] : []);
+    setConfirmCustomerId(t.matched_customer_id ? String(t.matched_customer_id) : '');
+    setConfirmInvoiceSearch('');
+    setConfirmNotes('');
+    if (invoices.length === 0 || customers.length === 0) {
+      try {
+        const [invRes, custRes] = await Promise.all([apiFetch('/api/invoices'), apiFetch('/api/customers')]);
+        setInvoices((invRes || []).filter((i: any) => i.status !== 'Dibatalkan'));
+        setCustomers(custRes || []);
+      } catch (err: any) {
+        setFeedback({ type: 'err', text: err.message });
+      }
+    }
+  };
+
   useEffect(() => {
     loadAll();
-  }, []);
+  }, [modeView]);
 
   const formatPollingIntervalLabel = (mins: number) => {
     const m = Math.max(1, Math.round(Number(mins || 5)));
@@ -1205,13 +1222,7 @@ export default function TripayAndReconciliationView({
                               <div className="inline-flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => {
-                                    setConfirmTx(t);
-                                    setConfirmInvoiceIds(t.matched_invoice_id ? [Number(t.matched_invoice_id)] : []);
-                                    setConfirmCustomerId(t.matched_customer_id ? String(t.matched_customer_id) : '');
-                                    setConfirmInvoiceSearch('');
-                                    setConfirmNotes('');
-                                  }}
+                                  onClick={() => openConfirmModal(t)}
                                   className="px-2.5 py-1 bg-slate-900 text-white rounded-md text-[11px] font-medium hover:bg-slate-800"
                                 >
                                   Cocokkan

@@ -52,6 +52,9 @@ async function startServer() {
         immutable: true,
       }),
     );
+    app.use('/assets', (_req, res) => {
+      res.status(404).send('Asset not found');
+    });
     app.use(
       express.static(distDir, {
         maxAge: '1h',

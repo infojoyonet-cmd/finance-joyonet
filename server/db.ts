@@ -443,6 +443,10 @@ export function initializeSchema(database: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_other_incomes_period ON other_incomes(accounting_period, transaction_date DESC);
     CREATE INDEX IF NOT EXISTS idx_telegram_logs_created ON telegram_bot_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_ai_entry_logs_created ON ai_entry_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_customer_balances_customer ON customer_balances(customer_id);
+    CREATE INDEX IF NOT EXISTS idx_invoices_billing_period ON invoices(billing_period);
+    CREATE INDEX IF NOT EXISTS idx_tripay_matched_invoice ON tripay_transactions(matched_invoice_id);
+    CREATE INDEX IF NOT EXISTS idx_manual_payments_status ON manual_payments(verification_status);
   `);
 
   // Safe incremental column migration for existing DBs

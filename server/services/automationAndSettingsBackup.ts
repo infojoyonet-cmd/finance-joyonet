@@ -104,7 +104,14 @@ function parseTimestampMs(raw: unknown): number {
   return Number.isFinite(ms) ? ms : 0;
 }
 
-export function syncOverdueInvoices(db: Database.Database = getDb()): number {
+let lastPassiveOverdueSyncMs = 0;
+
+export function syncOverdueInvoices(db: Database.Database = getDb(), force = false): number {
+  const now = Date.now();
+  if (!force && now - lastPassiveOverdueSyncMs < 180_000) {
+    return 0;
+  }
+  lastPassiveOverdueSyncMs = now;
   const todayWib = getJakartaTodayYmd();
   const info = db
     .prepare(
@@ -212,7 +219,7 @@ export function runOverdueSyncCycleIfDue(force = false, actorId: number | null =
     return { ran: false, updatedCount: 0 };
   }
 
-  const updatedCount = syncOverdueInvoices(db);
+  const updatedCount = syncOverdueInvoices(db, true);
   upsertPlainSetting(db, 'auto_overdue_last_run_at', new Date().toISOString(), actorId);
   upsertPlainSetting(db, 'auto_overdue_last_updated_count', String(updatedCount), actorId);
 
