@@ -85,7 +85,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, RolePermissions> = {
     manage_payment_methods: false,
     manage_users: false,
     view_audit_logs: true,
-    manage_backups: false,
+    manage_backups: true,
     manage_appearance: true,
   },
   ADMIN_KEUANGAN: {

@@ -1,4 +1,10 @@
-import * as XLSX from 'xlsx';
+let xlsxPromise: Promise<typeof import('xlsx')> | null = null;
+async function getXlsx() {
+  if (!xlsxPromise) {
+    xlsxPromise = import('xlsx');
+  }
+  return xlsxPromise;
+}
 
 let memoryAuthToken = '';
 
@@ -278,14 +284,16 @@ export function getBillingMonthOptions(
   return options;
 }
 
-export function exportToExcel(rows: Record<string, any>[], filename: string, sheetName = 'Data') {
+export async function exportToExcel(rows: Record<string, any>[], filename: string, sheetName = 'Data') {
+  const XLSX = await getXlsx();
   const ws = XLSX.utils.json_to_sheet(rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
   XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
 }
 
-export function exportToCsv(rows: Record<string, any>[], filename: string) {
+export async function exportToCsv(rows: Record<string, any>[], filename: string) {
+  const XLSX = await getXlsx();
   const ws = XLSX.utils.json_to_sheet(rows);
   const csv = XLSX.utils.sheet_to_csv(ws);
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -299,7 +307,8 @@ export function exportToCsv(rows: Record<string, any>[], filename: string) {
   URL.revokeObjectURL(url);
 }
 
-function buildAoaWorksheet(aoaRows: any[][], colWidths?: number[]) {
+async function buildAoaWorksheet(aoaRows: any[][], colWidths?: number[]) {
+  const XLSX = await getXlsx();
   const ws = XLSX.utils.aoa_to_sheet(aoaRows);
   if (colWidths && colWidths.length > 0) {
     ws['!cols'] = colWidths.map((wch) => ({ wch }));
@@ -316,19 +325,21 @@ function buildAoaWorksheet(aoaRows: any[][], colWidths?: number[]) {
   return ws;
 }
 
-export function exportAoaToExcel(
+export async function exportAoaToExcel(
   aoaRows: any[][],
   filename: string,
   sheetName = 'Rekap',
   colWidths?: number[],
 ) {
-  const ws = buildAoaWorksheet(aoaRows, colWidths);
+  const XLSX = await getXlsx();
+  const ws = await buildAoaWorksheet(aoaRows, colWidths);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, sheetName.slice(0, 31));
   XLSX.writeFile(wb, filename.endsWith('.xlsx') ? filename : `${filename}.xlsx`);
 }
 
-export function exportAoaToCsv(aoaRows: any[][], filename: string) {
+export async function exportAoaToCsv(aoaRows: any[][], filename: string) {
+  const XLSX = await getXlsx();
   const ws = XLSX.utils.aoa_to_sheet(aoaRows);
   const csv = XLSX.utils.sheet_to_csv(ws);
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
@@ -343,6 +354,7 @@ export function exportAoaToCsv(aoaRows: any[][], filename: string) {
 }
 
 export async function parseSpreadsheetFile(file: File): Promise<Record<string, any>[]> {
+  const XLSX = await getXlsx();
   const buf = await file.arrayBuffer();
   const wb = XLSX.read(buf, { type: 'array' });
   const firstSheet = wb.SheetNames[0];

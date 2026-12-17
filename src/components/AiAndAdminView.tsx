@@ -341,60 +341,77 @@ export default function AiAndAdminView({
 
   const loadData = async () => {
     try {
-      if (canViewAi) {
-        const [cfg, hist] = await Promise.all([apiFetch('/api/ai/config'), apiFetch('/api/ai/analyses')]);
-        setAiConfig(cfg);
-        setAiProvider(cfg.provider);
-        setAiModel(cfg.model);
-        setAiEnabled(cfg.enabled);
-        setAiMaxTokens(cfg.maxTokens);
-        setAiAnalyses(hist);
+      const tasks: Promise<void>[] = [];
+      if (subTab === 'ai' && canViewAi) {
+        tasks.push(
+          Promise.all([apiFetch('/api/ai/config'), apiFetch('/api/ai/analyses')]).then(([cfg, hist]) => {
+            setAiConfig(cfg);
+            setAiProvider(cfg.provider);
+            setAiModel(cfg.model);
+            setAiEnabled(cfg.enabled);
+            setAiMaxTokens(cfg.maxTokens);
+            setAiAnalyses(hist);
+          }),
+        );
       }
-      if (canViewAi || canUseAiEntry) {
-        try {
-          const entryLogsRes = await apiFetch('/api/ai/entry-logs');
-          setAiEntryLogs(Array.isArray(entryLogsRes) ? entryLogsRes : []);
-        } catch {
-          setAiEntryLogs([]);
-        }
+      if (subTab === 'ai' && (canViewAi || canUseAiEntry)) {
+        tasks.push(
+          apiFetch('/api/ai/entry-logs')
+            .then((entryLogsRes) => setAiEntryLogs(Array.isArray(entryLogsRes) ? entryLogsRes : []))
+            .catch(() => setAiEntryLogs([])),
+        );
       }
-      if (canManageAi) {
-        const [tgRes, tgLogRes] = await Promise.all([apiFetch('/api/telegram/config'), apiFetch('/api/telegram/logs')]);
-        setTgConfig(tgRes.config);
-        setTgActorUsers(tgRes.actorUsers || []);
-        setTgEnabled(Boolean(tgRes.config?.enabled));
-        setTgAllowedIdsInput((tgRes.config?.allowedChatIds || []).join(', '));
-        setTgActorUserId(tgRes.config?.actorUserId ? String(tgRes.config.actorUserId) : '');
-        setTgIncomeTopicId(tgRes.config?.incomeTopicId || '');
-        setTgExpenseTopicId(tgRes.config?.expenseTopicId || '');
-        setTgTopicStrict(tgRes.config?.topicStrict !== false);
-        setTgLogs(tgLogRes.logs || []);
-        setTgPendingChats(tgLogRes.pendingChats || []);
+      if (subTab === 'ai' && canManageAi) {
+        tasks.push(
+          Promise.all([apiFetch('/api/telegram/config'), apiFetch('/api/telegram/logs')]).then(([tgRes, tgLogRes]) => {
+            setTgConfig(tgRes.config);
+            setTgActorUsers(tgRes.actorUsers || []);
+            setTgEnabled(Boolean(tgRes.config?.enabled));
+            setTgAllowedIdsInput((tgRes.config?.allowedChatIds || []).join(', '));
+            setTgActorUserId(tgRes.config?.actorUserId ? String(tgRes.config.actorUserId) : '');
+            setTgIncomeTopicId(tgRes.config?.incomeTopicId || '');
+            setTgExpenseTopicId(tgRes.config?.expenseTopicId || '');
+            setTgTopicStrict(tgRes.config?.topicStrict !== false);
+            setTgLogs(tgLogRes.logs || []);
+            setTgPendingChats(tgLogRes.pendingChats || []);
+          }),
+        );
       }
-      if (canManageUsers) {
-        const [uRes, rRes] = await Promise.all([apiFetch('/api/users'), apiFetch('/api/users/role-defaults')]);
-        setUsers(uRes);
-        setRoleDefaults(rRes);
+      if (subTab === 'users' && canManageUsers) {
+        tasks.push(
+          Promise.all([apiFetch('/api/users'), apiFetch('/api/users/role-defaults')]).then(([uRes, rRes]) => {
+            setUsers(uRes);
+            setRoleDefaults(rRes);
+          }),
+        );
       }
-      if (canViewAudit) {
+      if (subTab === 'audit' && canViewAudit) {
         const params = new URLSearchParams();
         if (auditStartDate) params.set('startDate', auditStartDate);
         if (auditEndDate) params.set('endDate', auditEndDate);
-        const aRes = await apiFetch(`/api/audit-logs${params.toString() ? `?${params.toString()}` : ''}`);
-        setAuditLogs(aRes);
+        tasks.push(
+          apiFetch(`/api/audit-logs${params.toString() ? `?${params.toString()}` : ''}`).then((aRes) => {
+            setAuditLogs(aRes);
+          }),
+        );
       }
-      if (canManageBackups) {
-        const bRes = await apiFetch('/api/backups');
-        setBackups(bRes);
+      if ((subTab === 'audit' || subTab === 'backups') && canManageBackups) {
+        tasks.push(
+          apiFetch('/api/backups').then((bRes) => {
+            setBackups(bRes);
+          }),
+        );
       }
-      if (isSuper) {
-        try {
-          const latestQa = await apiFetch('/api/qa/latest');
-          if (latestQa) setQaResult(latestQa);
-        } catch {
-          // ignore
-        }
+      if (subTab === 'qa' && isSuper) {
+        tasks.push(
+          apiFetch('/api/qa/latest')
+            .then((latestQa) => {
+              if (latestQa) setQaResult(latestQa);
+            })
+            .catch(() => {}),
+        );
       }
+      await Promise.all(tasks);
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }
@@ -402,7 +419,7 @@ export default function AiAndAdminView({
 
   useEffect(() => {
     loadData();
-  }, [auditStartDate, auditEndDate]);
+  }, [subTab, auditStartDate, auditEndDate]);
 
   const handleSaveAiConfig = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeftRight,
@@ -25,17 +25,18 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import AccountingAndReportsView from './components/AccountingAndReportsView.tsx';
-import AiAndAdminView from './components/AiAndAdminView.tsx';
-import AppearanceSettingsView from './components/AppearanceSettingsView.tsx';
 import AuthScreen, { type UserSessionInfo } from './components/AuthScreen.tsx';
-import CustomersAndInvoicesView from './components/CustomersAndInvoicesView.tsx';
-import DashboardView from './components/DashboardView.tsx';
-import InvoicesUploadView from './components/InvoicesUploadView.tsx';
-import ManualPaymentsAndExpensesView from './components/ManualPaymentsAndExpensesView.tsx';
-import TransactionsHubView from './components/TransactionsHubView.tsx';
-import TripayAndReconciliationView from './components/TripayAndReconciliationView.tsx';
 import { AppearanceConfig, DEFAULT_APPEARANCE_CONFIG, apiFetch, formatRp, setSessionToken } from './lib/api.ts';
+
+const AccountingAndReportsView = lazy(() => import('./components/AccountingAndReportsView.tsx'));
+const AiAndAdminView = lazy(() => import('./components/AiAndAdminView.tsx'));
+const AppearanceSettingsView = lazy(() => import('./components/AppearanceSettingsView.tsx'));
+const CustomersAndInvoicesView = lazy(() => import('./components/CustomersAndInvoicesView.tsx'));
+const DashboardView = lazy(() => import('./components/DashboardView.tsx'));
+const InvoicesUploadView = lazy(() => import('./components/InvoicesUploadView.tsx'));
+const ManualPaymentsAndExpensesView = lazy(() => import('./components/ManualPaymentsAndExpensesView.tsx'));
+const TransactionsHubView = lazy(() => import('./components/TransactionsHubView.tsx'));
+const TripayAndReconciliationView = lazy(() => import('./components/TripayAndReconciliationView.tsx'));
 
 type NavKey =
   | 'dashboard'
@@ -244,6 +245,7 @@ export default function App() {
   const [idleWarningSeconds, setIdleWarningSeconds] = useState<number | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
   const lastPingRef = useRef<number>(Date.now());
+  const lastAlertsFetchRef = useRef<number>(0);
   const idleWarningOpenRef = useRef<boolean>(false);
   const idleLogoutInProgressRef = useRef<boolean>(false);
 
@@ -329,8 +331,11 @@ export default function App() {
     });
   };
 
-  const loadNotifications = async () => {
+  const loadNotifications = async (force = true) => {
     if (!user) return;
+    const now = Date.now();
+    if (!force && now - lastAlertsFetchRef.current < 60_000) return;
+    lastAlertsFetchRef.current = now;
     try {
       const [reconRes, mpRes] = await Promise.all([
         apiFetch('/api/reconciliation/queue'),
@@ -372,13 +377,13 @@ export default function App() {
       } else {
         setActiveNav((curr) => (curr ? curr : 'dashboard'));
       }
-      loadNotifications();
+      loadNotifications(true);
     }
   }, [user]);
 
   useEffect(() => {
     if (!user) return;
-    loadNotifications();
+    loadNotifications(false);
   }, [activeNav]);
 
   useEffect(() => {
@@ -1297,6 +1302,13 @@ export default function App() {
             appearance.table_density === 'compact' ? 'table-compact' : ''
           } ${appearance.table_zebra === false ? 'no-zebra' : ''}`}
         >
+          <Suspense
+            fallback={
+              <div className="bg-white border border-slate-200 rounded-xl p-10 text-center text-xs text-slate-500">
+                Memuat modul halaman...
+              </div>
+            }
+          >
           {activeNav === 'dashboard' && (
             <DashboardView onNavigate={(tab, ctx) => navigateTo(tab, ctx)} appearance={appearance} />
           )}
@@ -1417,6 +1429,7 @@ export default function App() {
               onOpenBackupCenter={() => navigateTo('backups')}
             />
           )}
+          </Suspense>
         </main>
 
       </div>
