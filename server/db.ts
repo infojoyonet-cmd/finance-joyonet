@@ -943,6 +943,8 @@ export function getDb(): Database.Database {
     ensureDataDirs();
     dbInstance = new Database(DB_PATH);
     dbInstance.pragma('journal_mode = WAL');
+    dbInstance.pragma('synchronous = NORMAL');
+    dbInstance.pragma('busy_timeout = 5000');
     initializeSchema(dbInstance);
   }
   return dbInstance;
