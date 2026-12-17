@@ -992,11 +992,11 @@ export default function AiAndAdminView({
       {subTab === 'ai' && canViewAi && (
         <div className="space-y-5">
           {/* Collapsible Panel: Jalankan Analisis Keuangan Baru */}
-          <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 bg-slate-50/70">
+          <div className="bg-white border-2 border-violet-400 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 bg-violet-50/85 border-b border-violet-200">
               <div>
-                <h3 className="text-sm font-semibold text-slate-900">Jalankan Analisis Keuangan Baru</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
+                <h3 className="text-sm font-bold text-violet-950">Jalankan Analisis Keuangan Baru</h3>
+                <p className="text-xs text-violet-800/80 mt-0.5">
                   AI membaca Laba/Rugi, Arus Kas, kanal Tripay, piutang menunggak &amp; hutang vendor tanpa mengubah saldo apa pun.
                 </p>
               </div>
@@ -1074,9 +1074,9 @@ export default function AiAndAdminView({
           </div>
 
           {/* Full-width Histori Hasil Analisis Keuangan AI */}
-          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h3 className="text-sm font-semibold text-slate-900">
+          <div className="bg-white border-2 border-indigo-400 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-indigo-200">
+              <h3 className="text-sm font-bold text-indigo-950">
                 Histori Hasil Analisis Keuangan AI ({filteredAiAnalyses.length})
               </h3>
               <div className="relative w-full sm:w-64">
@@ -1196,14 +1196,14 @@ export default function AiAndAdminView({
 
       {/* ==================== LOG INPUT TRANSAKSI VIA AI & BOT TELEGRAM ==================== */}
       {subTab === 'ai' && (canViewAi || canUseAiEntry) && (
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+        <div className="bg-white border-2 border-teal-400 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-teal-200 pb-3.5">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-indigo-600" />
+              <h3 className="text-sm font-bold text-teal-950 flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-teal-600" />
                 Log Input Transaksi via AI &amp; Bot Telegram ({filteredAiEntryLogs.length})
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-teal-800/80 mt-0.5">
                 Riwayat seluruh transaksi pemasukan, pengeluaran &amp; pembayaran pelanggan yang dicatat lewat AI Web atau Bot Telegram. Klik <strong>View Jurnal</strong> untuk langsung membuka jurnalnya.
               </p>
             </div>
@@ -1347,39 +1347,70 @@ export default function AiAndAdminView({
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap align-top">
-                          {log.journal_number && onNavigate ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onNavigate('accounting', {
-                                  subTab: 'journals',
-                                  search: log.journal_number,
-                                })
-                              }
-                              className="px-2.5 py-1 text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md hover:bg-indigo-100 inline-flex items-center gap-1"
-                            >
-                              <Eye className="w-3 h-3" />
-                              View Jurnal
-                            </button>
-                          ) : log.entry_type === 'PEMBAYARAN_PELANGGAN' &&
-                            log.ref_number &&
-                            effectiveStatus !== 'DITOLAK' &&
-                            onNavigate ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onNavigate('manual-payments', {
-                                  search: log.ref_number,
-                                })
-                              }
-                              className="px-2.5 py-1 text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded-md hover:bg-amber-100 inline-flex items-center gap-1"
-                            >
-                              <Eye className="w-3 h-3" />
-                              View Antrian
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-slate-400">-</span>
-                          )}
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {log.journal_number && onNavigate ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNavigate('accounting', {
+                                    subTab: 'journals',
+                                    search: log.journal_number,
+                                  })
+                                }
+                                className="px-2.5 py-1 text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md hover:bg-indigo-100 inline-flex items-center gap-1"
+                              >
+                                <Eye className="w-3 h-3" />
+                                View Jurnal
+                              </button>
+                            ) : log.entry_type === 'PEMBAYARAN_PELANGGAN' &&
+                              log.ref_number &&
+                              effectiveStatus !== 'DITOLAK' &&
+                              onNavigate ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNavigate('manual-payments', {
+                                    search: log.ref_number,
+                                  })
+                                }
+                                className="px-2.5 py-1 text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded-md hover:bg-amber-100 inline-flex items-center gap-1"
+                              >
+                                <Eye className="w-3 h-3" />
+                                View Antrian
+                              </button>
+                            ) : null}
+                            {onNavigate &&
+                              effectiveStatus !== 'DIBATALKAN' &&
+                              effectiveStatus !== 'DITOLAK' && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const q = log.ref_number || log.description || '';
+                                    if (log.entry_type === 'PENGELUARAN') {
+                                      onNavigate('expenses', { subTab: 'expenses', search: q });
+                                    } else if (log.entry_type === 'PEMASUKAN_UMUM') {
+                                      onNavigate('expenses', { subTab: 'incomes', search: q });
+                                    } else {
+                                      onNavigate('manual-payments', { search: q });
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 text-[11px] font-medium bg-sky-50 text-sky-800 border border-sky-200 rounded-md hover:bg-sky-100 inline-flex items-center gap-1"
+                                  title="Buka transaksi ini untuk diedit"
+                                >
+                                  <Edit3 className="w-3 h-3" />
+                                  Edit
+                                </button>
+                              )}
+                            {!log.journal_number &&
+                              !(
+                                log.entry_type === 'PEMBAYARAN_PELANGGAN' &&
+                                log.ref_number &&
+                                effectiveStatus !== 'DITOLAK'
+                              ) &&
+                              (effectiveStatus === 'DIBATALKAN' || effectiveStatus === 'DITOLAK') && (
+                                <span className="text-[11px] text-slate-400">-</span>
+                              )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1401,14 +1432,14 @@ export default function AiAndAdminView({
 
       {/* ==================== BOT TELEGRAM INPUT PEMASUKAN & PENGELUARAN ==================== */}
       {subTab === 'ai' && canManageAi && (
-        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
+        <div className="bg-white border-2 border-sky-400 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-200 pb-3.5">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <h3 className="text-sm font-bold text-sky-950 flex items-center gap-2">
                 <Send className="w-4 h-4 text-sky-600" />
                 Bot Telegram Pembukuan (Input Pemasukan &amp; Pengeluaran)
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-sky-800/80 mt-0.5">
                 Pantau seluruh aktivitas bot di bawah ini. Pengaturan token, whitelist ID &amp; topic disembunyikan agar tampilan tetap ringkas.
               </p>
             </div>

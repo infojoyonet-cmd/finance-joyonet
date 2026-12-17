@@ -69,11 +69,11 @@ interface DashboardViewProps {
 const AR_COLORS = ['#0EA5E9', '#F59E0B', '#EA580C', '#DC2626'];
 const METHOD_COLORS = ['#2563EB', '#0D9488', '#7C3AED', '#D97706', '#059669', '#DB2777'];
 const CASH_CARD_STYLES = [
-  'bg-cyan-50/75 border-cyan-200 text-cyan-950',
-  'bg-blue-50/75 border-blue-200 text-blue-950',
-  'bg-violet-50/75 border-violet-200 text-violet-950',
-  'bg-teal-50/75 border-teal-200 text-teal-950',
-  'bg-sky-50/75 border-sky-200 text-sky-950',
+  'bg-gradient-to-br from-cyan-50 to-cyan-100/80 border-2 border-cyan-400 border-l-4 border-l-cyan-600 text-cyan-950',
+  'bg-gradient-to-br from-blue-50 to-blue-100/80 border-2 border-blue-400 border-l-4 border-l-blue-600 text-blue-950',
+  'bg-gradient-to-br from-violet-50 to-violet-100/80 border-2 border-violet-400 border-l-4 border-l-violet-600 text-violet-950',
+  'bg-gradient-to-br from-teal-50 to-teal-100/80 border-2 border-teal-400 border-l-4 border-l-teal-600 text-teal-950',
+  'bg-gradient-to-br from-sky-50 to-sky-100/80 border-2 border-sky-400 border-l-4 border-l-sky-600 text-sky-950',
 ];
 
 export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARANCE_CONFIG }: DashboardViewProps) {
@@ -204,28 +204,28 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
   return (
     <div className="space-y-6">
       {/* Header, Kontrol Periode & Aksi Cepat */}
-      <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+      <div className="bg-gradient-to-r from-indigo-50/90 via-white to-sky-50/90 border-2 border-indigo-400 border-t-4 border-t-indigo-600 rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-lg sm:text-xl font-semibold text-slate-900 tracking-tight">
+            <h2 className="text-lg sm:text-xl font-bold text-indigo-950 tracking-tight">
               {appearance.dashboard_title || 'Ringkasan Keuangan & Operasional ISP'}
             </h2>
-            <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-2">
+            <div className="text-xs text-slate-600 mt-1 flex flex-wrap items-center gap-2">
               <span>
-                Periode aktif: <strong className="text-slate-700">{formattedMonthLabel}</strong>
+                Periode aktif: <strong className="text-indigo-900">{formattedMonthLabel}</strong>
               </span>
               {cards.isMonthLocked ? (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 font-medium">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 font-medium">
                   <Lock className="w-3 h-3" />
                   Tutup Buku (Terkunci)
                 </span>
               ) : (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-700 font-medium">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-100 border border-emerald-300 text-emerald-800 font-medium">
                   <Unlock className="w-3 h-3" />
                   Periode Terbuka
                 </span>
               )}
-              <span className="hidden sm:inline">
+              <span className="hidden sm:inline text-slate-500">
                 · {appearance.dashboard_subtitle || 'Data terhubung langsung ke jurnal double-entry & transaksi terverifikasi'}
               </span>
             </div>
@@ -238,13 +238,13 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
               onChange={(e) => {
                 if (e.target.value) setMonth(e.target.value);
               }}
-              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-indigo-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             {month !== currentMonth && (
               <button
                 type="button"
                 onClick={() => setMonth(currentMonth)}
-                className="px-3 py-1.5 text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg whitespace-nowrap"
+                className="px-3 py-1.5 text-xs font-medium bg-indigo-100 hover:bg-indigo-200 text-indigo-900 border border-indigo-300 rounded-lg whitespace-nowrap"
               >
                 Bulan Ini
               </button>
@@ -252,7 +252,7 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
             <button
               type="button"
               onClick={() => loadDashboard(month)}
-              className="px-3.5 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              className="px-3.5 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow-sm"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Segarkan
@@ -261,15 +261,15 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
         </div>
 
         {/* Bar Aksi Cepat & Antrian Tindakan Hari Ini */}
-        <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="pt-3 border-t border-indigo-200/80 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 mr-1">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-indigo-700 mr-1">
               Aksi Cepat:
             </span>
             <button
               type="button"
               onClick={() => onNavigate('transactions', { subTab: 'manual', openModal: true })}
-              className="px-2.5 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="px-2.5 py-1.5 text-xs font-medium bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 inline-flex items-center gap-1.5 whitespace-nowrap shadow-sm"
             >
               <Plus className="w-3.5 h-3.5" />
               Catat Pembayaran Manual
@@ -277,17 +277,17 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
             <button
               type="button"
               onClick={() => onNavigate('invoices')}
-              className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="px-2.5 py-1.5 text-xs font-medium bg-sky-50 border border-sky-300 text-sky-900 rounded-lg hover:bg-sky-100 inline-flex items-center gap-1.5 whitespace-nowrap"
             >
-              <Upload className="w-3.5 h-3.5" />
+              <Upload className="w-3.5 h-3.5 text-sky-700" />
               Upload Tagihan Excel
             </button>
             <button
               type="button"
               onClick={() => onNavigate('tripay')}
-              className="px-2.5 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="px-2.5 py-1.5 text-xs font-medium bg-teal-50 border border-teal-300 text-teal-900 rounded-lg hover:bg-teal-100 inline-flex items-center gap-1.5 whitespace-nowrap"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
+              <RefreshCw className="w-3.5 h-3.5 text-teal-700" />
               Sinkron & Settlement Tripay
             </button>
           </div>
@@ -420,10 +420,10 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
       {showSeksi1 && (
       <section className="space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-sky-900 border-l-4 border-sky-600 pl-2.5">
             1. Indikator Utama Pelanggan, Penagihan & Kas
           </h3>
-          <span className="text-xs text-slate-400">Klik kartu untuk membuka modul & rincian terkait</span>
+          <span className="text-xs text-slate-500">Klik kartu untuk membuka modul & rincian terkait</span>
         </div>
 
         {sec.kpi_cards && (
@@ -431,27 +431,27 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
           {/* Kartu 1: Total Pelanggan (Biru/Sky) */}
           <button
             onClick={() => onNavigate('customers')}
-            className="text-left bg-sky-50/80 border border-sky-200 rounded-xl p-5 hover:border-sky-400 transition-colors flex flex-col justify-between gap-3"
+            className="text-left bg-gradient-to-br from-sky-50 to-sky-100/90 border-2 border-sky-400 border-t-4 border-t-sky-600 rounded-xl p-5 hover:border-sky-500 transition-all flex flex-col justify-between gap-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-sky-900">Total Pelanggan</span>
-              <span className="w-8 h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
+              <span className="text-xs font-bold text-sky-900">Total Pelanggan</span>
+              <span className="w-8 h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0 shadow-sm">
                 <Users className="w-4 h-4" />
               </span>
             </div>
             <div className="text-3xl font-bold text-sky-950 tabular-nums">{cards.totalCustomers}</div>
-            <div className="pt-3 border-t border-sky-200/70 grid grid-cols-3 gap-2 text-xs tabular-nums">
+            <div className="pt-3 border-t border-sky-300/70 grid grid-cols-3 gap-2 text-xs tabular-nums">
               <div>
-                <div className="text-sky-700/80">Aktif</div>
-                <div className="font-semibold text-emerald-700">{cards.activeCustomers}</div>
+                <div className="text-sky-800/80">Aktif</div>
+                <div className="font-bold text-emerald-700">{cards.activeCustomers}</div>
               </div>
               <div>
-                <div className="text-sky-700/80">Isolir</div>
-                <div className="font-semibold text-amber-700">{cards.isolirCustomers}</div>
+                <div className="text-sky-800/80">Isolir</div>
+                <div className="font-bold text-amber-700">{cards.isolirCustomers}</div>
               </div>
               <div>
-                <div className="text-sky-700/80">Berhenti</div>
-                <div className="font-semibold text-rose-700">{cards.stoppedCustomers}</div>
+                <div className="text-sky-800/80">Berhenti</div>
+                <div className="font-bold text-rose-700">{cards.stoppedCustomers}</div>
               </div>
             </div>
           </button>
@@ -459,25 +459,25 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
           {/* Kartu 2: Tagihan Bulan Ini (Indigo) */}
           <button
             onClick={() => onNavigate('invoices')}
-            className="text-left bg-indigo-50/80 border border-indigo-200 rounded-xl p-5 hover:border-indigo-400 transition-colors flex flex-col justify-between gap-3"
+            className="text-left bg-gradient-to-br from-indigo-50 to-indigo-100/90 border-2 border-indigo-400 border-t-4 border-t-indigo-600 rounded-xl p-5 hover:border-indigo-500 transition-all flex flex-col justify-between gap-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-indigo-900">Tagihan ({formattedMonthLabel})</span>
-              <span className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
+              <span className="text-xs font-bold text-indigo-900">Tagihan ({formattedMonthLabel})</span>
+              <span className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
                 <FileText className="w-4 h-4" />
               </span>
             </div>
             <div className="text-2xl font-bold text-indigo-950 font-mono tabular-nums">
               {formatRp(cards.totalBilledMonth)}
             </div>
-            <div className="pt-3 border-t border-indigo-200/70 space-y-1 text-xs tabular-nums">
+            <div className="pt-3 border-t border-indigo-300/70 space-y-1 text-xs tabular-nums">
               <div className="flex justify-between">
-                <span className="text-indigo-800/80">Sudah Dibayar ({cards.paidCompletionPct}%)</span>
-                <span className="font-semibold text-emerald-700 font-mono">{formatRp(cards.paidInvoicesMonth)}</span>
+                <span className="text-indigo-900/80">Sudah Dibayar ({cards.paidCompletionPct}%)</span>
+                <span className="font-bold text-emerald-700 font-mono">{formatRp(cards.paidInvoicesMonth)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-indigo-800/80">Belum Dibayar</span>
-                <span className="font-semibold text-rose-700 font-mono">{formatRp(cards.unpaidInvoicesMonth)}</span>
+                <span className="text-indigo-900/80">Belum Dibayar</span>
+                <span className="font-bold text-rose-700 font-mono">{formatRp(cards.unpaidInvoicesMonth)}</span>
               </div>
             </div>
           </button>
@@ -485,46 +485,46 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
           {/* Kartu 3: Penerimaan & Pengeluaran (Emerald) */}
           <button
             onClick={() => onNavigate('reports')}
-            className="text-left bg-emerald-50/80 border border-emerald-200 rounded-xl p-5 hover:border-emerald-400 transition-colors flex flex-col justify-between gap-3"
+            className="text-left bg-gradient-to-br from-emerald-50 to-emerald-100/90 border-2 border-emerald-400 border-t-4 border-t-emerald-600 rounded-xl p-5 hover:border-emerald-500 transition-all flex flex-col justify-between gap-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-emerald-900">Arus Masuk & Keluar ({formattedMonthLabel})</span>
-              <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <span className="text-xs font-bold text-emerald-900">Arus Masuk & Keluar ({formattedMonthLabel})</span>
+              <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
                 <TrendingUp className="w-4 h-4" />
               </span>
             </div>
             <div className="space-y-1">
-              <div className="text-xs text-emerald-800">Penerimaan Bersih</div>
-              <div className="text-xl font-bold text-emerald-800 font-mono tabular-nums flex items-center gap-1">
+              <div className="text-xs text-emerald-800 font-medium">Penerimaan Bersih</div>
+              <div className="text-xl font-bold text-emerald-900 font-mono tabular-nums flex items-center gap-1">
                 <ArrowUpRight className="w-4 h-4 shrink-0" />
                 {formatRp(cards.totalReceiptsMonth)}
               </div>
             </div>
-            <div className="pt-3 border-t border-emerald-200/70 space-y-1 text-xs tabular-nums">
+            <div className="pt-3 border-t border-emerald-300/70 space-y-1 text-xs tabular-nums">
               <div className="flex justify-between">
-                <span className="text-slate-600 flex items-center gap-1">
+                <span className="text-slate-700 flex items-center gap-1">
                   <ArrowDownRight className="w-3.5 h-3.5 text-rose-600" />
                   Pengeluaran
                 </span>
-                <span className="font-semibold text-rose-700 font-mono">{formatRp(cards.totalExpensesMonth)}</span>
+                <span className="font-bold text-rose-700 font-mono">{formatRp(cards.totalExpensesMonth)}</span>
               </div>
-              <div className="text-[11px] text-emerald-800/75">Tripay PAID & Manual terverifikasi</div>
+              <div className="text-[11px] text-emerald-900/75">Tripay PAID & Manual terverifikasi</div>
             </div>
           </button>
 
           {/* Kartu 4: Laba/Rugi & Saldo Kas/Bank (Teal) */}
           <button
             onClick={() => onNavigate('reports')}
-            className="text-left bg-teal-50/80 border border-teal-200 rounded-xl p-5 hover:border-teal-400 transition-colors flex flex-col justify-between gap-3"
+            className="text-left bg-gradient-to-br from-teal-50 to-cyan-100/90 border-2 border-teal-400 border-t-4 border-t-teal-600 rounded-xl p-5 hover:border-teal-500 transition-all flex flex-col justify-between gap-3"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-teal-900">Laba/Rugi & Total Kas/Bank</span>
-              <span className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
+              <span className="text-xs font-bold text-teal-900">Laba/Rugi & Total Kas/Bank</span>
+              <span className="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0 shadow-sm">
                 <Wallet className="w-4 h-4" />
               </span>
             </div>
             <div>
-              <div className="text-xs text-teal-800/80">Laba / Rugi ({formattedMonthLabel})</div>
+              <div className="text-xs text-teal-900/80 font-medium">Laba / Rugi ({formattedMonthLabel})</div>
               <div
                 className={`text-2xl font-bold font-mono tabular-nums mt-0.5 ${
                   cards.profitLossMonth >= 0 ? 'text-teal-950' : 'text-rose-700'
@@ -533,8 +533,8 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
                 {formatRp(cards.profitLossMonth)}
               </div>
             </div>
-            <div className="pt-3 border-t border-teal-200/70 text-xs tabular-nums flex justify-between">
-              <span className="text-slate-600">Total Kas & Bank</span>
+            <div className="pt-3 border-t border-teal-300/70 text-xs tabular-nums flex justify-between">
+              <span className="text-slate-700">Total Kas & Bank</span>
               <strong className="text-teal-950 font-mono">{formatRp(cards.totalCashAndBank)}</strong>
             </div>
           </button>
@@ -546,35 +546,35 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
           <button
             onClick={() => onNavigate('invoices', { statusFilter: 'Terlambat' })}
-            className="bg-rose-50/80 border border-rose-200 rounded-xl px-4 py-3 text-left hover:border-rose-400 transition-colors"
+            className="bg-gradient-to-br from-rose-50 to-rose-100/80 border-2 border-rose-400 border-l-4 border-l-rose-600 rounded-xl px-4 py-3 text-left hover:border-rose-500 transition-colors"
           >
-            <div className="text-xs font-medium text-rose-800">Tagihan Terlambat</div>
+            <div className="text-xs font-semibold text-rose-900">Tagihan Terlambat</div>
             <div className="text-base font-bold text-rose-950 font-mono tabular-nums mt-1">
               {formatRp(cards.overdueAmount)}
             </div>
-            <div className="text-[11px] text-rose-700 mt-0.5">{cards.overdueCount || 0} tagihan melewati jatuh tempo</div>
+            <div className="text-[11px] text-rose-800 mt-0.5">{cards.overdueCount || 0} tagihan melewati jatuh tempo</div>
           </button>
 
           <button
             onClick={() => onNavigate('expenses')}
-            className="bg-amber-50/80 border border-amber-200 rounded-xl px-4 py-3 text-left hover:border-amber-400 transition-colors"
+            className="bg-gradient-to-br from-amber-50 to-amber-100/80 border-2 border-amber-400 border-l-4 border-l-amber-600 rounded-xl px-4 py-3 text-left hover:border-amber-500 transition-colors"
           >
-            <div className="text-xs font-medium text-amber-800">Hutang Vendor (2101)</div>
+            <div className="text-xs font-semibold text-amber-900">Hutang Vendor (2101)</div>
             <div className="text-base font-bold text-amber-950 font-mono tabular-nums mt-1">
               {formatRp(cards.vendorPayableTotal)}
             </div>
-            <div className="text-[11px] text-amber-700 mt-0.5">{cards.vendorPayableCount || 0} tagihan vendor belum lunas</div>
+            <div className="text-[11px] text-amber-800 mt-0.5">{cards.vendorPayableCount || 0} tagihan vendor belum lunas</div>
           </button>
 
           <button
             onClick={() => onNavigate('invoices')}
-            className="bg-indigo-50/80 border border-indigo-200 rounded-xl px-4 py-3 text-left hover:border-indigo-400 transition-colors"
+            className="bg-gradient-to-br from-violet-50 to-indigo-100/80 border-2 border-violet-400 border-l-4 border-l-violet-600 rounded-xl px-4 py-3 text-left hover:border-violet-500 transition-colors"
           >
-            <div className="text-xs font-medium text-indigo-800">Tertagih ({formattedMonthLabel})</div>
-            <div className="text-base font-bold text-indigo-950 tabular-nums mt-1">
+            <div className="text-xs font-semibold text-violet-900">Tertagih ({formattedMonthLabel})</div>
+            <div className="text-base font-bold text-violet-950 tabular-nums mt-1">
               {cards.paidCompletionPct}% dari tagihan
             </div>
-            <div className="text-[11px] text-indigo-700 mt-0.5">
+            <div className="text-[11px] text-violet-800 mt-0.5">
               {cards.paidInvoiceCountPct ?? 0}% jumlah tagihan sudah lunas
             </div>
           </button>
@@ -592,13 +592,13 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
                       coaId: cb.coaId ? String(cb.coaId) : undefined,
                     })
               }
-              className={`${CASH_CARD_STYLES[idx % CASH_CARD_STYLES.length]} border rounded-xl px-4 py-3 text-left hover:opacity-95 transition-opacity`}
+              className={`${CASH_CARD_STYLES[idx % CASH_CARD_STYLES.length]} rounded-xl px-4 py-3 text-left hover:opacity-95 transition-opacity`}
             >
-              <div className="text-xs font-medium truncate opacity-85" title={cb.name}>
+              <div className="text-xs font-semibold truncate opacity-90" title={cb.name}>
                 {cb.name}
               </div>
               <div className="text-base font-bold font-mono tabular-nums mt-1">{formatRp(cb.balance)}</div>
-              <div className="text-[11px] opacity-75 mt-0.5">
+              <div className="text-[11px] opacity-80 mt-0.5">
                 {cb.code === '1105' ? 'Siap settlement' : 'Lihat Buku Besar →'}
               </div>
             </button>
@@ -612,22 +612,22 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
       {showSeksi2 && (
       <section className="space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-900 border-l-4 border-indigo-600 pl-2.5">
             2. Grafik & Tren Keuangan
           </h3>
-          <span className="text-xs text-slate-400">Periode berjalan & histori 6 bulan terakhir</span>
+          <span className="text-xs text-slate-500">Periode berjalan & histori 6 bulan terakhir</span>
         </div>
 
         <div className={chartGridClass}>
           {sec.chart_daily_revenue && (
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <div className="flex items-center justify-between mb-4">
+          <div className="bg-white border-2 border-teal-400 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-teal-50/90 border-b border-teal-200 flex items-center justify-between">
               <div>
-                <h4 className="text-sm font-semibold text-slate-900">Pendapatan Harian (30 Hari Terakhir)</h4>
-                <p className="text-xs text-slate-500">Total dana bersih diterima dari Tripay & pembayaran manual</p>
+                <h4 className="text-sm font-bold text-teal-950">Pendapatan Harian (30 Hari Terakhir)</h4>
+                <p className="text-xs text-teal-800/80">Total dana bersih diterima dari Tripay & pembayaran manual</p>
               </div>
             </div>
-            <div className="h-64">
+            <div className="p-5 h-72">
               {charts.dailyRevenue?.length ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={charts.dailyRevenue}>
@@ -648,12 +648,12 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
           )}
 
           {sec.chart_monthly_pnl && (
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <div className="mb-4">
-              <h4 className="text-sm font-semibold text-slate-900">Pendapatan, Pengeluaran & Laba/Rugi Bulanan</h4>
-              <p className="text-xs text-slate-500">Perbandingan kinerja keuangan 6 bulan terakhir</p>
+          <div className="bg-white border-2 border-blue-400 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-blue-50/90 border-b border-blue-200">
+              <h4 className="text-sm font-bold text-blue-950">Pendapatan, Pengeluaran & Laba/Rugi Bulanan</h4>
+              <p className="text-xs text-blue-800/80">Perbandingan kinerja keuangan 6 bulan terakhir</p>
             </div>
-            <div className="h-64">
+            <div className="p-5 h-72">
               {charts.monthlySeries?.length ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={charts.monthlySeries}>
@@ -677,12 +677,12 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
           )}
 
           {sec.chart_payment_methods && (
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <div className="mb-4">
-              <h4 className="text-sm font-semibold text-slate-900">Perbandingan Metode Pembayaran</h4>
-              <p className="text-xs text-slate-500">Dana bersih masuk berdasarkan channel Tripay, Transfer Bank, dan Tunai</p>
+          <div className="bg-white border-2 border-violet-400 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-violet-50/90 border-b border-violet-200">
+              <h4 className="text-sm font-bold text-violet-950">Perbandingan Metode Pembayaran</h4>
+              <p className="text-xs text-violet-800/80">Dana bersih masuk berdasarkan channel Tripay, Transfer Bank, dan Tunai</p>
             </div>
-            <div className="h-64">
+            <div className="p-5 h-72">
               {charts.paymentMethodComparison?.length ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={charts.paymentMethodComparison} layout="vertical">
@@ -708,12 +708,12 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
 
           {sec.chart_ar_aging && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <div className="mb-2">
-                <h4 className="text-sm font-semibold text-slate-900">Rasio Pelunasan</h4>
-                <p className="text-xs text-slate-500">{formattedMonthLabel}</p>
+            <div className="bg-white border-2 border-emerald-400 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 bg-emerald-50/90 border-b border-emerald-200">
+                <h4 className="text-sm font-bold text-emerald-950">Rasio Pelunasan</h4>
+                <p className="text-xs text-emerald-800/80">{formattedMonthLabel}</p>
               </div>
-              <div className="h-56">
+              <div className="p-5 h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
@@ -735,12 +735,12 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <div className="mb-2">
-                <h4 className="text-sm font-semibold text-slate-900">Umur Piutang</h4>
-                <p className="text-xs text-slate-500">Distribusi piutang aktif</p>
+            <div className="bg-white border-2 border-amber-400 rounded-xl overflow-hidden">
+              <div className="px-5 py-3.5 bg-amber-50/90 border-b border-amber-200">
+                <h4 className="text-sm font-bold text-amber-950">Umur Piutang</h4>
+                <p className="text-xs text-amber-800/80">Distribusi piutang aktif</p>
               </div>
-              <div className="h-56">
+              <div className="p-5 h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={arChartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
@@ -761,12 +761,12 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
         </div>
 
         {sec.chart_customer_growth && charts.customerGrowth?.length > 0 && (
-          <div className="bg-white border border-slate-200 rounded-xl p-5">
-            <div className="mb-3">
-              <h4 className="text-sm font-semibold text-slate-900">Pertumbuhan Pelanggan Baru</h4>
-              <p className="text-xs text-slate-500">Jumlah penambahan pelanggan per bulan berdasarkan tanggal berlangganan</p>
+          <div className="bg-white border-2 border-indigo-400 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-indigo-50/90 border-b border-indigo-200">
+              <h4 className="text-sm font-bold text-indigo-950">Pertumbuhan Pelanggan Baru</h4>
+              <p className="text-xs text-indigo-800/80">Jumlah penambahan pelanggan per bulan berdasarkan tanggal berlangganan</p>
             </div>
-            <div className="h-48">
+            <div className="p-5 h-56">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={charts.customerGrowth}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
@@ -786,24 +786,24 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
       {showSeksi3 && (
       <section className="space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-900 border-l-4 border-emerald-600 pl-2.5">
             3. Pemantauan Operasional & Peringatan Sistem
           </h3>
-          <span className="text-xs text-slate-400">Aktivitas terbaru dan antrian verifikasi</span>
+          <span className="text-xs text-slate-500">Aktivitas terbaru dan antrian verifikasi</span>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Peringatan Selisih Keuangan & Transaksi Belum Cocok */}
           {sec.table_alerts && (
-          <div className="bg-white border border-amber-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 bg-amber-50/70 border-b border-amber-200 flex items-center justify-between">
+          <div className="bg-white border-2 border-amber-400 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-amber-100/80 border-b-2 border-amber-300 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <span className="w-7 h-7 rounded-lg bg-amber-500 text-white flex items-center justify-center shrink-0">
                   <AlertTriangle className="w-3.5 h-3.5" />
                 </span>
                 <div>
-                  <h4 className="text-sm font-semibold text-amber-950">Peringatan Selisih & Belum Cocok</h4>
-                  <p className="text-xs text-amber-800/80">Transaksi Tripay butuh verifikasi atau selisih biaya</p>
+                  <h4 className="text-sm font-bold text-amber-950">Peringatan Selisih & Belum Cocok</h4>
+                  <p className="text-xs text-amber-900/80">Transaksi Tripay butuh verifikasi atau selisih biaya</p>
                 </div>
               </div>
               <button
@@ -842,15 +842,15 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
 
           {/* Pembayaran Terbaru */}
           {sec.table_latest_payments && (
-          <div className="bg-white border border-emerald-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 bg-emerald-50/70 border-b border-emerald-200 flex items-center justify-between">
+          <div className="bg-white border-2 border-emerald-400 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-emerald-100/80 border-b-2 border-emerald-300 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <span className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center shrink-0">
                   <CreditCard className="w-3.5 h-3.5" />
                 </span>
                 <div>
-                  <h4 className="text-sm font-semibold text-emerald-950">Pembayaran Terbaru</h4>
-                  <p className="text-xs text-emerald-800/80">Gabungan pembayaran Tripay & pembayaran manual</p>
+                  <h4 className="text-sm font-bold text-emerald-950">Pembayaran Terbaru</h4>
+                  <p className="text-xs text-emerald-900/80">Gabungan pembayaran Tripay & pembayaran manual</p>
                 </div>
               </div>
               <button
@@ -900,15 +900,15 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
 
           {/* Tagihan Belum Lunas */}
           {sec.table_unpaid_invoices && (
-          <div className="bg-white border border-rose-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 bg-rose-50/70 border-b border-rose-200 flex items-center justify-between">
+          <div className="bg-white border-2 border-rose-400 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-rose-100/80 border-b-2 border-rose-300 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <span className="w-7 h-7 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
                   <FileText className="w-3.5 h-3.5" />
                 </span>
                 <div>
-                  <h4 className="text-sm font-semibold text-rose-950">Tagihan Belum Lunas</h4>
-                  <p className="text-xs text-rose-800/80">Daftar piutang jatuh tempo terdekat</p>
+                  <h4 className="text-sm font-bold text-rose-950">Tagihan Belum Lunas</h4>
+                  <p className="text-xs text-rose-900/80">Daftar piutang jatuh tempo terdekat</p>
                 </div>
               </div>
               <button
@@ -953,15 +953,15 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
 
           {/* Pengeluaran Terbaru */}
           {sec.table_latest_expenses && (
-          <div className="bg-white border border-indigo-200 rounded-xl overflow-hidden">
-            <div className="px-5 py-3.5 bg-indigo-50/70 border-b border-indigo-200 flex items-center justify-between">
+          <div className="bg-white border-2 border-indigo-400 rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-indigo-100/80 border-b-2 border-indigo-300 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <span className="w-7 h-7 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0">
                   <Receipt className="w-3.5 h-3.5" />
                 </span>
                 <div>
-                  <h4 className="text-sm font-semibold text-indigo-950">Pengeluaran Terbaru</h4>
-                  <p className="text-xs text-indigo-800/80">Biaya operasional dan pembelian aset tetap</p>
+                  <h4 className="text-sm font-bold text-indigo-950">Pengeluaran Terbaru</h4>
+                  <p className="text-xs text-indigo-900/80">Biaya operasional dan pembelian aset tetap</p>
                 </div>
               </div>
               <button
@@ -1007,11 +1007,11 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
 
         {/* Transaksi Tripay Terbaru */}
         {sec.table_latest_tripay && (
-        <div className="bg-white border border-sky-200 rounded-xl overflow-hidden">
-          <div className="px-5 py-3.5 bg-sky-50/70 border-b border-sky-200 flex items-center justify-between">
+        <div className="bg-white border-2 border-sky-400 rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 bg-sky-100/80 border-b-2 border-sky-300 flex items-center justify-between">
             <div>
-              <h4 className="text-sm font-semibold text-sky-950">Transaksi Tripay Terbaru</h4>
-              <p className="text-xs text-sky-800/80">Pembacaan read-only dari merchant Tripay beserta rincian biaya merchant & dana bersih</p>
+              <h4 className="text-sm font-bold text-sky-950">Transaksi Tripay Terbaru</h4>
+              <p className="text-xs text-sky-900/80">Pembacaan read-only dari merchant Tripay beserta rincian biaya merchant & dana bersih</p>
             </div>
             <button
               onClick={() => onNavigate('transactions', { subTab: 'tripay' })}

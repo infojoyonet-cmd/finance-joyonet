@@ -3239,6 +3239,443 @@ coreRouter.post('/manual-payments', requireAuth, (req: AuthenticatedRequest, res
   }
 });
 
+function verifyManualPaymentInTx(
+  db: ReturnType<typeof getDb>,
+  mp: any,
+  actorId: number,
+  actorUsername: string,
+  notes?: string,
+  actionType: 'VERIFY_MANUAL_PAYMENT' | 'EDIT_MANUAL_PAYMENT' = 'VERIFY_MANUAL_PAYMENT',
+) {
+  const pm = db.prepare(`SELECT * FROM payment_methods WHERE id = ?`).get(mp.payment_method_id) as any;
+  if (!pm) throw new Error('Metode pembayaran tidak valid.');
+  const piutangCoaId = getCoaByCode(db, '1110').id;
+  const saldoPelCoaId = getCoaByCode(db, '2105').id;
+  const deferredRevCoaId = getCoaByCode(db, '2104').id;
+  const revCoaId = getCoaByCode(db, '4101').id;
+
+  const lines: Array<{ coaId: number; debit: number; credit: number; description: string }> = [
+    {
+      coaId: pm.default_coa_id,
+      debit: mp.amount,
+      credit: 0,
+      description: `Penerimaan ${pm.name} (${mp.payment_number})`,
+    },
+  ];
+
+  let targetInvoiceIds: number[] = [];
+  if (mp.invoice_ids_json) {
+    try {
+      const parsed = JSON.parse(mp.invoice_ids_json);
+      if (Array.isArray(parsed)) targetInvoiceIds = Array.from(new Set(parsed.map(Number).filter(Boolean)));
+    } catch {
+      // ignore
+    }
+  }
+  if (targetInvoiceIds.length === 0 && mp.invoice_id) {
+    targetInvoiceIds = [Number(mp.invoice_id)];
+  }
+
+  if (targetInvoiceIds.length > 0) {
+    let remainingToAllocate = roundMoney(mp.amount);
+    let totalSettledToInvoices = 0;
+    const invSummaryNums: string[] = [];
+
+    for (const invId of targetInvoiceIds) {
+      const inv = db.prepare(`SELECT * FROM invoices WHERE id = ?`).get(invId) as any;
+      if (!inv) throw new Error(`Invoice #${invId} tidak ditemukan.`);
+      invSummaryNums.push(inv.invoice_number);
+      const settled = roundMoney(Math.min(remainingToAllocate, inv.remaining_amount));
+      if (settled > 0) {
+        lines.push({
+          coaId: piutangCoaId,
+          debit: 0,
+          credit: settled,
+          description: `Pelunasan piutang ${inv.invoice_number}`,
+        });
+        const newPaid = roundMoney(inv.paid_amount + settled);
+        const newRem = roundMoney(Math.max(0, inv.amount - newPaid));
+        const newStatus = newRem <= 0.01 ? 'Lunas' : 'Dibayar sebagian';
+        db.prepare(
+          `UPDATE invoices SET paid_amount = ?, remaining_amount = ?, status = ?, updated_at = datetime('now') WHERE id = ?`,
+        ).run(newPaid, newRem, newStatus, inv.id);
+        remainingToAllocate = roundMoney(remainingToAllocate - settled);
+        totalSettledToInvoices = roundMoney(totalSettledToInvoices + settled);
+      }
+    }
+
+    if (totalSettledToInvoices > 0) {
+      lines.push({
+        coaId: deferredRevCoaId,
+        debit: totalSettledToInvoices,
+        credit: 0,
+        description: `Pengakuan pendapatan ditangguhkan (${mp.payment_number})`,
+      });
+      lines.push({
+        coaId: revCoaId,
+        debit: 0,
+        credit: totalSettledToInvoices,
+        description: `Pendapatan internet diterima (${mp.payment_number})`,
+      });
+    }
+
+    if (remainingToAllocate > 0.01) {
+      lines.push({
+        coaId: saldoPelCoaId,
+        debit: 0,
+        credit: remainingToAllocate,
+        description: `Kelebihan pembayaran ${invSummaryNums.join(', ')} (Saldo Pelanggan)`,
+      });
+      db.prepare(
+        `INSERT INTO customer_balances (customer_id, source_type, source_id, amount, remaining_credit, notes)
+         VALUES (?, 'MANUAL_OVERPAY', ?, ?, ?, ?)`,
+      ).run(mp.customer_id, mp.id, remainingToAllocate, remainingToAllocate, `Kelebihan bayar ${mp.payment_number}`);
+    }
+  } else {
+    lines.push({
+      coaId: revCoaId,
+      debit: 0,
+      credit: mp.amount,
+      description: `Penerimaan manual tanpa invoice (${mp.payment_number})`,
+    });
+  }
+
+  const aiLogRow = db
+    .prepare(
+      `SELECT source_channel, telegram_username, topic_label
+       FROM ai_entry_logs WHERE ref_number = ? ORDER BY id DESC LIMIT 1`,
+    )
+    .get(mp.payment_number) as
+    | { source_channel?: string; telegram_username?: string; topic_label?: string }
+    | undefined;
+  const oldJournalMeta = mp.journal_id
+    ? (db.prepare(`SELECT source_channel, source_meta FROM journals WHERE id = ?`).get(mp.journal_id) as
+        | { source_channel?: string; source_meta?: string }
+        | undefined)
+    : undefined;
+  const mpSourceChannel = aiLogRow?.source_channel || oldJournalMeta?.source_channel || '';
+  const mpSourceMeta =
+    mpSourceChannel === 'TELEGRAM'
+      ? `${aiLogRow?.telegram_username ? `@${aiLogRow.telegram_username} ` : ''}${aiLogRow?.topic_label ? `(${aiLogRow.topic_label})` : 'Bot Telegram'}`.trim()
+      : mpSourceChannel === 'WEB_AI'
+      ? 'Input AI Web'
+      : oldJournalMeta?.source_meta || '';
+
+  const journalId = createJournal(db, {
+    journalDate: mp.payment_date,
+    referenceType: 'MANUAL_PAYMENT',
+    referenceId: mp.id,
+    referenceCode: mp.payment_number,
+    description: `${actionType === 'EDIT_MANUAL_PAYMENT' ? 'Koreksi pembayaran manual' : 'Verifikasi pembayaran manual'} ${mp.payment_number} via ${pm.name}`,
+    sourceChannel: mpSourceChannel,
+    sourceMeta: mpSourceMeta,
+    createdBy: mp.received_by_user_id,
+    approvedBy: actorId,
+    prefix: 'MAN',
+    lines,
+  });
+
+  const jRow = db.prepare(`SELECT journal_number FROM journals WHERE id = ?`).get(journalId) as
+    | { journal_number?: string }
+    | undefined;
+  const jNumber = String(jRow?.journal_number || '');
+
+  const cust = db.prepare(`SELECT name FROM customers WHERE id = ?`).get(mp.customer_id) as { name?: string } | undefined;
+  db.prepare(
+    `UPDATE ai_entry_logs SET journal_id = ?, journal_number = ?, amount = ?, description = ?, status = 'TERVERIFIKASI' WHERE ref_number = ?`,
+  ).run(
+    journalId,
+    jNumber,
+    mp.amount,
+    `Pembayaran ${cust?.name || 'Pelanggan'} via ${pm.name}`,
+    mp.payment_number,
+  );
+
+  db.prepare(
+    `UPDATE manual_payments SET verification_status = 'TERVERIFIKASI', verified_by = ?, verified_at = datetime('now'), journal_id = ?, updated_at = datetime('now') WHERE id = ?`,
+  ).run(actorId, journalId, mp.id);
+
+  db.prepare(
+    `INSERT INTO reconciliation_history (manual_payment_id, invoice_id, customer_id, action, previous_status, new_status, notes, actor_id)
+     VALUES (?, ?, ?, ?, ?, 'TERVERIFIKASI', ?, ?)`,
+  ).run(
+    mp.id,
+    mp.invoice_id,
+    mp.customer_id,
+    actionType,
+    mp.verification_status || 'MENUNGGU_VERIFIKASI',
+    notes || `Diverifikasi ke jurnal #${journalId}`,
+    actorId,
+  );
+
+  if (actionType === 'VERIFY_MANUAL_PAYMENT') {
+    logAudit(db, {
+      userId: actorId,
+      username: actorUsername,
+      action: 'VERIFY_MANUAL_PAYMENT',
+      entityType: 'manual_payments',
+      entityId: mp.id,
+      summary: `Memverifikasi pembayaran manual ${mp.payment_number} -> Jurnal #${journalId}`,
+    });
+  }
+
+  return { status: 'TERVERIFIKASI', journalId };
+}
+
+coreRouter.patch('/manual-payments/:id', requireAuth, (req: AuthenticatedRequest, res) => {
+  try {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const b = req.body || {};
+
+    const result = db.transaction(() => {
+      const mp = db.prepare(`SELECT * FROM manual_payments WHERE id = ?`).get(id) as any;
+      if (!mp) throw new Error('Pembayaran manual tidak ditemukan.');
+      if (mp.verification_status === 'DITOLAK') {
+        throw new Error('Pembayaran yang sudah ditolak tidak dapat diedit; silakan catat pembayaran baru.');
+      }
+
+      const oldPm = db.prepare(`SELECT * FROM payment_methods WHERE id = ?`).get(mp.payment_method_id) as any;
+      const newMethodId = Number(b.payment_method_id || mp.payment_method_id);
+      const pm = db.prepare(`SELECT * FROM payment_methods WHERE id = ?`).get(newMethodId) as any;
+      if (!pm) throw new Error('Metode pembayaran tidak valid.');
+
+      const isSuper = req.user!.role === 'SUPERADMIN';
+      const canVerify = isSuper || Boolean(req.user!.permissions.verify_manual_payments);
+      if (mp.verification_status === 'TERVERIFIKASI' && !canVerify) {
+        throw new Error('Hanya Admin/Owner dengan izin verifikasi yang dapat mengedit pembayaran terverifikasi.');
+      }
+
+      const checkMethodPerm = (methodRow: any) => {
+        if (!methodRow || canVerify || isSuper) return;
+        const isCash = methodRow.code === 'CASH';
+        if (!isCash && !req.user!.permissions.record_manual_bank) {
+          throw new Error('Role Anda hanya diizinkan mengelola pembayaran tunai.');
+        }
+        if (isCash && !req.user!.permissions.record_manual_cash) {
+          throw new Error('Tidak memiliki izin mengelola pembayaran tunai.');
+        }
+      };
+      checkMethodPerm(oldPm);
+      checkMethodPerm(pm);
+
+      const amount = roundMoney(Number(b.amount));
+      const customerId = Number(b.customer_id);
+      const payDateStr = String(b.payment_date || mp.payment_date || getJakartaTodayYmd()).trim();
+      if (!customerId || amount <= 0 || !payDateStr) {
+        throw new Error('Pelanggan, tanggal pembayaran, dan nominal > 0 wajib diisi.');
+      }
+      const customerRow = db.prepare(`SELECT id, name FROM customers WHERE id = ?`).get(customerId) as any;
+      if (!customerRow) throw new Error('Pelanggan tidak ditemukan.');
+
+      const refNo = String(b.reference_number ?? mp.reference_number ?? '').trim();
+      if (refNo) {
+        const dup = db
+          .prepare(`SELECT id FROM manual_payments WHERE reference_number = ? AND verification_status != 'DITOLAK' AND id != ?`)
+          .get(refNo, id);
+        if (dup) {
+          throw new Error(`Nomor referensi transfer "${refNo}" sudah tercatat pada transaksi lain.`);
+        }
+      }
+
+      const rawIds: number[] = Array.isArray(b.invoice_ids)
+        ? b.invoice_ids.map((v: unknown) => Number(v)).filter((n: number) => Number.isInteger(n) && n > 0)
+        : b.invoice_id
+        ? [Number(b.invoice_id)]
+        : [];
+      const invoiceIds = Array.from(new Set(rawIds));
+
+      const beforeData = {
+        customer_id: mp.customer_id,
+        invoice_id: mp.invoice_id,
+        invoice_ids_json: mp.invoice_ids_json,
+        payment_date: mp.payment_date,
+        amount: mp.amount,
+        payment_method_id: mp.payment_method_id,
+        reference_number: mp.reference_number,
+        notes: mp.notes,
+        verification_status: mp.verification_status,
+      };
+
+      const wasVerified = mp.verification_status === 'TERVERIFIKASI';
+      if (wasVerified) {
+        const overpayRows = db
+          .prepare(
+            `SELECT id, amount, remaining_credit FROM customer_balances
+             WHERE source_type = 'MANUAL_OVERPAY' AND source_id = ?`,
+          )
+          .all(mp.id) as Array<{ id: number; amount: number; remaining_credit: number }>;
+        for (const cb of overpayRows) {
+          if (roundMoney(cb.remaining_credit) + 0.01 < roundMoney(cb.amount)) {
+            throw new Error('Saldo deposit kelebihan bayar dari transaksi ini sudah dipakai untuk tagihan lain sehingga tidak dapat diedit.');
+          }
+        }
+        db.prepare(`DELETE FROM customer_balances WHERE source_type = 'MANUAL_OVERPAY' AND source_id = ?`).run(mp.id);
+
+        if (mp.journal_id) {
+          const oldLines = db
+            .prepare(`SELECT description, credit FROM journal_lines WHERE journal_id = ? AND credit > 0`)
+            .all(mp.journal_id) as Array<{ description: string; credit: number }>;
+          const todayWib = getJakartaTodayYmd();
+          for (const line of oldLines) {
+            if (!String(line.description || '').startsWith('Pelunasan piutang ')) continue;
+            const invNum = String(line.description).replace('Pelunasan piutang ', '').trim();
+            const inv = db.prepare(`SELECT * FROM invoices WHERE invoice_number = ?`).get(invNum) as any;
+            if (inv) {
+              const newPaid = roundMoney(Math.max(0, Number(inv.paid_amount || 0) - Number(line.credit || 0)));
+              const newRem = roundMoney(Math.max(0, Number(inv.amount || 0) - newPaid));
+              const newStatus =
+                newRem <= 0.01
+                  ? 'Lunas'
+                  : newPaid > 0.01
+                  ? 'Dibayar sebagian'
+                  : String(inv.due_date || '').slice(0, 10) < todayWib
+                  ? 'Terlambat'
+                  : 'Belum dibayar';
+              db.prepare(
+                `UPDATE invoices SET paid_amount = ?, remaining_amount = ?, status = ?, updated_at = datetime('now') WHERE id = ?`,
+              ).run(newPaid, newRem, newStatus, inv.id);
+            }
+          }
+          const oldJrn = db.prepare(`SELECT status FROM journals WHERE id = ?`).get(mp.journal_id) as any;
+          if (oldJrn && oldJrn.status !== 'REVERSED') {
+            reverseJournal(
+              db,
+              mp.journal_id,
+              `Koreksi / Edit pembayaran manual ${mp.payment_number}`,
+              req.user!.id,
+              req.user!.username,
+            );
+          }
+        }
+      }
+
+      const pendingRows = db
+        .prepare(
+          `SELECT id, payment_number, invoice_id, invoice_ids_json
+           FROM manual_payments
+           WHERE customer_id = ? AND verification_status = 'MENUNGGU_VERIFIKASI' AND id != ?`,
+        )
+        .all(customerId, id) as Array<{ id: number; payment_number: string; invoice_id: number | null; invoice_ids_json: string }>;
+
+      const pendingInvoiceMap = new Map<number, string>();
+      for (const pr of pendingRows) {
+        if (pr.invoice_id) pendingInvoiceMap.set(Number(pr.invoice_id), pr.payment_number);
+        if (pr.invoice_ids_json) {
+          try {
+            const parsed = JSON.parse(pr.invoice_ids_json);
+            if (Array.isArray(parsed)) {
+              for (const x of parsed) {
+                if (Number(x) > 0) pendingInvoiceMap.set(Number(x), pr.payment_number);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      for (const invId of invoiceIds) {
+        const inv = db
+          .prepare(`SELECT id, invoice_number, customer_id, billing_period, status, remaining_amount FROM invoices WHERE id = ?`)
+          .get(invId) as any;
+        if (!inv || inv.customer_id !== customerId || inv.status === 'Dibatalkan') {
+          throw new Error(`Invoice #${invId} tidak valid atau bukan milik pelanggan terpilih.`);
+        }
+        if (inv.status === 'Lunas' || roundMoney(inv.remaining_amount) <= 0) {
+          throw new Error(`Invoice ${inv.invoice_number} (${inv.billing_period}) sudah berstatus Lunas.`);
+        }
+        const pendingPayNo = pendingInvoiceMap.get(invId);
+        if (pendingPayNo) {
+          throw new Error(
+            `Tagihan ${inv.invoice_number} (${inv.billing_period}) sudah diajukan pada pembayaran manual ${pendingPayNo} (Menunggu Verifikasi).`,
+          );
+        }
+      }
+
+      const nextProofFilename =
+        typeof b.proof_filename === 'string' && b.proof_filename.trim() ? b.proof_filename.trim() : mp.proof_filename;
+      const nextProofDataUrl =
+        typeof b.proof_data_url === 'string' && b.proof_data_url.trim() ? b.proof_data_url : mp.proof_data_url;
+
+      db.prepare(
+        `UPDATE manual_payments SET
+          customer_id = ?,
+          invoice_id = ?,
+          invoice_ids_json = ?,
+          payment_date = ?,
+          amount = ?,
+          payment_method_id = ?,
+          reference_number = ?,
+          destination_account = ?,
+          proof_filename = ?,
+          proof_data_url = ?,
+          notes = ?,
+          updated_at = datetime('now')
+         WHERE id = ?`,
+      ).run(
+        customerId,
+        invoiceIds[0] ?? null,
+        invoiceIds.length > 0 ? JSON.stringify(invoiceIds) : '',
+        payDateStr,
+        amount,
+        pm.id,
+        refNo,
+        String(b.destination_account ?? mp.destination_account ?? ''),
+        nextProofFilename,
+        nextProofDataUrl,
+        String(b.notes ?? mp.notes ?? ''),
+        id,
+      );
+
+      let newJournalId: number | null = null;
+      if (wasVerified) {
+        const updatedMp = db.prepare(`SELECT * FROM manual_payments WHERE id = ?`).get(id) as any;
+        const verRes = verifyManualPaymentInTx(
+          db,
+          updatedMp,
+          req.user!.id,
+          req.user!.username,
+          `Koreksi data pembayaran manual ${mp.payment_number}`,
+          'EDIT_MANUAL_PAYMENT',
+        );
+        newJournalId = verRes.journalId;
+      } else {
+        db.prepare(`UPDATE ai_entry_logs SET amount = ?, description = ? WHERE ref_number = ?`).run(
+          amount,
+          `Pembayaran ${customerRow.name} via ${pm.name}`,
+          mp.payment_number,
+        );
+      }
+
+      logAudit(db, {
+        userId: req.user!.id,
+        username: req.user!.username,
+        action: 'EDIT_MANUAL_PAYMENT',
+        entityType: 'manual_payments',
+        entityId: id,
+        summary: `Mengedit pembayaran manual ${mp.payment_number} menjadi Rp${amount.toLocaleString('id-ID')}${newJournalId ? ` (Jurnal #${newJournalId})` : ''}`,
+        beforeData,
+        afterData: {
+          customer_id: customerId,
+          invoice_ids: invoiceIds,
+          payment_date: payDateStr,
+          amount,
+          payment_method_id: pm.id,
+          reference_number: refNo,
+          newJournalId,
+        },
+      });
+
+      return { id, payment_number: mp.payment_number, verification_status: mp.verification_status, journalId: newJournalId };
+    })();
+
+    res.json({ ok: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal memperbarui pembayaran manual.' });
+  }
+});
+
 coreRouter.post(
   '/manual-payments/:id/verify',
   requireAuth,
@@ -3272,155 +3709,7 @@ coreRouter.post(
           return { status: 'DITOLAK' };
         }
 
-        const pm = db.prepare(`SELECT * FROM payment_methods WHERE id = ?`).get(mp.payment_method_id) as any;
-        const piutangCoaId = getCoaByCode(db, '1110').id;
-        const saldoPelCoaId = getCoaByCode(db, '2105').id;
-        const deferredRevCoaId = getCoaByCode(db, '2104').id;
-        const revCoaId = getCoaByCode(db, '4101').id;
-
-        const lines: Array<{ coaId: number; debit: number; credit: number; description: string }> = [
-          {
-            coaId: pm.default_coa_id,
-            debit: mp.amount,
-            credit: 0,
-            description: `Penerimaan ${pm.name} (${mp.payment_number})`,
-          },
-        ];
-
-        let targetInvoiceIds: number[] = [];
-        if (mp.invoice_ids_json) {
-          try {
-            const parsed = JSON.parse(mp.invoice_ids_json);
-            if (Array.isArray(parsed)) targetInvoiceIds = Array.from(new Set(parsed.map(Number).filter(Boolean)));
-          } catch {
-            // ignore
-          }
-        }
-        if (targetInvoiceIds.length === 0 && mp.invoice_id) {
-          targetInvoiceIds = [Number(mp.invoice_id)];
-        }
-
-        if (targetInvoiceIds.length > 0) {
-          let remainingToAllocate = roundMoney(mp.amount);
-          let totalSettledToInvoices = 0;
-          const invSummaryNums: string[] = [];
-
-          for (const invId of targetInvoiceIds) {
-            const inv = db.prepare(`SELECT * FROM invoices WHERE id = ?`).get(invId) as any;
-            if (!inv) throw new Error(`Invoice #${invId} tidak ditemukan.`);
-            invSummaryNums.push(inv.invoice_number);
-            const settled = roundMoney(Math.min(remainingToAllocate, inv.remaining_amount));
-            if (settled > 0) {
-              lines.push({
-                coaId: piutangCoaId,
-                debit: 0,
-                credit: settled,
-                description: `Pelunasan piutang ${inv.invoice_number}`,
-              });
-              const newPaid = roundMoney(inv.paid_amount + settled);
-              const newRem = roundMoney(Math.max(0, inv.amount - newPaid));
-              const newStatus = newRem <= 0.01 ? 'Lunas' : 'Dibayar sebagian';
-              db.prepare(
-                `UPDATE invoices SET paid_amount = ?, remaining_amount = ?, status = ?, updated_at = datetime('now') WHERE id = ?`,
-              ).run(newPaid, newRem, newStatus, inv.id);
-              remainingToAllocate = roundMoney(remainingToAllocate - settled);
-              totalSettledToInvoices = roundMoney(totalSettledToInvoices + settled);
-            }
-          }
-
-          if (totalSettledToInvoices > 0) {
-            lines.push({
-              coaId: deferredRevCoaId,
-              debit: totalSettledToInvoices,
-              credit: 0,
-              description: `Pengakuan pendapatan ditangguhkan (${mp.payment_number})`,
-            });
-            lines.push({
-              coaId: revCoaId,
-              debit: 0,
-              credit: totalSettledToInvoices,
-              description: `Pendapatan internet diterima (${mp.payment_number})`,
-            });
-          }
-
-          if (remainingToAllocate > 0.01) {
-            lines.push({
-              coaId: saldoPelCoaId,
-              debit: 0,
-              credit: remainingToAllocate,
-              description: `Kelebihan pembayaran ${invSummaryNums.join(', ')} (Saldo Pelanggan)`,
-            });
-            db.prepare(
-              `INSERT INTO customer_balances (customer_id, source_type, source_id, amount, remaining_credit, notes)
-               VALUES (?, 'MANUAL_OVERPAY', ?, ?, ?, ?)`,
-            ).run(mp.customer_id, mp.id, remainingToAllocate, remainingToAllocate, `Kelebihan bayar ${mp.payment_number}`);
-          }
-        } else {
-          lines.push({
-            coaId: revCoaId,
-            debit: 0,
-            credit: mp.amount,
-            description: `Penerimaan manual tanpa invoice (${mp.payment_number})`,
-          });
-        }
-
-        const aiLogRow = db
-          .prepare(
-            `SELECT source_channel, telegram_username, topic_label
-             FROM ai_entry_logs WHERE ref_number = ? ORDER BY id DESC LIMIT 1`,
-          )
-          .get(mp.payment_number) as
-          | { source_channel?: string; telegram_username?: string; topic_label?: string }
-          | undefined;
-        const mpSourceChannel = aiLogRow?.source_channel || '';
-        const mpSourceMeta =
-          mpSourceChannel === 'TELEGRAM'
-            ? `${aiLogRow?.telegram_username ? `@${aiLogRow.telegram_username} ` : ''}${aiLogRow?.topic_label ? `(${aiLogRow.topic_label})` : 'Bot Telegram'}`.trim()
-            : mpSourceChannel === 'WEB_AI'
-            ? 'Input AI Web'
-            : '';
-
-        const journalId = createJournal(db, {
-          journalDate: mp.payment_date,
-          referenceType: 'MANUAL_PAYMENT',
-          referenceId: mp.id,
-          referenceCode: mp.payment_number,
-          description: `Verifikasi pembayaran manual ${mp.payment_number} via ${pm.name}`,
-          sourceChannel: mpSourceChannel,
-          sourceMeta: mpSourceMeta,
-          createdBy: mp.received_by_user_id,
-          approvedBy: req.user!.id,
-          prefix: 'MAN',
-          lines,
-        });
-
-        const jRow = db.prepare(`SELECT journal_number FROM journals WHERE id = ?`).get(journalId) as
-          | { journal_number?: string }
-          | undefined;
-        const jNumber = String(jRow?.journal_number || '');
-
-        db.prepare(
-          `UPDATE ai_entry_logs SET journal_id = ?, journal_number = ?, status = 'TERVERIFIKASI' WHERE ref_number = ?`,
-        ).run(journalId, jNumber, mp.payment_number);
-
-        db.prepare(
-          `UPDATE manual_payments SET verification_status = 'TERVERIFIKASI', verified_by = ?, verified_at = datetime('now'), journal_id = ?, updated_at = datetime('now') WHERE id = ?`,
-        ).run(req.user!.id, journalId, id);
-
-        db.prepare(
-          `INSERT INTO reconciliation_history (manual_payment_id, invoice_id, customer_id, action, previous_status, new_status, notes, actor_id)
-           VALUES (?, ?, ?, 'VERIFY_MANUAL_PAYMENT', 'MENUNGGU_VERIFIKASI', 'TERVERIFIKASI', ?, ?)`,
-        ).run(mp.id, mp.invoice_id, mp.customer_id, notes || `Diverifikasi ke jurnal #${journalId}`, req.user!.id);
-
-        logAudit(db, {
-          userId: req.user!.id,
-          username: req.user!.username,
-          action: 'VERIFY_MANUAL_PAYMENT',
-          entityType: 'manual_payments',
-          entityId: id,
-          summary: `Memverifikasi pembayaran manual ${mp.payment_number} -> Jurnal #${journalId}`,
-        });
-        return { status: 'TERVERIFIKASI', journalId };
+        return verifyManualPaymentInTx(db, mp, req.user!.id, req.user!.username, notes, 'VERIFY_MANUAL_PAYMENT');
       })();
 
       res.json(result);
@@ -3667,6 +3956,294 @@ coreRouter.post('/expenses', requireAuth, requirePermission('manage_expenses'), 
   }
 });
 
+coreRouter.patch('/expenses/:id', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
+  try {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const b = req.body || {};
+    const amount = roundMoney(Number(b.amount));
+    const requestedPayStatus = b.payment_status === 'BELUM_DIBAYAR' ? 'BELUM_DIBAYAR' : 'LUNAS';
+
+    if (!b.category_id || !b.description || amount <= 0) {
+      res.status(400).json({ error: 'Kategori, deskripsi, dan nominal > 0 wajib diisi.' });
+      return;
+    }
+
+    const cat = db.prepare(`SELECT * FROM expense_categories WHERE id = ?`).get(Number(b.category_id)) as any;
+    if (!cat) {
+      res.status(400).json({ error: 'Kategori pengeluaran tidak ditemukan.' });
+      return;
+    }
+
+    const txDate = String(b.transaction_date || getJakartaTodayYmd()).trim();
+    const accPeriod = String(b.accounting_period || txDate.slice(0, 7)).trim();
+    const vendorName = String(b.vendor_name ?? '').trim();
+    const dueDate = String(b.due_date ?? '').trim();
+    const desc = String(b.description).trim();
+
+    const result = db.transaction(() => {
+      const exp = db.prepare(`SELECT * FROM expenses WHERE id = ?`).get(id) as any;
+      if (!exp) throw new Error('Pengeluaran tidak ditemukan.');
+      if (exp.status === 'DIBATALKAN') throw new Error('Pengeluaran yang sudah dibatalkan tidak dapat diedit.');
+
+      const hasSettlement = Boolean(exp.settlement_journal_id);
+      if (hasSettlement && requestedPayStatus === 'BELUM_DIBAYAR') {
+        throw new Error('Tagihan ini sudah dilunasi; tidak dapat diubah kembali menjadi Belum Dibayar saat edit.');
+      }
+
+      const paymentStatus = hasSettlement ? 'LUNAS' : requestedPayStatus;
+      const isUnpaidBill = paymentStatus === 'BELUM_DIBAYAR';
+      const isFixedAsset = Boolean(b.is_fixed_asset ?? cat.is_fixed_asset);
+
+      let targetCoaId = Number(b.target_coa_id || cat.default_coa_id);
+      if (isFixedAsset) {
+        const targetCoa = db.prepare(`SELECT id, code, category FROM coa_accounts WHERE id = ?`).get(targetCoaId) as any;
+        if (!targetCoa || (targetCoa.category !== 'ASET' && !String(targetCoa.code || '').startsWith('12'))) {
+          targetCoaId = getCoaByCode(db, '1201').id;
+        }
+      }
+
+      const sourceCoaId = hasSettlement
+        ? Number(b.payable_coa_id || exp.source_coa_id)
+        : isUnpaidBill
+        ? Number(b.payable_coa_id || b.source_coa_id || getCoaByCode(db, '2101').id)
+        : Number(b.source_coa_id || exp.source_coa_id);
+      if (!sourceCoaId) throw new Error('Rekening sumber dana / akun utang wajib dipilih.');
+
+      const existingAsset = db.prepare(`SELECT * FROM fixed_assets WHERE expense_id = ?`).get(id) as any;
+      if (existingAsset && Number(existingAsset.accumulated_depreciation || 0) > 0) {
+        if (Math.abs(Number(existingAsset.acquisition_cost) - amount) > 0.01 || !isFixedAsset) {
+          throw new Error('Aset tetap ini sudah memiliki penyusutan sehingga nominal & status asetnya tidak dapat diubah.');
+        }
+      }
+
+      const beforeData = {
+        category_id: exp.category_id,
+        description: exp.description,
+        vendor_name: exp.vendor_name,
+        amount: exp.amount,
+        transaction_date: exp.transaction_date,
+        accounting_period: exp.accounting_period,
+        source_coa_id: exp.source_coa_id,
+        target_coa_id: exp.target_coa_id,
+        payment_status: exp.payment_status,
+        is_fixed_asset: exp.is_fixed_asset,
+      };
+
+      const oldJrnMeta = exp.journal_id
+        ? (db.prepare(`SELECT source_channel, source_meta, status FROM journals WHERE id = ?`).get(exp.journal_id) as any)
+        : null;
+      const aiRow = db
+        .prepare(`SELECT source_channel, telegram_username, topic_label FROM ai_entry_logs WHERE ref_number = ? ORDER BY id DESC LIMIT 1`)
+        .get(exp.expense_number) as any;
+      const sourceChannel = oldJrnMeta?.source_channel || aiRow?.source_channel || '';
+      const sourceMeta =
+        oldJrnMeta?.source_meta ||
+        (sourceChannel === 'TELEGRAM'
+          ? `${aiRow?.telegram_username ? `@${aiRow.telegram_username} ` : ''}${aiRow?.topic_label ? `(${aiRow.topic_label})` : 'Bot Telegram'}`.trim()
+          : sourceChannel === 'WEB_AI'
+          ? 'Input AI Web'
+          : '');
+
+      // If this was a paid vendor bill, reverse old settlement journal and extract payCoaId before reversing primary journal
+      let newSettlementJournalId = exp.settlement_journal_id || null;
+      if (hasSettlement) {
+        const stlLines = db
+          .prepare(`SELECT coa_id, debit, credit FROM journal_lines WHERE journal_id = ?`)
+          .all(exp.settlement_journal_id) as Array<{ coa_id: number; debit: number; credit: number }>;
+        const payCoaLine = stlLines.find((l) => Number(l.credit) > 0);
+        const stlJrn = db.prepare(`SELECT journal_date, status FROM journals WHERE id = ?`).get(exp.settlement_journal_id) as any;
+        if (stlJrn && stlJrn.status !== 'REVERSED') {
+          reverseJournal(
+            db,
+            exp.settlement_journal_id,
+            `Koreksi pelunasan ${exp.expense_number}`,
+            req.user!.id,
+            req.user!.username,
+          );
+        }
+        if (payCoaLine) {
+          newSettlementJournalId = createJournal(db, {
+            journalDate: exp.paid_at || txDate,
+            referenceType: 'AP_PAYMENT',
+            referenceId: exp.id,
+            referenceCode: exp.expense_number,
+            description: `Koreksi pelunasan hutang ${exp.expense_number}${vendorName ? ` (${vendorName})` : ''}: ${desc}`,
+            sourceChannel,
+            sourceMeta,
+            createdBy: req.user!.id,
+            approvedBy: req.user!.id,
+            prefix: 'PAY',
+            lines: [
+              { coaId: sourceCoaId, debit: amount, credit: 0, description: `Pelunasan hutang ${exp.expense_number}` },
+              { coaId: payCoaLine.coa_id, debit: 0, credit: amount, description: `Pembayaran ${exp.expense_number}` },
+            ],
+          });
+        }
+      }
+
+      if (exp.journal_id && oldJrnMeta?.status !== 'REVERSED') {
+        reverseJournal(
+          db,
+          exp.journal_id,
+          `Koreksi / Edit pengeluaran ${exp.expense_number}`,
+          req.user!.id,
+          req.user!.username,
+        );
+      }
+
+      const newJournalId = createJournal(db, {
+        journalDate: txDate,
+        referenceType: isFixedAsset ? 'ASSET_PURCHASE' : isUnpaidBill || hasSettlement ? 'VENDOR_BILL' : 'EXPENSE',
+        referenceId: exp.id,
+        referenceCode: exp.expense_number,
+        description: `${isFixedAsset ? 'Pembelian Aset Tetap' : isUnpaidBill || hasSettlement ? 'Tagihan Vendor (Hutang)' : 'Pengeluaran'}: ${desc}${vendorName ? ` · ${vendorName}` : ''}`,
+        sourceChannel,
+        sourceMeta,
+        createdBy: req.user!.id,
+        approvedBy: req.user!.id,
+        prefix: isUnpaidBill || hasSettlement ? 'AP' : 'EXP',
+        lines: [
+          { coaId: targetCoaId, debit: amount, credit: 0, description: desc },
+          {
+            coaId: sourceCoaId,
+            debit: 0,
+            credit: amount,
+            description: isUnpaidBill || hasSettlement ? `Hutang tagihan ${exp.expense_number}` : `Pembayaran ${exp.expense_number}`,
+          },
+        ],
+      });
+
+      const nextProofFilename =
+        typeof b.proof_filename === 'string' && b.proof_filename.trim() ? b.proof_filename.trim() : exp.proof_filename;
+      const nextProofDataUrl =
+        typeof b.proof_data_url === 'string' && b.proof_data_url.trim() ? b.proof_data_url : exp.proof_data_url;
+      const nextPaidAt = isUnpaidBill ? '' : exp.paid_at || txDate;
+
+      db.prepare(
+        `UPDATE expenses SET
+          category_id = ?,
+          description = ?,
+          amount = ?,
+          transaction_date = ?,
+          accounting_period = ?,
+          source_coa_id = ?,
+          target_coa_id = ?,
+          is_fixed_asset = ?,
+          payment_status = ?,
+          due_date = ?,
+          vendor_name = ?,
+          paid_at = ?,
+          proof_filename = ?,
+          proof_data_url = ?,
+          journal_id = ?,
+          settlement_journal_id = ?
+         WHERE id = ?`,
+      ).run(
+        cat.id,
+        desc,
+        amount,
+        txDate,
+        accPeriod,
+        sourceCoaId,
+        targetCoaId,
+        isFixedAsset ? 1 : 0,
+        paymentStatus,
+        dueDate,
+        vendorName,
+        nextPaidAt,
+        nextProofFilename,
+        nextProofDataUrl,
+        newJournalId,
+        newSettlementJournalId,
+        id,
+      );
+
+      if (isFixedAsset) {
+        const usefulLife = Math.max(1, Number(b.useful_life_months || existingAsset?.useful_life_months || 36));
+        const salvage = Math.max(0, Number(b.salvage_value ?? existingAsset?.salvage_value ?? 0));
+        const monthlyDepr = roundMoney(Math.max(0, amount - salvage) / usefulLife);
+        if (existingAsset) {
+          db.prepare(
+            `UPDATE fixed_assets SET
+              name = ?, acquisition_date = ?, acquisition_cost = ?, useful_life_months = ?,
+              salvage_value = ?, monthly_depreciation = ?, asset_coa_id = ?, status = 'AKTIF'
+             WHERE id = ?`,
+          ).run(
+            String(b.asset_name || desc).trim(),
+            txDate,
+            amount,
+            usefulLife,
+            salvage,
+            monthlyDepr,
+            targetCoaId,
+            existingAsset.id,
+          );
+        } else {
+          const accumCoaId = getCoaByCode(db, '1290').id;
+          const deprExpCoaId = getCoaByCode(db, '5108').id;
+          const assetCode = `AST-${accPeriod.replace('-', '')}-${id}`;
+          db.prepare(
+            `INSERT INTO fixed_assets (
+              asset_code, name, expense_id, acquisition_date, acquisition_cost, useful_life_months,
+              salvage_value, monthly_depreciation, asset_coa_id, accum_depr_coa_id, expense_depr_coa_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            assetCode,
+            String(b.asset_name || desc).trim(),
+            id,
+            txDate,
+            amount,
+            usefulLife,
+            salvage,
+            monthlyDepr,
+            targetCoaId,
+            accumCoaId,
+            deprExpCoaId,
+          );
+        }
+      } else if (existingAsset && Number(existingAsset.accumulated_depreciation || 0) <= 0) {
+        db.prepare(`UPDATE fixed_assets SET status = 'DIHAPUSBUKUKAN' WHERE id = ?`).run(existingAsset.id);
+      }
+
+      const jRow = db.prepare(`SELECT journal_number FROM journals WHERE id = ?`).get(newJournalId) as
+        | { journal_number?: string }
+        | undefined;
+      db.prepare(
+        `UPDATE ai_entry_logs SET journal_id = ?, journal_number = ?, amount = ?, description = ? WHERE ref_number = ?`,
+      ).run(newJournalId, String(jRow?.journal_number || ''), amount, desc, exp.expense_number);
+
+      logAudit(db, {
+        userId: req.user!.id,
+        username: req.user!.username,
+        action: 'EDIT_EXPENSE',
+        entityType: 'expenses',
+        entityId: id,
+        summary: `Mengedit pengeluaran ${exp.expense_number} menjadi Rp${amount.toLocaleString('id-ID')} (Jurnal #${newJournalId})`,
+        beforeData,
+        afterData: {
+          category_id: cat.id,
+          description: desc,
+          vendor_name: vendorName,
+          amount,
+          transaction_date: txDate,
+          accounting_period: accPeriod,
+          source_coa_id: sourceCoaId,
+          target_coa_id: targetCoaId,
+          payment_status: paymentStatus,
+          newJournalId,
+        },
+      });
+
+      return { id, expense_number: exp.expense_number, journal_id: newJournalId, payment_status: paymentStatus };
+    })();
+
+    res.json({ ok: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal memperbarui pengeluaran.' });
+  }
+});
+
 coreRouter.post('/expenses/:id/pay', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
   try {
     const db = getDb();
@@ -3759,6 +4336,7 @@ coreRouter.post('/expenses/:id/cancel', requireAuth, requirePermission('manage_e
       }
 
       db.prepare(`UPDATE expenses SET status = 'DIBATALKAN' WHERE id = ?`).run(id);
+      db.prepare(`UPDATE ai_entry_logs SET status = 'DIBATALKAN' WHERE ref_number = ?`).run(exp.expense_number);
 
       logAudit(db, {
         userId: req.user!.id,
@@ -4245,6 +4823,73 @@ coreRouter.post('/journals', requireAuth, requirePermission('create_manual_journ
     res.status(201).json({ id: journalId });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Gagal menyimpan jurnal manual.' });
+  }
+});
+
+coreRouter.patch('/journals/:id', requireAuth, requirePermission('create_manual_journal'), (req: AuthenticatedRequest, res) => {
+  try {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const { journal_date, description, reference_code, lines } = req.body || {};
+    if (!description || !Array.isArray(lines) || lines.length < 2) {
+      res.status(400).json({ error: 'Deskripsi dan minimal 2 baris debit/kredit wajib diisi.' });
+      return;
+    }
+
+    const result = db.transaction(() => {
+      const existing = db.prepare(`SELECT * FROM journals WHERE id = ?`).get(id) as any;
+      if (!existing) throw new Error('Jurnal tidak ditemukan.');
+      if (existing.status !== 'POSTED') throw new Error(`Jurnal berstatus ${existing.status} tidak dapat diedit.`);
+      if (existing.reference_type !== 'MANUAL_JOURNAL') {
+        throw new Error(
+          'Hanya jurnal manual (MANUAL_JOURNAL) yang dapat diedit di sini. Transaksi Pengeluaran, Pemasukan, atau Pembayaran Manual dapat diedit dari menunya masing-masing.',
+        );
+      }
+
+      reverseJournal(
+        db,
+        id,
+        `Koreksi / Edit jurnal manual ${existing.journal_number}`,
+        req.user!.id,
+        req.user!.username,
+      );
+
+      const newJournalId = createJournal(db, {
+        journalDate: String(journal_date || existing.journal_date || getJakartaTodayYmd()),
+        referenceType: 'MANUAL_JOURNAL',
+        referenceCode: String(reference_code ?? existing.reference_code ?? ''),
+        description: String(description).trim(),
+        sourceChannel: existing.source_channel || '',
+        sourceMeta: existing.source_meta || '',
+        status: 'POSTED',
+        createdBy: req.user!.id,
+        approvedBy: req.user!.id,
+        prefix: 'ADJ',
+        lines: lines.map((l: any) => ({
+          coaId: Number(l.coa_id),
+          debit: Number(l.debit || 0),
+          credit: Number(l.credit || 0),
+          description: String(l.description || ''),
+        })),
+      });
+
+      logAudit(db, {
+        userId: req.user!.id,
+        username: req.user!.username,
+        action: 'EDIT_MANUAL_JOURNAL',
+        entityType: 'journals',
+        entityId: newJournalId,
+        summary: `Mengedit jurnal manual ${existing.journal_number} -> Jurnal #${newJournalId}: ${String(description).trim()}`,
+      });
+      const newJrnRow = db.prepare(`SELECT journal_number FROM journals WHERE id = ?`).get(newJournalId) as
+        | { journal_number?: string }
+        | undefined;
+      return { id: newJournalId, journal_number: newJrnRow?.journal_number || '' };
+    })();
+
+    res.json({ ok: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal memperbarui jurnal manual.' });
   }
 });
 

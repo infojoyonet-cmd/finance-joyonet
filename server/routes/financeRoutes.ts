@@ -2503,6 +2503,142 @@ financeRouter.post('/other-incomes', requireAuth, requirePermission('manage_expe
   }
 });
 
+financeRouter.patch('/other-incomes/:id', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
+  try {
+    const db = getDb();
+    const id = Number(req.params.id);
+    const b = req.body || {};
+    const amount = roundMoney(Number(b.amount));
+    const desc = String(b.description || '').trim();
+    const payerName = String(b.payer_name ?? '').trim();
+    const notes = String(b.notes ?? '').trim();
+    const txDate = String(b.transaction_date || getJakartaTodayYmd()).trim();
+    if (!desc || amount <= 0 || !b.destination_coa_id || !b.revenue_coa_id || !/^\d{4}-\d{2}-\d{2}$/.test(txDate)) {
+      res.status(400).json({ error: 'Deskripsi, nominal > 0, tanggal valid, rekening kas/bank, dan akun pendapatan wajib diisi.' });
+      return;
+    }
+
+    const destCoa = db.prepare(`SELECT id, code, is_active FROM coa_accounts WHERE id = ?`).get(Number(b.destination_coa_id)) as any;
+    if (!destCoa || !destCoa.is_active || !String(destCoa.code || '').startsWith('110') || destCoa.code === '1105') {
+      res.status(400).json({ error: 'Rekening Kas/Bank penerima tidak valid.' });
+      return;
+    }
+
+    const revCoa = db.prepare(`SELECT id, code, category, is_active FROM coa_accounts WHERE id = ?`).get(Number(b.revenue_coa_id)) as any;
+    if (!revCoa || !revCoa.is_active || (revCoa.category !== 'PENDAPATAN' && !['3101', '3102'].includes(revCoa.code))) {
+      res.status(400).json({ error: 'Akun Pendapatan/Modal tidak valid.' });
+      return;
+    }
+
+    const accPeriod = txDate.slice(0, 7);
+
+    const result = db.transaction(() => {
+      const row = db.prepare(`SELECT * FROM other_incomes WHERE id = ?`).get(id) as any;
+      if (!row) throw new Error('Data pemasukan tidak ditemukan.');
+      if (row.status === 'DIBATALKAN') throw new Error('Pemasukan yang sudah dibatalkan tidak dapat diedit.');
+
+      const beforeData = {
+        description: row.description,
+        payer_name: row.payer_name,
+        amount: row.amount,
+        transaction_date: row.transaction_date,
+        destination_coa_id: row.destination_coa_id,
+        revenue_coa_id: row.revenue_coa_id,
+        notes: row.notes,
+      };
+
+      const oldJrnMeta = row.journal_id
+        ? (db.prepare(`SELECT source_channel, source_meta, status FROM journals WHERE id = ?`).get(row.journal_id) as any)
+        : null;
+      const aiRow = db
+        .prepare(`SELECT source_channel, telegram_username, topic_label FROM ai_entry_logs WHERE ref_number = ? ORDER BY id DESC LIMIT 1`)
+        .get(row.income_number) as any;
+      const sourceChannel = oldJrnMeta?.source_channel || aiRow?.source_channel || row.source_channel || '';
+      const sourceMeta =
+        oldJrnMeta?.source_meta ||
+        (sourceChannel === 'TELEGRAM'
+          ? `${aiRow?.telegram_username ? `@${aiRow.telegram_username} ` : ''}${aiRow?.topic_label ? `(${aiRow.topic_label})` : 'Bot Telegram'}`.trim()
+          : sourceChannel === 'WEB_AI'
+          ? 'Input AI Web'
+          : '');
+
+      if (row.journal_id && oldJrnMeta?.status !== 'REVERSED') {
+        reverseJournal(
+          db,
+          row.journal_id,
+          `Koreksi / Edit pemasukan ${row.income_number}`,
+          req.user!.id,
+          req.user!.username,
+        );
+      }
+
+      const newJournalId = createJournal(db, {
+        journalDate: txDate,
+        referenceType: 'OTHER_INCOME',
+        referenceId: row.id,
+        referenceCode: row.income_number,
+        description: `Pemasukan: ${desc}${payerName ? ` · ${payerName}` : ''}`,
+        sourceChannel: sourceChannel === 'MANUAL' ? '' : sourceChannel,
+        sourceMeta,
+        createdBy: req.user!.id,
+        approvedBy: req.user!.id,
+        prefix: 'INC',
+        lines: [
+          { coaId: destCoa.id, debit: amount, credit: 0, description: `Terima dana ${row.income_number}` },
+          { coaId: revCoa.id, debit: 0, credit: amount, description: desc },
+        ],
+      });
+
+      db.prepare(
+        `UPDATE other_incomes SET
+          description = ?,
+          payer_name = ?,
+          amount = ?,
+          transaction_date = ?,
+          accounting_period = ?,
+          destination_coa_id = ?,
+          revenue_coa_id = ?,
+          notes = ?,
+          journal_id = ?
+         WHERE id = ?`,
+      ).run(desc, payerName, amount, txDate, accPeriod, destCoa.id, revCoa.id, notes, newJournalId, id);
+
+      const jRow = db.prepare(`SELECT journal_number FROM journals WHERE id = ?`).get(newJournalId) as
+        | { journal_number?: string }
+        | undefined;
+      db.prepare(
+        `UPDATE ai_entry_logs SET journal_id = ?, journal_number = ?, amount = ?, description = ? WHERE ref_number = ?`,
+      ).run(newJournalId, String(jRow?.journal_number || ''), amount, desc, row.income_number);
+
+      logAudit(db, {
+        userId: req.user!.id,
+        username: req.user!.username,
+        action: 'EDIT_OTHER_INCOME',
+        entityType: 'other_incomes',
+        entityId: id,
+        summary: `Mengedit pemasukan ${row.income_number} menjadi Rp${amount.toLocaleString('id-ID')} (Jurnal #${newJournalId})`,
+        beforeData,
+        afterData: {
+          description: desc,
+          payer_name: payerName,
+          amount,
+          transaction_date: txDate,
+          destination_coa_id: destCoa.id,
+          revenue_coa_id: revCoa.id,
+          notes,
+          newJournalId,
+        },
+      });
+
+      return { id, income_number: row.income_number, journal_id: newJournalId };
+    })();
+
+    res.json({ ok: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal memperbarui pemasukan.' });
+  }
+});
+
 financeRouter.post('/other-incomes/:id/cancel', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
   try {
     const db = getDb();
@@ -2527,6 +2663,7 @@ financeRouter.post('/other-incomes/:id/cancel', requireAuth, requirePermission('
         revJournalId,
         id,
       );
+      db.prepare(`UPDATE ai_entry_logs SET status = 'DIBATALKAN' WHERE ref_number = ?`).run(row.income_number);
       logAudit(db, {
         userId: req.user!.id,
         username: req.user!.username,

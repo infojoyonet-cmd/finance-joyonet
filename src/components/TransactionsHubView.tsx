@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Download,
+  Edit3,
   Eye,
   Info,
   Link2,
@@ -59,6 +60,7 @@ export default function TransactionsHubView({
   const [subTab, setSubTab] = useState<'all' | 'tripay' | 'manual' | 'log'>(initialSubTab);
 
   const canVerifyManual = userRole === 'SUPERADMIN' || Boolean(userPermissions.verify_manual_payments);
+  const canRecordCash = userRole === 'SUPERADMIN' || Boolean(userPermissions.record_manual_cash);
   const canRecordBank = userRole === 'SUPERADMIN' || Boolean(userPermissions.record_manual_bank);
   const canReconcile = userRole === 'SUPERADMIN' || Boolean(userPermissions.reconcile_payments);
   const canManageInvoices = userRole === 'SUPERADMIN' || Boolean(userPermissions.manage_invoices);
@@ -125,6 +127,7 @@ export default function TransactionsHubView({
   const [manualPage, setManualPage] = useState(1);
   const [manualPageSize, setManualPageSize] = useState(defaultPgSize);
   const [showManualModal, setShowManualModal] = useState(Boolean(openManualModalOnMount));
+  const [editingManual, setEditingManual] = useState<any>(null);
   const [submittingManual, setSubmittingManual] = useState(false);
   const [verifyingManualId, setVerifyingManualId] = useState<number | null>(null);
   const [manualForm, setManualForm] = useState({
@@ -182,6 +185,7 @@ export default function TransactionsHubView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       setShowManualModal(false);
+      setEditingManual(null);
       setReconTarget(null);
       setProofModal(null);
     };
@@ -339,6 +343,7 @@ export default function TransactionsHubView({
     const map = new Map<number, string>();
     for (const mp of pendingManualRows) {
       if (mp.verification_status !== 'MENUNGGU_VERIFIKASI') continue;
+      if (editingManual && Number(mp.id) === Number(editingManual.id)) continue;
       if (mp.invoice_id) map.set(Number(mp.invoice_id), mp.payment_number);
       if (mp.invoice_ids_json) {
         try {
@@ -354,18 +359,33 @@ export default function TransactionsHubView({
       }
     }
     return map;
-  }, [pendingManualRows]);
+  }, [pendingManualRows, editingManual]);
 
   const selectedCustomerUnpaidInvoices = useMemo(() => {
     if (!manualForm.customer_id) return [];
+    const editingLinkedIds = new Set<number>();
+    if (editingManual) {
+      if (editingManual.invoice_id) editingLinkedIds.add(Number(editingManual.invoice_id));
+      if (editingManual.invoice_ids_json) {
+        try {
+          const parsed = JSON.parse(editingManual.invoice_ids_json);
+          if (Array.isArray(parsed)) {
+            parsed.forEach((x: any) => {
+              if (Number(x) > 0) editingLinkedIds.add(Number(x));
+            });
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
     return invoices.filter(
       (i) =>
         String(i.customer_id) === String(manualForm.customer_id) &&
-        i.status !== 'Lunas' &&
         i.status !== 'Dibatalkan' &&
-        Number(i.remaining_amount || 0) > 0,
+        (editingLinkedIds.has(Number(i.id)) || (i.status !== 'Lunas' && Number(i.remaining_amount || 0) > 0)),
     );
-  }, [invoices, manualForm.customer_id]);
+  }, [invoices, manualForm.customer_id, editingManual]);
 
   const reconCustomerUnpaidInvoices = useMemo(() => {
     if (!reconForm.customer_id) return [];
@@ -517,8 +537,55 @@ export default function TransactionsHubView({
     });
   }, [paymentMethods, canRecordBank]);
 
+  const openCreateManualModal = () => {
+    const defaultCash =
+      allowedManualMethodsForForm.find((m: any) => m.code === 'CASH') || allowedManualMethodsForForm[0];
+    setEditingManual(null);
+    setManualForm({
+      customer_id: '',
+      invoice_ids: [],
+      payment_method_id: defaultCash ? String(defaultCash.id) : '',
+      amount: '',
+      payment_date: getJakartaTodayYmd(),
+      reference_number: '',
+      notes: '',
+      proof_data_url: '',
+    });
+    setShowManualModal(true);
+  };
+
+  const openEditManualModal = (m: any) => {
+    let linkedIds: number[] = [];
+    if (m.invoice_ids_json) {
+      try {
+        const parsed = JSON.parse(m.invoice_ids_json);
+        if (Array.isArray(parsed)) {
+          linkedIds = parsed.map((x: any) => Number(x)).filter((x: number) => x > 0);
+        }
+      } catch {
+        linkedIds = [];
+      }
+    }
+    if (linkedIds.length === 0 && m.invoice_id) {
+      linkedIds = [Number(m.invoice_id)];
+    }
+    setEditingManual(m);
+    setManualForm({
+      customer_id: String(m.customer_id || ''),
+      invoice_ids: linkedIds,
+      payment_method_id: String(m.payment_method_id || ''),
+      amount: String(Math.round(Number(m.amount || 0))),
+      payment_date: m.payment_date || getJakartaTodayYmd(),
+      reference_number: m.reference_number || '',
+      notes: m.notes || '',
+      proof_data_url: m.proof_data_url || '',
+    });
+    setShowManualModal(true);
+  };
+
   const openQuickManualPay = (inv: any) => {
     if (pendingManualInvoiceMap.has(inv.id)) return;
+    setEditingManual(null);
     setManualForm((prev) => ({
       ...prev,
       customer_id: String(inv.customer_id),
@@ -544,7 +611,11 @@ export default function TransactionsHubView({
       return {
         ...prev,
         invoice_ids: nextIds,
-        amount: nextIds.length > 0 ? String(Math.round(totalRemaining)) : '',
+        amount: editingManual
+          ? prev.amount
+          : nextIds.length > 0
+          ? String(Math.round(totalRemaining))
+          : '',
       };
     });
   };
@@ -555,21 +626,41 @@ export default function TransactionsHubView({
     setSubmittingManual(true);
     try {
       const uniqueInvoiceIds = Array.from(new Set(manualForm.invoice_ids));
-      const res = await apiFetch('/api/manual-payments', {
-        method: 'POST',
-        body: JSON.stringify({
-          customer_id: Number(manualForm.customer_id),
-          invoice_ids: uniqueInvoiceIds,
-          invoice_id: uniqueInvoiceIds[0] || null,
-          payment_method_id: Number(manualForm.payment_method_id),
-          amount: Number(manualForm.amount),
-          payment_date: manualForm.payment_date,
-          reference_number: manualForm.reference_number,
-          notes: manualForm.notes,
-          proof_data_url: manualForm.proof_data_url,
-        }),
-      });
-      setShowManualModal(false);
+      const payload = {
+        customer_id: Number(manualForm.customer_id),
+        invoice_ids: uniqueInvoiceIds,
+        invoice_id: uniqueInvoiceIds[0] || null,
+        payment_method_id: Number(manualForm.payment_method_id),
+        amount: Number(manualForm.amount),
+        payment_date: manualForm.payment_date,
+        reference_number: manualForm.reference_number,
+        notes: manualForm.notes,
+        proof_data_url: manualForm.proof_data_url,
+      };
+      if (editingManual) {
+        const res = await apiFetch(`/api/manual-payments/${editingManual.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        setShowManualModal(false);
+        setEditingManual(null);
+        setFeedback({
+          type: 'ok',
+          text: res.journalId
+            ? `Pembayaran ${res.payment_number} diperbarui & jurnal (#${res.journalId}) berhasil diposting ulang.`
+            : `Pembayaran manual ${res.payment_number} berhasil diperbarui.`,
+        });
+      } else {
+        const res = await apiFetch('/api/manual-payments', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setShowManualModal(false);
+        setFeedback({
+          type: 'ok',
+          text: `Pembayaran manual ${res.payment_number} berhasil dicatat dan menunggu verifikasi Admin/Owner.`,
+        });
+      }
       setManualForm((prev) => ({
         ...prev,
         customer_id: '',
@@ -579,10 +670,6 @@ export default function TransactionsHubView({
         notes: '',
         proof_data_url: '',
       }));
-      setFeedback({
-        type: 'ok',
-        text: `Pembayaran manual ${res.payment_number} berhasil dicatat dan menunggu verifikasi Admin/Owner.`,
-      });
       loadManualData(periodFilter);
       loadAllInvoicesData();
       loadTransactionLogs(periodFilter);
@@ -740,7 +827,7 @@ export default function TransactionsHubView({
           </div>
           <button
             type="button"
-            onClick={() => setShowManualModal(true)}
+            onClick={openCreateManualModal}
             className="px-3.5 py-2 text-xs sm:text-sm font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Plus className="w-4 h-4" />
@@ -1565,44 +1652,55 @@ export default function TransactionsHubView({
                       </td>
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          {canVerifyManual && m.verification_status === 'MENUNGGU_VERIFIKASI' ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={verifyingManualId === m.id}
-                                onClick={() => handleVerifyManualPayment(m.id, 'APPROVE')}
-                                className="px-2.5 py-1 text-[11px] bg-emerald-600 text-white rounded-md hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-1 font-medium"
-                              >
-                                <Check className="w-3 h-3" />
-                                Sah
-                              </button>
-                              <RowActionsMenu
-                                triggerTitle={`Aksi ${m.payment_number}`}
-                                items={[
-                                  {
-                                    key: 'proof',
-                                    label: 'Lihat Bukti Transfer',
-                                    icon: <Eye className="w-3.5 h-3.5" />,
-                                    hidden: !m.proof_data_url,
-                                    onClick: () =>
-                                      setProofModal({
-                                        title: `Bukti Pembayaran ${m.payment_number}`,
-                                        subtitle: `${m.customer_name} · ${m.payment_method_name} · ${formatRp(m.amount)}`,
-                                        dataUrl: m.proof_data_url,
-                                      }),
-                                  },
-                                  {
-                                    key: 'reject',
-                                    label: 'Tolak Pembayaran',
-                                    icon: <X className="w-3.5 h-3.5" />,
-                                    tone: 'danger',
-                                    disabled: verifyingManualId === m.id,
-                                    confirmLabel: 'Yakin tolak pembayaran?',
-                                    onClick: () => handleVerifyManualPayment(m.id, 'REJECT'),
-                                  },
-                                ]}
-                              />
-                            </>
+                          {canVerifyManual && m.verification_status === 'MENUNGGU_VERIFIKASI' && (
+                            <button
+                              type="button"
+                              disabled={verifyingManualId === m.id}
+                              onClick={() => handleVerifyManualPayment(m.id, 'APPROVE')}
+                              className="px-2.5 py-1 text-[11px] bg-emerald-600 text-white rounded-md hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-1 font-medium"
+                            >
+                              <Check className="w-3 h-3" />
+                              Sah
+                            </button>
+                          )}
+                          {m.verification_status !== 'DITOLAK' && (canVerifyManual || canRecordCash || canRecordBank || m.proof_data_url) ? (
+                            <RowActionsMenu
+                              triggerTitle={`Aksi ${m.payment_number}`}
+                              items={[
+                                {
+                                  key: 'edit',
+                                  label: 'Edit Pembayaran',
+                                  icon: <Edit3 className="w-3.5 h-3.5" />,
+                                  hidden:
+                                    m.verification_status === 'TERVERIFIKASI'
+                                      ? !canVerifyManual
+                                      : !(canVerifyManual || canRecordCash || canRecordBank),
+                                  onClick: () => openEditManualModal(m),
+                                },
+                                {
+                                  key: 'proof',
+                                  label: 'Lihat Bukti Transfer',
+                                  icon: <Eye className="w-3.5 h-3.5" />,
+                                  hidden: !m.proof_data_url,
+                                  onClick: () =>
+                                    setProofModal({
+                                      title: `Bukti Pembayaran ${m.payment_number}`,
+                                      subtitle: `${m.customer_name} · ${m.payment_method_name} · ${formatRp(m.amount)}`,
+                                      dataUrl: m.proof_data_url,
+                                    }),
+                                },
+                                {
+                                  key: 'reject',
+                                  label: 'Tolak Pembayaran',
+                                  icon: <X className="w-3.5 h-3.5" />,
+                                  tone: 'danger',
+                                  hidden: !(canVerifyManual && m.verification_status === 'MENUNGGU_VERIFIKASI'),
+                                  disabled: verifyingManualId === m.id,
+                                  confirmLabel: 'Yakin tolak pembayaran?',
+                                  onClick: () => handleVerifyManualPayment(m.id, 'REJECT'),
+                                },
+                              ]}
+                            />
                           ) : m.proof_data_url ? (
                             <button
                               type="button"
@@ -1932,20 +2030,30 @@ export default function TransactionsHubView({
         </div>
       )}
 
-      {/* MODAL CATAT PEMBAYARAN MANUAL */}
+      {/* MODAL CATAT / EDIT PEMBAYARAN MANUAL */}
       {showManualModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="text-base font-semibold text-slate-900">Catat Pembayaran Manual</h3>
+              <h3 className="text-base font-semibold text-slate-900">
+                {editingManual ? `Edit Pembayaran · ${editingManual.payment_number}` : 'Catat Pembayaran Manual'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setShowManualModal(false)}
+                onClick={() => {
+                  setShowManualModal(false);
+                  setEditingManual(null);
+                }}
                 className="p-1 text-slate-400 hover:text-slate-800"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+            {editingManual?.verification_status === 'TERVERIFIKASI' && (
+              <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                Pembayaran ini sudah <strong>TERVERIFIKASI</strong>. Menyimpan perubahan akan membalik jurnal lama, mengembalikan status piutang tagihan, lalu memposting ulang jurnal pengganti yang seimbang.
+              </div>
+            )}
             <form onSubmit={handleSubmitManualPayment} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Pelanggan</label>
@@ -2100,7 +2208,10 @@ export default function TransactionsHubView({
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setShowManualModal(false)}
+                  onClick={() => {
+                    setShowManualModal(false);
+                    setEditingManual(null);
+                  }}
                   className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
                 >
                   Batal
@@ -2110,7 +2221,7 @@ export default function TransactionsHubView({
                   disabled={submittingManual}
                   className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg disabled:opacity-50"
                 >
-                  {submittingManual ? 'Menyimpan...' : 'Simpan Pembayaran'}
+                  {submittingManual ? 'Menyimpan...' : editingManual ? 'Simpan Perubahan' : 'Simpan Pembayaran'}
                 </button>
               </div>
             </form>

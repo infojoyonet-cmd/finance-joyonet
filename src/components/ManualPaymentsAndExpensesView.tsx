@@ -63,6 +63,8 @@ export default function ManualPaymentsAndExpensesView({
     if (navNonce && initialSearch !== undefined) {
       if (initialSubTab === 'expenses') {
         setExpSearch(initialSearch);
+      } else if (initialSubTab === 'incomes') {
+        setIncSearch(initialSearch);
       } else {
         setMpSearch(initialSearch);
         setMpStatusFilter('ALL');
@@ -88,6 +90,7 @@ export default function ManualPaymentsAndExpensesView({
   const [mpPage, setMpPage] = useState(1);
   const [mpPageSize, setMpPageSize] = useState(defaultPgSize);
   const [showMpModal, setShowMpModal] = useState(false);
+  const [editingMp, setEditingMp] = useState<any>(null);
   const [lookupCustId, setLookupCustId] = useState('');
   const [submittingMp, setSubmittingMp] = useState(false);
   const [verifyingMpId, setVerifyingMpId] = useState<number | null>(null);
@@ -114,6 +117,7 @@ export default function ManualPaymentsAndExpensesView({
   const [expPage, setExpPage] = useState(1);
   const [expPageSize, setExpPageSize] = useState(defaultPgSize);
   const [showExpModal, setShowExpModal] = useState(false);
+  const [editingExp, setEditingExp] = useState<any>(null);
   const [showCatModal, setShowCatModal] = useState(false);
   const [payBillTarget, setPayBillTarget] = useState<any>(null);
   const [payBillForm, setPayBillForm] = useState({
@@ -201,6 +205,7 @@ export default function ManualPaymentsAndExpensesView({
   const [incPage, setIncPage] = useState(1);
   const [incPageSize, setIncPageSize] = useState(defaultPgSize);
   const [showIncModal, setShowIncModal] = useState(false);
+  const [editingInc, setEditingInc] = useState<any>(null);
   const [incForm, setIncForm] = useState({
     description: '',
     payer_name: '',
@@ -217,9 +222,12 @@ export default function ManualPaymentsAndExpensesView({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       setShowMpModal(false);
+      setEditingMp(null);
       setShowExpModal(false);
+      setEditingExp(null);
       setShowCatModal(false);
       setShowIncModal(false);
+      setEditingInc(null);
       setCancelIncTarget(null);
       setPayBillTarget(null);
       setCancelExpTarget(null);
@@ -443,15 +451,30 @@ export default function ManualPaymentsAndExpensesView({
     return map;
   }, [pendingManualRows]);
 
+  const editingMpInvoiceIds = useMemo(() => {
+    if (!editingMp) return [] as number[];
+    let ids: number[] = [];
+    if (editingMp.invoice_ids_json) {
+      try {
+        const parsed = JSON.parse(editingMp.invoice_ids_json);
+        if (Array.isArray(parsed)) ids = parsed.map(Number).filter((n: number) => n > 0);
+      } catch {
+        // ignore
+      }
+    }
+    if (ids.length === 0 && editingMp.invoice_id) ids = [Number(editingMp.invoice_id)];
+    return Array.from(new Set(ids));
+  }, [editingMp]);
+
   const selectedCustomerUnpaidInvoices = useMemo(() => {
     if (!mpForm.customer_id) return [];
+    const ownSet = new Set(editingMpInvoiceIds);
     return invoices.filter(
       (i) =>
         String(i.customer_id) === String(mpForm.customer_id) &&
-        i.status !== 'Lunas' &&
-        Number(i.remaining_amount || 0) > 0,
+        ((i.status !== 'Lunas' && Number(i.remaining_amount || 0) > 0) || ownSet.has(i.id)),
     );
-  }, [invoices, mpForm.customer_id]);
+  }, [invoices, mpForm.customer_id, editingMpInvoiceIds]);
 
   const lookupCustomer = useMemo(
     () => customers.find((c) => String(c.id) === String(lookupCustId)) || null,
@@ -477,17 +500,52 @@ export default function ManualPaymentsAndExpensesView({
     if (!lookupCustId) return;
     const available = lookupUnpaidInvoices.filter((inv) => !pendingManualInvoiceMap.has(inv.id));
     const sum = available.reduce((s, i) => s + Number(i.remaining_amount || 0), 0);
-    setMpForm((prev) => ({
-      ...prev,
+    setEditingMp(null);
+    setMpForm({
       customer_id: lookupCustId,
       invoice_ids: available.map((i) => i.id),
+      payment_date: getJakartaTodayYmd(),
       amount: available.length > 0 ? String(Math.round(sum)) : '',
-    }));
+      payment_method_id: '',
+      reference_number: '',
+      destination_account: '',
+      proof_filename: '',
+      proof_data_url: '',
+      notes: '',
+    });
+    setShowMpModal(true);
+  };
+
+  const openEditMpModal = (mp: any) => {
+    let ids: number[] = [];
+    if (mp.invoice_ids_json) {
+      try {
+        const parsed = JSON.parse(mp.invoice_ids_json);
+        if (Array.isArray(parsed)) ids = parsed.map(Number).filter((n: number) => n > 0);
+      } catch {
+        // ignore
+      }
+    }
+    if (ids.length === 0 && mp.invoice_id) ids = [Number(mp.invoice_id)];
+    setEditingMp(mp);
+    setMpForm({
+      customer_id: String(mp.customer_id),
+      invoice_ids: Array.from(new Set(ids)),
+      payment_date: mp.payment_date || getJakartaTodayYmd(),
+      amount: String(mp.amount || ''),
+      payment_method_id: String(mp.payment_method_id || ''),
+      reference_number: mp.reference_number || '',
+      destination_account: mp.destination_account || '',
+      proof_filename: mp.proof_filename || '',
+      proof_data_url: mp.proof_data_url || '',
+      notes: mp.notes || '',
+    });
     setShowMpModal(true);
   };
 
   const toggleMpInvoice = (inv: any) => {
-    if (pendingManualInvoiceMap.has(inv.id)) return;
+    const pendingPayNo = pendingManualInvoiceMap.get(inv.id);
+    if (pendingPayNo && (!editingMp || pendingPayNo !== editingMp.payment_number)) return;
     setMpForm((prev) => {
       const exists = prev.invoice_ids.includes(inv.id);
       const nextIds = exists
@@ -499,30 +557,56 @@ export default function ManualPaymentsAndExpensesView({
       return {
         ...prev,
         invoice_ids: nextIds,
-        amount: nextIds.length > 0 ? String(Math.round(sum)) : '',
+        amount: nextIds.length > 0 && !editingMp ? String(Math.round(sum)) : prev.amount || (nextIds.length > 0 ? String(Math.round(sum)) : ''),
       };
     });
   };
 
-  const handleCreateManualPayment = async (e: React.FormEvent) => {
+  const handleSaveManualPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingMp) return;
     setSubmittingMp(true);
     setFeedback(null);
     try {
       const uniqueIds = Array.from(new Set(mpForm.invoice_ids));
-      await apiFetch('/api/manual-payments', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...mpForm,
-          customer_id: Number(mpForm.customer_id),
-          invoice_ids: uniqueIds,
-          invoice_id: uniqueIds.length > 0 ? uniqueIds[0] : null,
-          payment_method_id: Number(mpForm.payment_method_id),
-          amount: Number(mpForm.amount),
-        }),
-      });
-      setShowMpModal(false);
+      if (editingMp) {
+        const res = await apiFetch(`/api/manual-payments/${editingMp.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            ...mpForm,
+            customer_id: Number(mpForm.customer_id),
+            invoice_ids: uniqueIds,
+            invoice_id: uniqueIds.length > 0 ? uniqueIds[0] : null,
+            payment_method_id: Number(mpForm.payment_method_id),
+            amount: Number(mpForm.amount),
+          }),
+        });
+        setShowMpModal(false);
+        setEditingMp(null);
+        setFeedback({
+          type: 'ok',
+          text: res.journalId
+            ? `Pembayaran manual ${editingMp.payment_number} berhasil diperbarui & dijurnal ulang (Jurnal #${res.journalId}).`
+            : `Pembayaran manual ${editingMp.payment_number} berhasil diperbarui.`,
+        });
+      } else {
+        await apiFetch('/api/manual-payments', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...mpForm,
+            customer_id: Number(mpForm.customer_id),
+            invoice_ids: uniqueIds,
+            invoice_id: uniqueIds.length > 0 ? uniqueIds[0] : null,
+            payment_method_id: Number(mpForm.payment_method_id),
+            amount: Number(mpForm.amount),
+          }),
+        });
+        setShowMpModal(false);
+        setFeedback({
+          type: 'ok',
+          text: 'Pembayaran manual dicatat. Menunggu verifikasi Admin Keuangan sebelum jurnal diposting.',
+        });
+      }
       setMpForm({
         customer_id: '',
         invoice_ids: [],
@@ -534,10 +618,6 @@ export default function ManualPaymentsAndExpensesView({
         proof_filename: '',
         proof_data_url: '',
         notes: '',
-      });
-      setFeedback({
-        type: 'ok',
-        text: 'Pembayaran manual dicatat. Menunggu verifikasi Admin Keuangan sebelum jurnal diposting.',
       });
       loadAll();
       window.dispatchEvent(new Event('perwira:refresh-alerts'));
@@ -573,6 +653,7 @@ export default function ManualPaymentsAndExpensesView({
 
   const openNewExpenseModal = () => {
     const defaultPayable = payableCoa.find((c) => c.code === '2101') || payableCoa[0];
+    setEditingExp(null);
     setExpForm({
       category_id: '',
       description: '',
@@ -598,6 +679,7 @@ export default function ManualPaymentsAndExpensesView({
     const today = getJakartaTodayYmd();
     const defaultPayable = payableCoa.find((c) => c.code === '2101') || payableCoa[0];
     const isBill = (e.payment_status || 'LUNAS') === 'BELUM_DIBAYAR';
+    setEditingExp(null);
     setExpForm({
       category_id: String(e.category_id),
       description: e.description,
@@ -619,33 +701,75 @@ export default function ManualPaymentsAndExpensesView({
     setShowExpModal(true);
   };
 
-  const handleCreateExpense = async (e: React.FormEvent) => {
+  const openEditExpenseModal = (e: any) => {
+    const defaultPayable = payableCoa.find((c) => c.code === '2101') || payableCoa[0];
+    const isBill = (e.payment_status || 'LUNAS') === 'BELUM_DIBAYAR';
+    const hasSettlement = Boolean(e.settlement_journal_id);
+    const linkedAsset = fixedAssets.find((fa) => Number(fa.expense_id) === Number(e.id));
+    setEditingExp(e);
+    setExpForm({
+      category_id: String(e.category_id),
+      description: e.description || '',
+      vendor_name: e.vendor_name || '',
+      amount: String(e.amount || ''),
+      transaction_date: e.transaction_date || getJakartaTodayYmd(),
+      accounting_period: e.accounting_period || (e.transaction_date || getJakartaTodayYmd()).slice(0, 7),
+      payment_status: isBill ? 'BELUM_DIBAYAR' : 'LUNAS',
+      due_date: e.due_date || '',
+      source_coa_id: !isBill && !hasSettlement ? String(e.source_coa_id) : cashBankCoa[0] ? String(cashBankCoa[0].id) : '',
+      payable_coa_id: isBill || hasSettlement ? String(e.source_coa_id) : defaultPayable ? String(defaultPayable.id) : '',
+      target_coa_id: String(e.target_coa_id || ''),
+      is_fixed_asset: Boolean(e.is_fixed_asset),
+      useful_life_months: String(linkedAsset?.useful_life_months || 36),
+      salvage_value: String(linkedAsset?.salvage_value || 0),
+      proof_filename: e.proof_filename || '',
+      proof_data_url: e.proof_data_url || '',
+    });
+    setShowExpModal(true);
+  };
+
+  const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
     try {
       const isBill = expForm.payment_status === 'BELUM_DIBAYAR';
-      const res = await apiFetch('/api/expenses', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...expForm,
-          category_id: Number(expForm.category_id),
-          source_coa_id: isBill ? Number(expForm.payable_coa_id || 0) : Number(expForm.source_coa_id),
-          payable_coa_id: isBill ? Number(expForm.payable_coa_id || 0) : undefined,
-          target_coa_id: expForm.target_coa_id ? Number(expForm.target_coa_id) : undefined,
-          amount: Number(expForm.amount),
-          useful_life_months: Number(expForm.useful_life_months || 36),
-          salvage_value: Number(expForm.salvage_value || 0),
-        }),
-      });
-      setShowExpModal(false);
-      setFeedback({
-        type: 'ok',
-        text: expForm.is_fixed_asset
-          ? `Pembelian aset tetap (${res.expense_number}) dicatat & didaftarkan ke daftar penyusutan.`
-          : isBill
-          ? `Tagihan vendor (${res.expense_number}) dicatat ke Utang Usaha. Klik "Bayar" saat sudah dilunasi.`
-          : `Pengeluaran operasional (${res.expense_number}) dicatat beserta jurnal double-entry.`,
-      });
+      const usesPayable = isBill || Boolean(editingExp?.settlement_journal_id);
+      const payload = {
+        ...expForm,
+        category_id: Number(expForm.category_id),
+        source_coa_id: usesPayable ? Number(expForm.payable_coa_id || 0) : Number(expForm.source_coa_id),
+        payable_coa_id: usesPayable ? Number(expForm.payable_coa_id || 0) : undefined,
+        target_coa_id: expForm.target_coa_id ? Number(expForm.target_coa_id) : undefined,
+        amount: Number(expForm.amount),
+        useful_life_months: Number(expForm.useful_life_months || 36),
+        salvage_value: Number(expForm.salvage_value || 0),
+      };
+      if (editingExp) {
+        const res = await apiFetch(`/api/expenses/${editingExp.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        setShowExpModal(false);
+        setEditingExp(null);
+        setFeedback({
+          type: 'ok',
+          text: `Pengeluaran ${res.expense_number} berhasil diperbarui & jurnal penyesuaiannya telah dibukukan (Jurnal #${res.journal_id}).`,
+        });
+      } else {
+        const res = await apiFetch('/api/expenses', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setShowExpModal(false);
+        setFeedback({
+          type: 'ok',
+          text: expForm.is_fixed_asset
+            ? `Pembelian aset tetap (${res.expense_number}) dicatat & didaftarkan ke daftar penyusutan.`
+            : isBill
+            ? `Tagihan vendor (${res.expense_number}) dicatat ke Utang Usaha. Klik "Bayar" saat sudah dilunasi.`
+            : `Pengeluaran operasional (${res.expense_number}) dicatat beserta jurnal double-entry.`,
+        });
+      }
       loadAll();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
@@ -700,6 +824,7 @@ export default function ManualPaymentsAndExpensesView({
   };
 
   const openNewIncomeModal = () => {
+    setEditingInc(null);
     setIncForm({
       description: '',
       payer_name: '',
@@ -714,24 +839,52 @@ export default function ManualPaymentsAndExpensesView({
     setShowIncModal(true);
   };
 
-  const handleCreateOtherIncome = async (e: React.FormEvent) => {
+  const openEditIncomeModal = (oi: any) => {
+    setEditingInc(oi);
+    setIncForm({
+      description: oi.description || '',
+      payer_name: oi.payer_name || '',
+      amount: String(oi.amount || ''),
+      transaction_date: oi.transaction_date || getJakartaTodayYmd(),
+      destination_coa_id: String(oi.destination_coa_id || ''),
+      revenue_coa_id: String(oi.revenue_coa_id || ''),
+      notes: oi.notes || '',
+    });
+    setShowIncModal(true);
+  };
+
+  const handleSaveOtherIncome = async (e: React.FormEvent) => {
     e.preventDefault();
     setFeedback(null);
     try {
-      const res = await apiFetch('/api/other-incomes', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...incForm,
-          amount: Number(incForm.amount),
-          destination_coa_id: Number(incForm.destination_coa_id),
-          revenue_coa_id: Number(incForm.revenue_coa_id),
-        }),
-      });
-      setShowIncModal(false);
-      setFeedback({
-        type: 'ok',
-        text: `Pemasukan ${res.income_number} berhasil dicatat ke pembukuan (Jurnal #${res.journal_id}).`,
-      });
+      const payload = {
+        ...incForm,
+        amount: Number(incForm.amount),
+        destination_coa_id: Number(incForm.destination_coa_id),
+        revenue_coa_id: Number(incForm.revenue_coa_id),
+      };
+      if (editingInc) {
+        const res = await apiFetch(`/api/other-incomes/${editingInc.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        setShowIncModal(false);
+        setEditingInc(null);
+        setFeedback({
+          type: 'ok',
+          text: `Pemasukan ${res.income_number} berhasil diperbarui & dijurnal ulang (Jurnal #${res.journal_id}).`,
+        });
+      } else {
+        const res = await apiFetch('/api/other-incomes', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setShowIncModal(false);
+        setFeedback({
+          type: 'ok',
+          text: `Pemasukan ${res.income_number} berhasil dicatat ke pembukuan (Jurnal #${res.journal_id}).`,
+        });
+      }
       loadAll();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
@@ -1227,7 +1380,22 @@ export default function ManualPaymentsAndExpensesView({
                 </button>
               )}
               <button
-                onClick={() => setShowMpModal(true)}
+                onClick={() => {
+                  setEditingMp(null);
+                  setMpForm({
+                    customer_id: '',
+                    invoice_ids: [],
+                    payment_date: getJakartaTodayYmd(),
+                    amount: '',
+                    payment_method_id: '',
+                    reference_number: '',
+                    destination_account: '',
+                    proof_filename: '',
+                    proof_data_url: '',
+                    notes: '',
+                  });
+                  setShowMpModal(true);
+                }}
                 className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -1294,66 +1462,69 @@ export default function ManualPaymentsAndExpensesView({
                         </span>
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          {canVerifyManual && mp.verification_status === 'MENUNGGU_VERIFIKASI' ? (
-                            <>
-                              <button
-                                type="button"
-                                disabled={verifyingMpId === mp.id}
-                                onClick={() => handleVerifyManualPayment(mp.id, true)}
-                                className="px-2.5 py-1 bg-emerald-700 text-white rounded-md text-[11px] font-medium hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
-                              >
-                                <Check className="w-3 h-3" />
-                                Sah
-                              </button>
-                              <RowActionsMenu
-                                triggerTitle={`Aksi ${mp.payment_number}`}
-                                items={[
-                                  {
-                                    key: 'proof',
-                                    label: 'Lihat Bukti Transfer',
-                                    icon: <Eye className="w-3.5 h-3.5" />,
-                                    hidden: !mp.proof_data_url,
-                                    onClick: () =>
-                                      setProofModal({
-                                        title: `Bukti Pembayaran ${mp.payment_number}`,
-                                        subtitle: `${mp.customer_name} · ${mp.payment_method_name} · ${formatRp(mp.amount)}`,
-                                        dataUrl: mp.proof_data_url,
-                                      }),
-                                  },
-                                  {
-                                    key: 'reject',
-                                    label: 'Tolak Pembayaran',
-                                    icon: <X className="w-3.5 h-3.5" />,
-                                    tone: 'danger',
-                                    disabled: verifyingMpId === mp.id,
-                                    confirmLabel: 'Yakin tolak pembayaran?',
-                                    onClick: () => handleVerifyManualPayment(mp.id, false),
-                                  },
-                                ]}
-                              />
-                            </>
-                          ) : mp.proof_data_url ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setProofModal({
-                                  title: `Bukti Pembayaran ${mp.payment_number}`,
-                                  subtitle: `${mp.customer_name} · ${mp.payment_method_name} · ${formatRp(mp.amount)}`,
-                                  dataUrl: mp.proof_data_url,
-                                })
-                              }
-                              className="px-2 py-1 text-[11px] font-medium border border-slate-200 rounded-md text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1"
-                            >
-                              <Eye className="w-3 h-3" />
-                              Bukti
-                            </button>
-                          ) : mp.journal_id ? (
-                            <span className="text-slate-400 font-mono text-[11px]">#{mp.journal_id}</span>
-                          ) : (
-                            <span className="text-slate-300">-</span>
-                          )}
-                        </div>
+                        {(() => {
+                          const isPending = mp.verification_status === 'MENUNGGU_VERIFIKASI';
+                          const isVerified = mp.verification_status === 'TERVERIFIKASI';
+                          const isCash = mp.payment_method_code === 'CASH';
+                          const canEditThisMp =
+                            (isPending && (canVerifyManual || (isCash ? canRecordCash : canRecordBank))) ||
+                            (isVerified && canVerifyManual);
+                          const hasMenuItems =
+                            canEditThisMp || Boolean(mp.proof_data_url) || (canVerifyManual && isPending);
+                          return (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {canVerifyManual && isPending && (
+                                <button
+                                  type="button"
+                                  disabled={verifyingMpId === mp.id}
+                                  onClick={() => handleVerifyManualPayment(mp.id, true)}
+                                  className="px-2.5 py-1 bg-emerald-700 text-white rounded-md text-[11px] font-medium hover:bg-emerald-800 disabled:opacity-50 inline-flex items-center gap-1"
+                                >
+                                  <Check className="w-3 h-3" />
+                                  Sah
+                                </button>
+                              )}
+                              {hasMenuItems ? (
+                                <RowActionsMenu
+                                  triggerTitle={`Aksi ${mp.payment_number}`}
+                                  items={[
+                                    {
+                                      key: 'edit',
+                                      label: 'Edit Pembayaran',
+                                      icon: <Edit3 className="w-3.5 h-3.5" />,
+                                      hidden: !canEditThisMp,
+                                      onClick: () => openEditMpModal(mp),
+                                    },
+                                    {
+                                      key: 'proof',
+                                      label: 'Lihat Bukti Transfer',
+                                      icon: <Eye className="w-3.5 h-3.5" />,
+                                      hidden: !mp.proof_data_url,
+                                      onClick: () =>
+                                        setProofModal({
+                                          title: `Bukti Pembayaran ${mp.payment_number}`,
+                                          subtitle: `${mp.customer_name} · ${mp.payment_method_name} · ${formatRp(mp.amount)}`,
+                                          dataUrl: mp.proof_data_url,
+                                        }),
+                                    },
+                                    {
+                                      key: 'reject',
+                                      label: 'Tolak Pembayaran',
+                                      icon: <X className="w-3.5 h-3.5" />,
+                                      tone: 'danger',
+                                      hidden: !(canVerifyManual && isPending),
+                                      disabled: verifyingMpId === mp.id,
+                                      confirmLabel: 'Yakin tolak pembayaran?',
+                                      onClick: () => handleVerifyManualPayment(mp.id, false),
+                                    },
+                                  ]}
+                                />
+                              ) : (
+                                <span className="text-slate-300">-</span>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
                     </tr>
                   ))
@@ -1590,6 +1761,13 @@ export default function ManualPaymentsAndExpensesView({
                               triggerTitle={`Aksi pengeluaran ${e.expense_number}`}
                               items={[
                                 {
+                                  key: 'edit',
+                                  label: 'Edit Pengeluaran',
+                                  icon: <Edit3 className="w-3.5 h-3.5" />,
+                                  hidden: isCancelled || !canManageExpenses,
+                                  onClick: () => openEditExpenseModal(e),
+                                },
+                                {
                                   key: 'proof',
                                   label: 'Lihat Nota / Bukti',
                                   icon: <Eye className="w-3.5 h-3.5" />,
@@ -1771,17 +1949,27 @@ export default function ManualPaymentsAndExpensesView({
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           {!isCancelled ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setCancelIncTarget(oi);
-                                setCancelIncReason('');
-                              }}
-                              className="px-2 py-1 text-[11px] font-medium border border-rose-200 text-rose-700 rounded-md hover:bg-rose-50 inline-flex items-center gap-1"
-                            >
-                              <Ban className="w-3 h-3" />
-                              Batal
-                            </button>
+                            <RowActionsMenu
+                              triggerTitle={`Aksi pemasukan ${oi.income_number}`}
+                              items={[
+                                {
+                                  key: 'edit',
+                                  label: 'Edit Pemasukan',
+                                  icon: <Edit3 className="w-3.5 h-3.5" />,
+                                  onClick: () => openEditIncomeModal(oi),
+                                },
+                                {
+                                  key: 'cancel',
+                                  label: 'Batalkan Pemasukan',
+                                  icon: <Ban className="w-3.5 h-3.5" />,
+                                  tone: 'danger',
+                                  onClick: () => {
+                                    setCancelIncTarget(oi);
+                                    setCancelIncReason('');
+                                  },
+                                },
+                              ]}
+                            />
                           ) : (
                             <span className="text-slate-300">-</span>
                           )}
@@ -2144,8 +2332,29 @@ export default function ManualPaymentsAndExpensesView({
       {showMpModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
-            <h3 className="text-base font-semibold text-slate-900">Catat Pembayaran Manual</h3>
-            <form onSubmit={handleCreateManualPayment} className="space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  {editingMp ? `Edit Pembayaran Manual ${editingMp.payment_number}` : 'Catat Pembayaran Manual'}
+                </h3>
+                {editingMp?.verification_status === 'TERVERIFIKASI' && (
+                  <p className="text-[11px] text-amber-700 mt-0.5">
+                    Pembayaran ini sudah terverifikasi. Saat disimpan, sistem otomatis membalik jurnal lama &amp; membuat jurnal koreksi yang seimbang.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMpModal(false);
+                  setEditingMp(null);
+                }}
+                className="text-slate-400 hover:text-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveManualPayment} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Pelanggan</label>
                 <SearchableCustomerSelect
@@ -2169,32 +2378,33 @@ export default function ManualPaymentsAndExpensesView({
                       selectedCustomerUnpaidInvoices.map((inv) => {
                         const checked = mpForm.invoice_ids.includes(inv.id);
                         const pendingPayNo = pendingManualInvoiceMap.get(inv.id);
+                        const isBlockedByOther = Boolean(pendingPayNo && (!editingMp || pendingPayNo !== editingMp.payment_number));
                         return (
                           <label
                             key={inv.id}
                             className={`flex items-center justify-between px-3 py-2 text-xs ${
-                              pendingPayNo ? 'bg-amber-50/70 opacity-75 cursor-not-allowed' : 'hover:bg-slate-50 cursor-pointer'
+                              isBlockedByOther ? 'bg-amber-50/70 opacity-75 cursor-not-allowed' : 'hover:bg-slate-50 cursor-pointer'
                             }`}
                           >
                             <span className="flex items-center gap-2">
                               <input
                                 type="checkbox"
                                 checked={checked}
-                                disabled={Boolean(pendingPayNo)}
+                                disabled={isBlockedByOther}
                                 onChange={() => toggleMpInvoice(inv)}
                               />
                               <span className="font-mono text-slate-800">{inv.invoice_number}</span>
                               <span className="font-medium text-slate-700">
                                 {formatBillingPeriodID(inv.billing_period)}
                               </span>
-                              {pendingPayNo && (
+                              {isBlockedByOther && (
                                 <span className="text-[11px] font-medium text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded">
                                   Menunggu verifikasi ({pendingPayNo})
                                 </span>
                               )}
                             </span>
                             <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                              {formatRp(inv.remaining_amount)}
+                              {formatRp(inv.remaining_amount > 0 ? inv.remaining_amount : inv.amount)}
                             </span>
                           </label>
                         );
@@ -2214,7 +2424,7 @@ export default function ManualPaymentsAndExpensesView({
                   >
                     <option value="">Pilih Metode...</option>
                     {paymentMethods
-                      .filter((pm) => pm.code === 'CASH' || canRecordBank)
+                      .filter((pm) => pm.code === 'CASH' || canRecordBank || canVerifyManual)
                       .map((pm) => (
                         <option key={pm.id} value={pm.id}>
                           {pm.name}
@@ -2284,7 +2494,10 @@ export default function ManualPaymentsAndExpensesView({
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setShowMpModal(false)}
+                  onClick={() => {
+                    setShowMpModal(false);
+                    setEditingMp(null);
+                  }}
                   className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
                 >
                   Batal
@@ -2294,7 +2507,7 @@ export default function ManualPaymentsAndExpensesView({
                   disabled={submittingMp}
                   className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg disabled:opacity-50"
                 >
-                  {submittingMp ? 'Menyimpan...' : 'Simpan Pembayaran'}
+                  {submittingMp ? 'Menyimpan...' : editingMp ? 'Simpan Perubahan' : 'Simpan Pembayaran'}
                 </button>
               </div>
             </form>
@@ -2306,29 +2519,58 @@ export default function ManualPaymentsAndExpensesView({
       {showExpModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-xl p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
-            <h3 className="text-base font-semibold text-slate-900">Catat Pengeluaran / Pembelian Aset / Tagihan Vendor</h3>
-            <form onSubmit={handleCreateExpense} className="space-y-3">
-              {/* Payment mode switch */}
-              <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => setExpForm({ ...expForm, payment_status: 'LUNAS' })}
-                  className={`py-1.5 text-xs font-medium rounded-md ${
-                    expForm.payment_status === 'LUNAS' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                  }`}
-                >
-                  Bayar Langsung (Kas/Bank)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setExpForm({ ...expForm, payment_status: 'BELUM_DIBAYAR' })}
-                  className={`py-1.5 text-xs font-medium rounded-md ${
-                    expForm.payment_status === 'BELUM_DIBAYAR' ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-600'
-                  }`}
-                >
-                  Tagihan Belum Bayar (Utang)
-                </button>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  {editingExp
+                    ? `Edit Pengeluaran ${editingExp.expense_number}`
+                    : 'Catat Pengeluaran / Pembelian Aset / Tagihan Vendor'}
+                </h3>
+                {editingExp && (
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Perubahan otomatis membalik jurnal lama &amp; mencatat jurnal koreksi yang seimbang.
+                  </p>
+                )}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowExpModal(false);
+                  setEditingExp(null);
+                }}
+                className="text-slate-400 hover:text-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveExpense} className="space-y-3">
+              {/* Payment mode switch */}
+              {!editingExp?.settlement_journal_id ? (
+                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setExpForm({ ...expForm, payment_status: 'LUNAS' })}
+                    className={`py-1.5 text-xs font-medium rounded-md ${
+                      expForm.payment_status === 'LUNAS' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+                    }`}
+                  >
+                    Bayar Langsung (Kas/Bank)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExpForm({ ...expForm, payment_status: 'BELUM_DIBAYAR' })}
+                    className={`py-1.5 text-xs font-medium rounded-md ${
+                      expForm.payment_status === 'BELUM_DIBAYAR' ? 'bg-amber-600 text-white shadow-sm' : 'text-slate-600'
+                    }`}
+                  >
+                    Tagihan Belum Bayar (Utang)
+                  </button>
+                </div>
+              ) : (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-lg text-[11px] text-emerald-800">
+                  Tagihan vendor ini sudah dilunasi ({formatDateID(editingExp.paid_at)}). Anda tetap dapat mengedit nominal, kategori, tanggal, atau deskripsi; jurnal tagihan &amp; pelunasan otomatis ikut disesuaikan.
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -2357,7 +2599,7 @@ export default function ManualPaymentsAndExpensesView({
                       ))}
                   </select>
                 </div>
-                {expForm.payment_status === 'LUNAS' ? (
+                {expForm.payment_status === 'LUNAS' && !editingExp?.settlement_journal_id ? (
                   <div>
                     <label className="block text-xs font-medium text-slate-700 mb-1">Rekening Sumber Dana</label>
                     <select
@@ -2553,13 +2795,20 @@ export default function ManualPaymentsAndExpensesView({
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setShowExpModal(false)}
+                  onClick={() => {
+                    setShowExpModal(false);
+                    setEditingExp(null);
+                  }}
                   className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
                 >
                   Batal
                 </button>
                 <button type="submit" className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg">
-                  {expForm.payment_status === 'BELUM_DIBAYAR' ? 'Simpan Tagihan Hutang' : 'Simpan Pengeluaran'}
+                  {editingExp
+                    ? 'Simpan Perubahan'
+                    : expForm.payment_status === 'BELUM_DIBAYAR'
+                    ? 'Simpan Tagihan Hutang'
+                    : 'Simpan Pengeluaran'}
                 </button>
               </div>
             </form>
@@ -3063,17 +3312,33 @@ export default function ManualPaymentsAndExpensesView({
         </div>
       )}
 
-      {/* MODAL CATAT PEMASUKAN LAIN */}
+      {/* MODAL CATAT / EDIT PEMASUKAN LAIN */}
       {showIncModal && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-xl">
             <div className="flex items-start justify-between">
-              <h3 className="text-base font-semibold text-slate-900">Catat Pemasukan Umum</h3>
-              <button type="button" onClick={() => setShowIncModal(false)} className="text-slate-500 hover:text-slate-900">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  {editingInc ? `Edit Pemasukan ${editingInc.income_number}` : 'Catat Pemasukan Umum'}
+                </h3>
+                {editingInc && (
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Perubahan otomatis membalik jurnal lama &amp; mencatat jurnal koreksi yang seimbang.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowIncModal(false);
+                  setEditingInc(null);
+                }}
+                className="text-slate-500 hover:text-slate-900"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleCreateOtherIncome} className="space-y-3">
+            <form onSubmit={handleSaveOtherIncome} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Deskripsi Pemasukan</label>
                 <input
@@ -3160,13 +3425,16 @@ export default function ManualPaymentsAndExpensesView({
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setShowIncModal(false)}
+                  onClick={() => {
+                    setShowIncModal(false);
+                    setEditingInc(null);
+                  }}
                   className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
                 >
                   Batal
                 </button>
                 <button type="submit" className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg">
-                  Simpan & Buat Jurnal
+                  {editingInc ? 'Simpan Perubahan' : 'Simpan & Buat Jurnal'}
                 </button>
               </div>
             </form>

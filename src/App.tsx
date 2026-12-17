@@ -1323,7 +1323,11 @@ export default function App() {
 
           {(activeNav === 'manual-payments' || activeNav === 'expenses') && (
             <ManualPaymentsAndExpensesView
-              initialSubTab={activeNav === 'expenses' ? 'expenses' : 'manual'}
+              initialSubTab={
+                activeNav === 'expenses'
+                  ? ((navContext.subTab as 'manual' | 'expenses' | 'incomes' | 'assets' | 'transfers') || 'expenses')
+                  : 'manual'
+              }
               initialSearch={navContext.search}
               navNonce={navContext.nonce}
               userPermissions={perms}

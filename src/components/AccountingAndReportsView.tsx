@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  Edit3,
   FileSpreadsheet,
   FileText,
   Layers,
@@ -179,6 +180,8 @@ export default function AccountingAndReportsView({
 
   // Manual journal modal
   const [showJrnModal, setShowJrnModal] = useState(false);
+  const [editingJournal, setEditingJournal] = useState<any>(null);
+  const [jrnSubmitting, setJrnSubmitting] = useState(false);
   const [jrnForm, setJrnForm] = useState({
     journal_date: getJakartaTodayYmd(),
     reference_code: '',
@@ -245,6 +248,7 @@ export default function AccountingAndReportsView({
       setShowCoaModal(false);
       setShowPmModal(false);
       setShowJrnModal(false);
+      setEditingJournal(null);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -647,37 +651,83 @@ export default function AccountingAndReportsView({
   const jrnTotalCredit = jrnForm.lines.reduce((s, l) => s + Number(l.credit || 0), 0);
   const jrnBalanced = jrnTotalDebit > 0 && Math.abs(jrnTotalDebit - jrnTotalCredit) < 0.01;
 
+  const resetJrnForm = () => ({
+    journal_date: getJakartaTodayYmd(),
+    reference_code: '',
+    description: '',
+    lines: [
+      { coa_id: '', debit: '', credit: '', description: '' },
+      { coa_id: '', debit: '', credit: '', description: '' },
+    ],
+  });
+
+  const openCreateManualJournalModal = () => {
+    setEditingJournal(null);
+    setJrnForm(resetJrnForm());
+    setShowJrnModal(true);
+  };
+
+  const openEditManualJournalModal = (j: any) => {
+    const mappedLines = Array.isArray(j.lines) && j.lines.length >= 2
+      ? j.lines.map((l: any) => ({
+          coa_id: String(l.coa_id || ''),
+          debit: Number(l.debit || 0) > 0 ? String(l.debit) : '',
+          credit: Number(l.credit || 0) > 0 ? String(l.credit) : '',
+          description: l.description || '',
+        }))
+      : resetJrnForm().lines;
+    setEditingJournal(j);
+    setJrnForm({
+      journal_date: j.journal_date || getJakartaTodayYmd(),
+      reference_code: j.reference_code || '',
+      description: j.description || '',
+      lines: mappedLines,
+    });
+    setShowJrnModal(true);
+  };
+
   const handleCreateManualJournal = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (jrnSubmitting) return;
+    setJrnSubmitting(true);
     try {
-      await apiFetch('/api/journals', {
-        method: 'POST',
-        body: JSON.stringify({
-          journal_date: jrnForm.journal_date,
-          reference_code: jrnForm.reference_code,
-          description: jrnForm.description,
-          lines: jrnForm.lines.map((l) => ({
-            coa_id: Number(l.coa_id),
-            debit: Number(l.debit || 0),
-            credit: Number(l.credit || 0),
-            description: l.description,
-          })),
-        }),
-      });
-      setShowJrnModal(false);
-      setJrnForm({
-        journal_date: getJakartaTodayYmd(),
-        reference_code: '',
-        description: '',
-        lines: [
-          { coa_id: '', debit: '', credit: '', description: '' },
-          { coa_id: '', debit: '', credit: '', description: '' },
-        ],
-      });
-      setFeedback({ type: 'ok', text: 'Jurnal manual double-entry berhasil dibukukan.' });
+      const payload = {
+        journal_date: jrnForm.journal_date,
+        reference_code: jrnForm.reference_code,
+        description: jrnForm.description,
+        lines: jrnForm.lines.map((l) => ({
+          coa_id: Number(l.coa_id),
+          debit: Number(l.debit || 0),
+          credit: Number(l.credit || 0),
+          description: l.description,
+        })),
+      };
+      if (editingJournal) {
+        const res = await apiFetch(`/api/journals/${editingJournal.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        setShowJrnModal(false);
+        setEditingJournal(null);
+        setJrnForm(resetJrnForm());
+        setFeedback({
+          type: 'ok',
+          text: `Jurnal ${editingJournal.journal_number} diperbarui & digantikan jurnal #${res.journal_number || res.id}.`,
+        });
+      } else {
+        await apiFetch('/api/journals', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setShowJrnModal(false);
+        setJrnForm(resetJrnForm());
+        setFeedback({ type: 'ok', text: 'Jurnal manual double-entry berhasil dibukukan.' });
+      }
       loadAccountingData();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setJrnSubmitting(false);
     }
   };
 
@@ -1679,7 +1729,7 @@ export default function AccountingAndReportsView({
                 </button>
                 {canCreateJournal && (
                   <button
-                    onClick={() => setShowJrnModal(true)}
+                    onClick={openCreateManualJournalModal}
                     className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
@@ -1752,16 +1802,28 @@ export default function AccountingAndReportsView({
                               </span>
                             </td>
                             <td className="py-2.5 px-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                              {canCreateJournal && j.status === 'POSTED' && j.reference_type !== 'REVERSAL' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleReverseJournal(j)}
-                                  className="text-amber-700 hover:underline inline-flex items-center gap-1"
-                                >
-                                  <RotateCcw className="w-3 h-3" />
-                                  Balik
-                                </button>
-                              )}
+                              <div className="inline-flex items-center justify-end gap-2.5">
+                                {canCreateJournal && j.status === 'POSTED' && j.reference_type === 'MANUAL_JOURNAL' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditManualJournalModal(j)}
+                                    className="text-sky-700 hover:underline inline-flex items-center gap-1"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                    Edit
+                                  </button>
+                                )}
+                                {canCreateJournal && j.status === 'POSTED' && j.reference_type !== 'REVERSAL' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleReverseJournal(j)}
+                                    className="text-amber-700 hover:underline inline-flex items-center gap-1"
+                                  >
+                                    <RotateCcw className="w-3 h-3" />
+                                    Balik
+                                  </button>
+                                )}
+                              </div>
                             </td>
                           </tr>
                           {isExpanded && (
@@ -1833,6 +1895,16 @@ export default function AccountingAndReportsView({
                             {j.status}
                           </strong>
                         </span>
+                        {canCreateJournal && j.status === 'POSTED' && j.reference_type === 'MANUAL_JOURNAL' && (
+                          <button
+                            type="button"
+                            onClick={() => openEditManualJournalModal(j)}
+                            className="text-sky-700 hover:underline flex items-center gap-1"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            Edit
+                          </button>
+                        )}
                         {canCreateJournal && j.status === 'POSTED' && j.reference_type !== 'REVERSAL' && (
                           <button
                             onClick={() => handleReverseJournal(j)}
@@ -3169,7 +3241,16 @@ export default function AccountingAndReportsView({
       {showJrnModal && (
         <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
           <div className="bg-white border border-slate-200 rounded-xl w-full max-w-3xl p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
-            <h3 className="text-base font-semibold text-slate-900">Buat Jurnal Manual (Double-Entry)</h3>
+            <h3 className="text-base font-semibold text-slate-900">
+              {editingJournal
+                ? `Edit Jurnal Manual · ${editingJournal.journal_number}`
+                : 'Buat Jurnal Manual (Double-Entry)'}
+            </h3>
+            {editingJournal && (
+              <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-900">
+                Menyimpan perubahan akan membuat jurnal pembalik otomatis untuk {editingJournal.journal_number}, lalu memposting jurnal pengganti yang seimbang.
+              </div>
+            )}
             <form onSubmit={handleCreateManualJournal} className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
@@ -3306,15 +3387,22 @@ export default function AccountingAndReportsView({
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                <button type="button" onClick={() => setShowJrnModal(false)} className="px-4 py-2 text-xs border border-slate-200 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowJrnModal(false);
+                    setEditingJournal(null);
+                  }}
+                  className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
+                >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  disabled={!jrnBalanced}
+                  disabled={!jrnBalanced || jrnSubmitting}
                   className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg disabled:opacity-40"
                 >
-                  Posting Jurnal
+                  {jrnSubmitting ? 'Menyimpan...' : editingJournal ? 'Simpan Perubahan' : 'Posting Jurnal'}
                 </button>
               </div>
             </form>
