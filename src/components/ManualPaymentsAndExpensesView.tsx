@@ -771,6 +771,7 @@ export default function ManualPaymentsAndExpensesView({
         });
       }
       loadAll();
+      window.dispatchEvent(new Event('perwira:refresh-alerts'));
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }
@@ -796,6 +797,7 @@ export default function ManualPaymentsAndExpensesView({
         text: `Hutang tagihan ${payBillTarget.expense_number} berhasil dilunasi (Jurnal #${res.settlement_journal_id}).`,
       });
       loadAll();
+      window.dispatchEvent(new Event('perwira:refresh-alerts'));
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }
@@ -818,6 +820,7 @@ export default function ManualPaymentsAndExpensesView({
           : `Pengeluaran ${cancelExpTarget.expense_number} berhasil dibatalkan.`,
       });
       loadAll();
+      window.dispatchEvent(new Event('perwira:refresh-alerts'));
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }
@@ -886,6 +889,7 @@ export default function ManualPaymentsAndExpensesView({
         });
       }
       loadAll();
+      window.dispatchEvent(new Event('perwira:refresh-alerts'));
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }
@@ -906,6 +910,7 @@ export default function ManualPaymentsAndExpensesView({
         text: `Pemasukan ${cancelIncTarget.income_number} berhasil dibatalkan beserta jurnal pembaliknya.`,
       });
       loadAll();
+      window.dispatchEvent(new Event('perwira:refresh-alerts'));
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }

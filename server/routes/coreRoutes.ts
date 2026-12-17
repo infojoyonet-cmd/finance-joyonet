@@ -1789,12 +1789,25 @@ coreRouter.get('/invoices', requireAuth, (req, res) => {
     params.push(q, q, q, q);
   }
   if (status && status !== 'ALL') {
-    clauses.push(`i.status = ?`);
-    params.push(status);
+    if (status === 'NEEDS_VERIFICATION') {
+      clauses.push(`COALESCE(i.needs_customer_verification, 0) = 1`);
+    } else {
+      clauses.push(`i.status = ?`);
+      params.push(status);
+    }
   }
   if (period && period !== 'ALL') {
-    clauses.push(`i.billing_period = ?`);
-    params.push(period);
+    const periods = period
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (periods.length === 1) {
+      clauses.push(`i.billing_period = ?`);
+      params.push(periods[0]);
+    } else if (periods.length > 1) {
+      clauses.push(`i.billing_period IN (${periods.map(() => '?').join(',')})`);
+      params.push(...periods);
+    }
   }
   if (startDate && endDate) {
     clauses.push(`substr(i.issue_date, 1, 10) BETWEEN ? AND ?`);
@@ -1810,12 +1823,14 @@ coreRouter.get('/invoices', requireAuth, (req, res) => {
     clauses.push(`i.status != 'Dibatalkan' AND i.status != 'Lunas' AND i.remaining_amount > 0.01`);
   } else if (sourceFilter === 'TRIPAY') {
     clauses.push(`EXISTS (SELECT 1 FROM tripay_transactions tt WHERE tt.matched_invoice_id = i.id AND tt.status = 'PAID')`);
+  } else if (sourceFilter === 'NEEDS_VERIFICATION') {
+    clauses.push(`COALESCE(i.needs_customer_verification, 0) = 1`);
   }
 
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = db
     .prepare(
-      `SELECT i.*, c.customer_code, c.phone as customer_phone, c.group_id as customer_group_id, g.name as group_name
+      `SELECT i.*, c.customer_code, c.phone as customer_phone, c.status as customer_status, c.group_id as customer_group_id, g.name as group_name
        FROM invoices i
        JOIN customers c ON c.id = i.customer_id
        LEFT JOIN customer_groups g ON g.id = c.group_id
@@ -1902,6 +1917,16 @@ coreRouter.get('/invoices', requireAuth, (req, res) => {
       payment_channels: channelMap.get(r.id) || [],
     })),
   );
+});
+
+coreRouter.get('/invoices/pending-verification-count', requireAuth, (_req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) as count FROM invoices WHERE COALESCE(needs_customer_verification, 0) = 1 AND status != 'Dibatalkan'`,
+    )
+    .get() as { count: number };
+  res.json({ count: Number(row?.count || 0) });
 });
 
 coreRouter.post('/invoices/sync-overdue', requireAuth, requirePermission('manage_invoices'), (req: AuthenticatedRequest, res) => {
@@ -1998,6 +2023,7 @@ coreRouter.post('/invoices', requireAuth, requirePermission('manage_invoices'), 
 coreRouter.post('/invoices/import/validate', requireAuth, requirePermission('manage_invoices'), (req, res) => {
   const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
   const db = getDb();
+  const seenInvNumbers = new Set<string>();
 
   const validated = rows.map((r: any, idx: number) => {
     const invoiceNumber = String(r.invoice_number || r['Nomor Invoice'] || r.no_invoice || '').trim();
@@ -2015,29 +2041,44 @@ coreRouter.post('/invoices/import/validate', requireAuth, requirePermission('man
     const errors: string[] = [];
     if (!invoiceNumber) errors.push('Nomor invoice kosong');
     if (amount <= 0) errors.push('Nominal tagihan harus > 0');
+    if (!customerName && !customerPhone && !customerCode) {
+      errors.push('Nama Pelanggan, Nomor HP, atau ID Pelanggan wajib diisi minimal satu');
+    }
 
-    const existingInv = invoiceNumber
-      ? db.prepare(`SELECT id FROM invoices WHERE invoice_number = ?`).get(invoiceNumber)
-      : null;
-    if (existingInv) errors.push('Nomor invoice sudah ada di database');
+    if (invoiceNumber) {
+      if (seenInvNumbers.has(invoiceNumber)) {
+        errors.push('Nomor invoice duplikat di dalam file upload');
+      } else {
+        seenInvNumbers.add(invoiceNumber);
+      }
+      const existingInv = db.prepare(`SELECT id FROM invoices WHERE invoice_number = ?`).get(invoiceNumber);
+      if (existingInv) errors.push('Nomor invoice sudah ada di database');
+    }
 
     let customer: any = null;
+    let duplicateNameFound = false;
     if (customerCode) {
-      customer = db.prepare(`SELECT id, customer_code, name FROM customers WHERE customer_code = ?`).get(customerCode);
+      customer = db.prepare(`SELECT id, customer_code, name, phone FROM customers WHERE customer_code = ?`).get(customerCode);
     }
     if (!customer && customerPhone) {
       customer = db
-        .prepare(`SELECT id, customer_code, name FROM customers WHERE TRIM(phone) = ? LIMIT 1`)
+        .prepare(`SELECT id, customer_code, name, phone FROM customers WHERE TRIM(phone) = ? LIMIT 1`)
         .get(customerPhone);
     }
     if (!customer && customerName) {
       const matches = db
-        .prepare(`SELECT id, customer_code, name FROM customers WHERE LOWER(TRIM(name)) = LOWER(?)`)
+        .prepare(`SELECT id, customer_code, name, phone FROM customers WHERE LOWER(TRIM(name)) = LOWER(?)`)
         .all(customerName) as any[];
       if (matches.length === 1) customer = matches[0];
-      else if (matches.length > 1) errors.push(`Nama pelanggan "${customerName}" ganda; sertakan Nomor HP atau ID Pelanggan`);
+      else if (matches.length > 1) duplicateNameFound = true;
     }
-    if (!customer) errors.push('Pelanggan tidak ditemukan di database (pastikan Nama Pelanggan / Nomor HP cocok)');
+
+    const needsCustomerVerification = !customer && (Boolean(customerName) || Boolean(customerPhone) || Boolean(customerCode));
+    const customerMatchNote = customer
+      ? ''
+      : duplicateNameFound
+      ? `Nama pelanggan "${customerName}" ganda di database; tagihan tetap bisa diupload & ditandai Perlu Verifikasi.`
+      : 'Pelanggan belum ada di daftar pelanggan — tagihan tetap bisa diupload & akan ditandai Perlu Verifikasi.';
 
     return {
       rowIndex: idx + 1,
@@ -2045,6 +2086,12 @@ coreRouter.post('/invoices/import/validate', requireAuth, requirePermission('man
       customer_code: customer?.customer_code || customerCode,
       customer_id: customer?.id || null,
       customer_name: customer?.name || customerName,
+      customer_phone: customer?.phone || customerPhone,
+      pending_customer_name: customerName,
+      pending_customer_phone: customerPhone,
+      pending_customer_code: customerCode,
+      needs_customer_verification: needsCustomerVerification,
+      customer_match_note: customerMatchNote,
       billing_period: billingPeriod,
       amount,
       issue_date: issueDate,
@@ -2059,6 +2106,7 @@ coreRouter.post('/invoices/import/validate', requireAuth, requirePermission('man
     total: validated.length,
     validCount: validated.filter((v: any) => v.valid).length,
     invalidCount: validated.filter((v: any) => !v.valid).length,
+    needsVerificationCount: validated.filter((v: any) => v.valid && v.needs_customer_verification).length,
     rows: validated,
   });
 });
@@ -2067,15 +2115,67 @@ coreRouter.post('/invoices/import/commit', requireAuth, requirePermission('manag
   const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
   const db = getDb();
   let inserted = 0;
+  let needsVerificationCount = 0;
 
   db.transaction(() => {
     const piutangId = getCoaByCode(db, '1110').id;
     const deferredRevId = getCoaByCode(db, '2104').id;
+    const findPlaceholderStmt = db.prepare(
+      `SELECT id, name FROM customers
+       WHERE customer_code LIKE 'AUTO-UNVER-%'
+         AND LOWER(TRIM(name)) = LOWER(?)
+         AND TRIM(COALESCE(phone, '')) = ?
+       LIMIT 1`,
+    );
+    const checkCustCodeStmt = db.prepare(`SELECT id FROM customers WHERE customer_code = ?`);
+    const insertPlaceholderCustStmt = db.prepare(
+      `INSERT INTO customers (customer_code, name, phone, status, notes, is_active)
+       VALUES (?, ?, ?, 'Belum aktif', 'Auto-dibuat saat upload tagihan — perlu verifikasi daftar pelanggan', 1)`,
+    );
 
+    let seq = 1;
     for (const r of rows) {
-      if (!r.valid || !r.customer_id || !r.invoice_number || Number(r.amount) <= 0) continue;
+      if (!r.valid || !r.invoice_number || Number(r.amount) <= 0) continue;
       const exists = db.prepare(`SELECT id FROM invoices WHERE invoice_number = ?`).get(r.invoice_number);
       if (exists) continue;
+
+      const rawPendingName = String(r.pending_customer_name ?? r.customer_name ?? '').trim();
+      const rawPendingPhone = String(r.pending_customer_phone ?? r.customer_phone ?? '').trim();
+      const rawPendingCode = String(r.pending_customer_code ?? r.customer_code ?? '').trim();
+
+      let targetCustomerId: number | null = r.customer_id ? Number(r.customer_id) : null;
+      let targetCustomerName = String(r.customer_name || rawPendingName || '').trim();
+      let isNeedsVerification = Boolean(r.needs_customer_verification);
+
+      if (targetCustomerId) {
+        const cRow = db.prepare(`SELECT id, name FROM customers WHERE id = ?`).get(targetCustomerId) as
+          | { id: number; name: string }
+          | undefined;
+        if (!cRow) targetCustomerId = null;
+        else targetCustomerName = cRow.name;
+      }
+
+      if (!targetCustomerId) {
+        isNeedsVerification = true;
+        const placeholderKeyName = rawPendingName || rawPendingPhone || rawPendingCode || String(r.invoice_number).trim();
+        const existingPlaceholder = findPlaceholderStmt.get(placeholderKeyName, rawPendingPhone) as
+          | { id: number; name: string }
+          | undefined;
+        if (existingPlaceholder) {
+          targetCustomerId = existingPlaceholder.id;
+          targetCustomerName = existingPlaceholder.name;
+        } else {
+          let codeCandidate = `AUTO-UNVER-${Date.now().toString().slice(-6)}-${String(seq).padStart(3, '0')}`;
+          while (checkCustCodeStmt.get(codeCandidate)) {
+            seq++;
+            codeCandidate = `AUTO-UNVER-${Date.now().toString().slice(-6)}-${String(seq).padStart(3, '0')}`;
+          }
+          seq++;
+          const cInfo = insertPlaceholderCustStmt.run(codeCandidate, placeholderKeyName, rawPendingPhone);
+          targetCustomerId = Number(cInfo.lastInsertRowid);
+          targetCustomerName = placeholderKeyName;
+        }
+      }
 
       const amount = roundMoney(Number(r.amount));
       const isAlreadyPaid = r.status === 'Lunas';
@@ -2086,13 +2186,16 @@ coreRouter.post('/invoices/import/commit', requireAuth, requirePermission('manag
 
       const info = db
         .prepare(
-          `INSERT INTO invoices (invoice_number, customer_id, customer_name_snapshot, billing_period, amount, issue_date, due_date, status, paid_amount, remaining_amount, source)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BayarInternet')`,
+          `INSERT INTO invoices (
+             invoice_number, customer_id, customer_name_snapshot, billing_period, amount,
+             issue_date, due_date, status, paid_amount, remaining_amount, source,
+             needs_customer_verification, pending_customer_name, pending_customer_phone, pending_customer_code
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'BayarInternet', ?, ?, ?, ?)`,
         )
         .run(
           r.invoice_number,
-          r.customer_id,
-          r.customer_name,
+          targetCustomerId,
+          targetCustomerName,
           r.billing_period,
           amount,
           r.issue_date,
@@ -2100,6 +2203,10 @@ coreRouter.post('/invoices/import/commit', requireAuth, requirePermission('manag
           status,
           paidAmount,
           remainingAmount,
+          isNeedsVerification ? 1 : 0,
+          isNeedsVerification ? rawPendingName : '',
+          isNeedsVerification ? rawPendingPhone : '',
+          isNeedsVerification ? rawPendingCode : '',
         );
       const invId = Number(info.lastInsertRowid);
 
@@ -2110,7 +2217,7 @@ coreRouter.post('/invoices/import/commit', requireAuth, requirePermission('manag
           referenceType: 'INVOICE_IMPORT',
           referenceId: invId,
           referenceCode: r.invoice_number,
-          description: `Import tagihan BayarInternet ${r.invoice_number} (${r.customer_name})`,
+          description: `Import tagihan BayarInternet ${r.invoice_number} (${targetCustomerName})`,
           createdBy: req.user!.id,
           approvedBy: req.user!.id,
           prefix: 'INV',
@@ -2121,6 +2228,7 @@ coreRouter.post('/invoices/import/commit', requireAuth, requirePermission('manag
         });
         db.prepare(`UPDATE invoices SET journal_id = ? WHERE id = ?`).run(jId, invId);
       }
+      if (isNeedsVerification) needsVerificationCount++;
       inserted++;
     }
 
@@ -2129,11 +2237,127 @@ coreRouter.post('/invoices/import/commit', requireAuth, requirePermission('manag
       username: req.user!.username,
       action: 'IMPORT_INVOICES',
       entityType: 'invoices',
-      summary: `Import tagihan BayarInternet: ${inserted} invoice disimpan`,
+      summary: `Import tagihan BayarInternet: ${inserted} invoice disimpan${needsVerificationCount > 0 ? ` (${needsVerificationCount} perlu verifikasi pelanggan)` : ''}`,
     });
   })();
 
-  res.json({ inserted });
+  res.json({ inserted, needsVerificationCount });
+});
+
+coreRouter.post('/invoices/:id/verify-customer', requireAuth, requirePermission('manage_invoices'), (req: AuthenticatedRequest, res) => {
+  try {
+    const db = getDb();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'ID tagihan tidak valid.' });
+      return;
+    }
+    const b = req.body || {};
+    const mode = b.mode === 'link' ? 'link' : 'confirm_new';
+
+    const outcome = db.transaction(() => {
+      const inv = db.prepare(`SELECT * FROM invoices WHERE id = ?`).get(id) as any;
+      if (!inv) throw new Error('Tagihan tidak ditemukan.');
+
+      const oldCust = db.prepare(`SELECT * FROM customers WHERE id = ?`).get(inv.customer_id) as any;
+
+      if (mode === 'link') {
+        const targetCustomerId = Number(b.customer_id);
+        if (!Number.isInteger(targetCustomerId) || targetCustomerId <= 0) {
+          throw new Error('Pilih pelanggan terdaftar yang ingin ditautkan.');
+        }
+        const targetCust = db.prepare(`SELECT * FROM customers WHERE id = ?`).get(targetCustomerId) as any;
+        if (!targetCust) throw new Error('Pelanggan tujuan tidak ditemukan.');
+
+        db.prepare(
+          `UPDATE invoices
+           SET customer_id = ?, customer_name_snapshot = ?, needs_customer_verification = 0, updated_at = datetime('now')
+           WHERE id = ?`,
+        ).run(targetCust.id, targetCust.name, id);
+
+        if (
+          oldCust &&
+          String(oldCust.customer_code || '').startsWith('AUTO-UNVER-') &&
+          Number(oldCust.id) !== Number(targetCust.id)
+        ) {
+          const remainingInv = (db.prepare(`SELECT COUNT(*) as c FROM invoices WHERE customer_id = ?`).get(oldCust.id) as any).c;
+          const remainingMp = (db.prepare(`SELECT COUNT(*) as c FROM manual_payments WHERE customer_id = ?`).get(oldCust.id) as any).c;
+          const remainingTp = (db.prepare(`SELECT COUNT(*) as c FROM tripay_transactions WHERE matched_customer_id = ?`).get(oldCust.id) as any).c;
+          const remainingBal = (db.prepare(`SELECT COUNT(*) as c FROM customer_balances WHERE customer_id = ?`).get(oldCust.id) as any).c;
+          if (remainingInv + remainingMp + remainingTp + remainingBal === 0) {
+            db.prepare(`DELETE FROM customers WHERE id = ?`).run(oldCust.id);
+          }
+        }
+
+        logAudit(db, {
+          userId: req.user!.id,
+          username: req.user!.username,
+          action: 'VERIFY_INVOICE_CUSTOMER',
+          entityType: 'invoices',
+          entityId: id,
+          summary: `Verifikasi pelanggan tagihan ${inv.invoice_number}: ditautkan ke ${targetCust.name} (${targetCust.customer_code})`,
+        });
+
+        return { customer_id: targetCust.id, customer_name: targetCust.name, mode: 'link' };
+      }
+
+      // mode === 'confirm_new'
+      const cleanName = String(b.name || inv.pending_customer_name || inv.customer_name_snapshot || '').trim();
+      if (!cleanName) throw new Error('Nama pelanggan wajib diisi.');
+      const cleanPhone = String(b.phone ?? inv.pending_customer_phone ?? oldCust?.phone ?? '').trim();
+      const groupId = b.group_id ? Number(b.group_id) : oldCust?.group_id ?? null;
+      const internetPackage = String(b.internet_package ?? oldCust?.internet_package ?? '').trim();
+      const packagePrice = Math.max(0, roundMoney(Number(b.package_price ?? inv.amount ?? oldCust?.package_price ?? 0)));
+
+      let nextCode = String(b.customer_code || '').trim();
+      if (nextCode) {
+        const dupCode = db.prepare(`SELECT id FROM customers WHERE customer_code = ? AND id != ?`).get(nextCode, inv.customer_id);
+        if (dupCode) throw new Error(`Kode pelanggan "${nextCode}" sudah digunakan pelanggan lain.`);
+      } else if (oldCust && !String(oldCust.customer_code || '').startsWith('AUTO-UNVER-')) {
+        nextCode = oldCust.customer_code;
+      } else {
+        const pendingCode = String(inv.pending_customer_code || '').trim();
+        const pendingDup = pendingCode
+          ? db.prepare(`SELECT id FROM customers WHERE customer_code = ? AND id != ?`).get(pendingCode, inv.customer_id)
+          : true;
+        if (pendingCode && !pendingDup) {
+          nextCode = pendingCode;
+        } else {
+          nextCode = `CUST-${inv.customer_id}-${Date.now().toString().slice(-4)}`;
+        }
+      }
+
+      db.prepare(
+        `UPDATE customers
+         SET customer_code = ?, name = ?, phone = ?, group_id = ?, internet_package = ?, package_price = ?,
+             status = 'Aktif',
+             notes = CASE WHEN notes LIKE 'Auto-dibuat%' THEN '' ELSE notes END,
+             updated_at = datetime('now')
+         WHERE id = ?`,
+      ).run(nextCode, cleanName, cleanPhone, groupId, internetPackage, packagePrice, inv.customer_id);
+
+      db.prepare(
+        `UPDATE invoices
+         SET customer_name_snapshot = ?, needs_customer_verification = 0, updated_at = datetime('now')
+         WHERE id = ? OR (customer_id = ? AND COALESCE(needs_customer_verification, 0) = 1)`,
+      ).run(cleanName, id, inv.customer_id);
+
+      logAudit(db, {
+        userId: req.user!.id,
+        username: req.user!.username,
+        action: 'VERIFY_INVOICE_CUSTOMER',
+        entityType: 'invoices',
+        entityId: id,
+        summary: `Verifikasi pelanggan tagihan ${inv.invoice_number}: mengaktifkan pelanggan baru "${cleanName}" (${nextCode})`,
+      });
+
+      return { customer_id: inv.customer_id, customer_name: cleanName, customer_code: nextCode, mode: 'confirm_new' };
+    })();
+
+    res.json({ ok: true, ...outcome });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal memverifikasi pelanggan tagihan.' });
+  }
 });
 
 coreRouter.post('/invoices/generate-monthly', requireAuth, requirePermission('manage_invoices'), (req: AuthenticatedRequest, res) => {
@@ -2582,13 +2806,19 @@ coreRouter.patch('/invoices/:id', requireAuth, requirePermission('manage_invoice
 
       if (needsRejournal) {
         if (inv.journal_id) {
-          reverseJournal(
-            db,
-            inv.journal_id,
-            `Koreksi tagihan ${inv.invoice_number} -> ${nextNumber}`,
-            req.user!.id,
-            req.user!.username,
-          );
+          const oldInvJrn = db.prepare(`SELECT journal_date, status FROM journals WHERE id = ?`).get(inv.journal_id) as
+            | { journal_date?: string; status?: string }
+            | undefined;
+          if (oldInvJrn && oldInvJrn.status !== 'REVERSED') {
+            reverseJournal(
+              db,
+              inv.journal_id,
+              `Koreksi tagihan ${inv.invoice_number} -> ${nextNumber}`,
+              req.user!.id,
+              req.user!.username,
+              oldInvJrn.journal_date || inv.issue_date,
+            );
+          }
         }
         const piutangId = getCoaByCode(db, '1110').id;
         const deferredRevId = getCoaByCode(db, '2104').id;
@@ -3537,7 +3767,7 @@ coreRouter.patch('/manual-payments/:id', requireAuth, (req: AuthenticatedRequest
               ).run(newPaid, newRem, newStatus, inv.id);
             }
           }
-          const oldJrn = db.prepare(`SELECT status FROM journals WHERE id = ?`).get(mp.journal_id) as any;
+          const oldJrn = db.prepare(`SELECT journal_date, status FROM journals WHERE id = ?`).get(mp.journal_id) as any;
           if (oldJrn && oldJrn.status !== 'REVERSED') {
             reverseJournal(
               db,
@@ -3545,6 +3775,7 @@ coreRouter.patch('/manual-payments/:id', requireAuth, (req: AuthenticatedRequest
               `Koreksi / Edit pembayaran manual ${mp.payment_number}`,
               req.user!.id,
               req.user!.username,
+              oldJrn.journal_date,
             );
           }
         }
@@ -4031,7 +4262,7 @@ coreRouter.patch('/expenses/:id', requireAuth, requirePermission('manage_expense
       };
 
       const oldJrnMeta = exp.journal_id
-        ? (db.prepare(`SELECT source_channel, source_meta, status FROM journals WHERE id = ?`).get(exp.journal_id) as any)
+        ? (db.prepare(`SELECT journal_date, source_channel, source_meta, status FROM journals WHERE id = ?`).get(exp.journal_id) as any)
         : null;
       const aiRow = db
         .prepare(`SELECT source_channel, telegram_username, topic_label FROM ai_entry_logs WHERE ref_number = ? ORDER BY id DESC LIMIT 1`)
@@ -4060,6 +4291,7 @@ coreRouter.patch('/expenses/:id', requireAuth, requirePermission('manage_expense
             `Koreksi pelunasan ${exp.expense_number}`,
             req.user!.id,
             req.user!.username,
+            stlJrn.journal_date,
           );
         }
         if (payCoaLine) {
@@ -4089,6 +4321,7 @@ coreRouter.patch('/expenses/:id', requireAuth, requirePermission('manage_expense
           `Koreksi / Edit pengeluaran ${exp.expense_number}`,
           req.user!.id,
           req.user!.username,
+          oldJrnMeta?.journal_date,
         );
       }
 
@@ -4852,6 +5085,7 @@ coreRouter.patch('/journals/:id', requireAuth, requirePermission('create_manual_
         `Koreksi / Edit jurnal manual ${existing.journal_number}`,
         req.user!.id,
         req.user!.username,
+        existing.journal_date,
       );
 
       const newJournalId = createJournal(db, {

@@ -158,6 +158,7 @@ export function reverseJournal(
   reason: string,
   actorId: number | null,
   actorUsername = 'SYSTEM',
+  reversalDateOverride?: string,
 ): number {
   const original = db.prepare(`SELECT * FROM journals WHERE id = ?`).get(journalId) as
     | {
@@ -185,8 +186,13 @@ export function reverseJournal(
     .prepare(`SELECT coa_id, debit, credit, description FROM journal_lines WHERE journal_id = ?`)
     .all(journalId) as Array<{ coa_id: number; debit: number; credit: number; description: string }>;
 
+  const revDate =
+    reversalDateOverride && /^\d{4}-\d{2}-\d{2}$/.test(reversalDateOverride)
+      ? reversalDateOverride
+      : getJakartaTodayYmd();
+
   const revId = createJournal(db, {
-    journalDate: getJakartaTodayYmd(),
+    journalDate: revDate,
     referenceType: 'REVERSAL',
     referenceId: original.id,
     referenceCode: original.journal_number,
@@ -553,7 +559,13 @@ export function getCashFlow(db: Database.Database, startDate?: string, endDate?:
   };
 }
 
-export function getGeneralLedger(db: Database.Database, coaId: number, startDate?: string, endDate?: string) {
+export function getGeneralLedger(
+  db: Database.Database,
+  coaId: number,
+  startDate?: string,
+  endDate?: string,
+  excludeReversed = false,
+) {
   const account = db.prepare(`SELECT * FROM coa_accounts WHERE id = ?`).get(coaId) as
     | {
         id: number;
@@ -596,9 +608,14 @@ export function getGeneralLedger(db: Database.Database, coaId: number, startDate
   const lines = db
     .prepare(
       `SELECT j.id as journal_id, j.journal_number, j.journal_date, j.reference_type, j.reference_code,
-              j.description as journal_description, j.status, jl.debit, jl.credit, jl.description as line_description
+              j.description as journal_description, j.status, j.reversed_by_journal_id,
+              rev.journal_date as reversed_by_date,
+              orig.journal_date as original_journal_date,
+              jl.debit, jl.credit, jl.description as line_description
        FROM journal_lines jl
        JOIN journals j ON j.id = jl.journal_id
+       LEFT JOIN journals rev ON rev.id = j.reversed_by_journal_id
+       LEFT JOIN journals orig ON orig.id = j.reference_id AND j.reference_type = 'REVERSAL'
        WHERE ${filters.join(' AND ')}
        ORDER BY j.journal_date ASC, j.id ASC`,
     )
@@ -610,12 +627,32 @@ export function getGeneralLedger(db: Database.Database, coaId: number, startDate
     reference_code: string;
     journal_description: string;
     status: string;
+    reversed_by_journal_id: number | null;
+    reversed_by_date: string | null;
+    original_journal_date: string | null;
     debit: number;
     credit: number;
     line_description: string;
   }>;
 
-  const entries = lines.map((l) => {
+  const isWithinWindow = (d?: string | null) =>
+    Boolean(d && (!startDate || d >= startDate) && (!endDate || d <= endDate));
+
+  let hiddenReversedCount = 0;
+  const visibleLines = excludeReversed
+    ? lines.filter((l) => {
+        const isReversedPairInWindow =
+          (l.status === 'REVERSED' && isWithinWindow(l.reversed_by_date)) ||
+          (l.reference_type === 'REVERSAL' && isWithinWindow(l.original_journal_date));
+        if (isReversedPairInWindow) {
+          hiddenReversedCount++;
+          return false;
+        }
+        return true;
+      })
+    : lines;
+
+  const entries = visibleLines.map((l) => {
     const delta = account.normal_balance === 'DEBIT' ? l.debit - l.credit : l.credit - l.debit;
     runningBalance = roundMoney(runningBalance + delta);
     return {
@@ -629,6 +666,7 @@ export function getGeneralLedger(db: Database.Database, coaId: number, startDate
     openingBalance: openingBalancePeriod,
     endingBalance: runningBalance,
     entries,
+    hiddenReversedCount,
   };
 }
 

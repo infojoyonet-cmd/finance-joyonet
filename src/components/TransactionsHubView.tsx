@@ -24,6 +24,7 @@ import {
   formatDateID,
   formatDateTimeID,
   formatRp,
+  getJakartaCurrentAndNextMonthYms,
   getJakartaTodayYmd,
 } from '../lib/api.ts';
 import PaginationBar from './PaginationBar.tsx';
@@ -71,6 +72,10 @@ export default function TransactionsHubView({
   const [proofModal, setProofModal] = useState<ProofPreviewTarget | null>(null);
 
   // Shared period + summary
+  const { currentYm, nextYm, combinedParam: currentAndNextYmParam } = useMemo(
+    () => getJakartaCurrentAndNextMonthYms(),
+    [],
+  );
   const [periodFilter, setPeriodFilter] = useState('ALL');
   const [billingSummary, setBillingSummary] = useState<any>(null);
 
@@ -83,14 +88,28 @@ export default function TransactionsHubView({
   const [invSearch, setInvSearch] = useState(initialSubTab === 'all' ? initialSearch : '');
   const [invStatus, setInvStatus] = useState('ALL');
   const [invGroup, setInvGroup] = useState('ALL');
-  const [invSourceFilter, setInvSourceFilter] = useState<'ALL' | 'TRIPAY' | 'MANUAL' | 'UNPAID'>(
-    initialSourceFilter || 'ALL',
+  const [invPeriodMode, setInvPeriodMode] = useState<'CURRENT_AND_NEXT' | 'CURRENT' | 'NEXT' | 'CUSTOM' | 'ALL'>(() =>
+    initialSubTab === 'all' && initialSearch?.trim() ? 'ALL' : 'CURRENT_AND_NEXT',
   );
+  const [invCustomPeriod, setInvCustomPeriod] = useState(currentYm);
+  const [invSourceFilter, setInvSourceFilter] = useState<'ALL' | 'TRIPAY' | 'MANUAL' | 'UNPAID' | 'NEEDS_VERIFICATION'>(
+    (initialSourceFilter as any) || 'ALL',
+  );
+  const [pendingInvVerificationCount, setPendingInvVerificationCount] = useState(0);
   const [invStartDate, setInvStartDate] = useState('');
   const [invEndDate, setInvEndDate] = useState('');
   const [invPage, setInvPage] = useState(1);
   const [invPageSize, setInvPageSize] = useState(defaultPgSize);
   const [deletingInvId, setDeletingInvId] = useState<number | null>(null);
+
+  const effectiveInvPeriodParam = useMemo(() => {
+    if (periodFilter && periodFilter !== 'ALL') return periodFilter;
+    if (invPeriodMode === 'CURRENT_AND_NEXT') return currentAndNextYmParam;
+    if (invPeriodMode === 'CURRENT') return currentYm;
+    if (invPeriodMode === 'NEXT') return nextYm;
+    if (invPeriodMode === 'CUSTOM') return invCustomPeriod || 'ALL';
+    return 'ALL';
+  }, [periodFilter, invPeriodMode, currentAndNextYmParam, currentYm, nextYm, invCustomPeriod]);
 
   // ==================== TRIPAY ====================
   const [tripayReport, setTripayReport] = useState<any>(null);
@@ -170,10 +189,13 @@ export default function TransactionsHubView({
           setLogFilter((prev) => ({ ...prev, search: initialSearch }));
         } else {
           setInvSearch(initialSearch);
+          if (initialSearch.trim()) {
+            setInvPeriodMode('ALL');
+          }
         }
       }
       if (initialSourceFilter) {
-        setInvSourceFilter(initialSourceFilter);
+        setInvSourceFilter(initialSourceFilter as any);
       }
       if (openManualModalOnMount) {
         setShowManualModal(true);
@@ -216,22 +238,24 @@ export default function TransactionsHubView({
       const params = new URLSearchParams();
       if (invSearch.trim()) params.set('search', invSearch.trim());
       if (invStatus !== 'ALL') params.set('status', invStatus);
-      if (periodFilter !== 'ALL') params.set('period', periodFilter);
+      if (effectiveInvPeriodParam !== 'ALL') params.set('period', effectiveInvPeriodParam);
       if (invGroup !== 'ALL') params.set('groupId', invGroup);
       if (invStartDate) params.set('startDate', invStartDate);
       if (invEndDate) params.set('endDate', invEndDate);
-      if (invSourceFilter === 'UNPAID' || invSourceFilter === 'TRIPAY') {
+      if (invSourceFilter === 'UNPAID' || invSourceFilter === 'TRIPAY' || invSourceFilter === 'NEEDS_VERIFICATION') {
         params.set('sourceFilter', invSourceFilter);
       }
 
-      const [iRes, cRes, gRes] = await Promise.all([
+      const [iRes, cRes, gRes, verRes] = await Promise.all([
         apiFetch(`/api/invoices?${params.toString()}`),
         apiFetch('/api/customers'),
         apiFetch('/api/customer-groups'),
+        apiFetch('/api/invoices/pending-verification-count'),
       ]);
       setInvoices(Array.isArray(iRes) ? iRes : []);
       setCustomers(Array.isArray(cRes) ? cRes : []);
       setCustomerGroups(Array.isArray(gRes) ? gRes : []);
+      setPendingInvVerificationCount(Number(verRes?.count || 0));
       loadBillingSummary(periodFilter);
       loadPendingManualRows();
     } catch (err: any) {
@@ -307,7 +331,7 @@ export default function TransactionsHubView({
   useEffect(() => {
     setInvPage(1);
     loadAllInvoicesData();
-  }, [invSearch, invStatus, periodFilter, invGroup, invStartDate, invEndDate, invSourceFilter]);
+  }, [invSearch, invStatus, periodFilter, effectiveInvPeriodParam, invGroup, invStartDate, invEndDate, invSourceFilter]);
 
   useEffect(() => {
     setTripayPage(1);
@@ -414,6 +438,9 @@ export default function TransactionsHubView({
       return invoices.filter(
         (i) => Array.isArray(i.payment_channels) && i.payment_channels.some((c: any) => c.source === 'MANUAL'),
       );
+    }
+    if (invSourceFilter === 'NEEDS_VERIFICATION') {
+      return invoices.filter((i) => Boolean(i.needs_customer_verification));
     }
     return invoices;
   }, [invoices, invSourceFilter]);
@@ -1016,6 +1043,26 @@ export default function TransactionsHubView({
         </div>
       )}
 
+      {pendingInvVerificationCount > 0 && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              Ada <strong className="font-mono">{pendingInvVerificationCount}</strong> tagihan yang pelanggannya belum ada di daftar pelanggan resmi (<strong>Perlu Verifikasi Pelanggan</strong>).
+            </span>
+          </span>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('invoices', { statusFilter: 'NEEDS_VERIFICATION' })}
+              className="px-2.5 py-1 text-xs font-medium bg-amber-700 text-white rounded-md hover:bg-amber-800 whitespace-nowrap shrink-0"
+            >
+              Verifikasi di Menu Tagihan
+            </button>
+          )}
+        </div>
+      )}
+
       {/* ==================== KONTEN SUBTAB 1: ALL TAGIHAN ==================== */}
       {subTab === 'all' && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
@@ -1032,15 +1079,43 @@ export default function TransactionsHubView({
                 />
               </div>
 
+              {periodFilter === 'ALL' && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    value={invPeriodMode}
+                    onChange={(e) => setInvPeriodMode(e.target.value as any)}
+                    className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-800"
+                    title="Filter bulan tagihan"
+                  >
+                    <option value="CURRENT_AND_NEXT">
+                      {formatBillingPeriodID(currentYm)} &amp; {formatBillingPeriodID(nextYm)} (Default)
+                    </option>
+                    <option value="CURRENT">{formatBillingPeriodID(currentYm)} (Bulan Ini)</option>
+                    <option value="NEXT">{formatBillingPeriodID(nextYm)} (Bulan Depan)</option>
+                    <option value="CUSTOM">Pilih Bulan Tertentu...</option>
+                    <option value="ALL">Semua Bulan</option>
+                  </select>
+                  {invPeriodMode === 'CUSTOM' && (
+                    <input
+                      type="month"
+                      value={invCustomPeriod}
+                      onChange={(e) => setInvCustomPeriod(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-700"
+                    />
+                  )}
+                </div>
+              )}
+
               <select
                 value={invSourceFilter}
-                onChange={(e) => setInvSourceFilter(e.target.value as 'ALL' | 'TRIPAY' | 'MANUAL' | 'UNPAID')}
+                onChange={(e) => setInvSourceFilter(e.target.value as any)}
                 className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-800"
               >
                 <option value="ALL">Semua Sumber</option>
                 <option value="TRIPAY">Via Tripay</option>
                 <option value="MANUAL">Via Manual</option>
                 <option value="UNPAID">Belum Dibayar</option>
+                <option value="NEEDS_VERIFICATION">Perlu Verifikasi Pelanggan</option>
               </select>
 
               <select
@@ -1147,8 +1222,9 @@ export default function TransactionsHubView({
                   pagedInvoices.map((inv) => {
                     const isUnpaid = Number(inv.remaining_amount || 0) > 0 && inv.status !== 'Dibatalkan';
                     const pendingPayNo = pendingManualInvoiceMap.get(inv.id);
+                    const needsCustVerify = Boolean(inv.needs_customer_verification);
                     return (
-                      <tr key={inv.id} className="hover:bg-slate-50">
+                      <tr key={inv.id} className={needsCustVerify ? 'bg-amber-50/40 hover:bg-amber-50/75' : 'hover:bg-slate-50'}>
                         <td className="py-2.5 px-3 font-mono font-medium text-slate-900 whitespace-nowrap">
                           {inv.invoice_number}
                         </td>
@@ -1158,6 +1234,12 @@ export default function TransactionsHubView({
                             {inv.customer_phone || formatOptionalCustCode(inv.customer_code) || '-'}
                             {inv.group_name ? ` · ${inv.group_name}` : ''}
                           </div>
+                          {needsCustVerify && (
+                            <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-semibold">
+                              <AlertCircle className="w-3 h-3 shrink-0" />
+                              Perlu Verifikasi Pelanggan
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-slate-600 whitespace-nowrap">
                           {formatBillingPeriodID(inv.billing_period)}
@@ -1193,6 +1275,20 @@ export default function TransactionsHubView({
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5">
+                            {needsCustVerify && onNavigate && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNavigate('invoices', {
+                                    statusFilter: 'NEEDS_VERIFICATION',
+                                    search: inv.invoice_number,
+                                  })
+                                }
+                                className="px-2 py-1 text-[11px] font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700 whitespace-nowrap shrink-0"
+                              >
+                                Verifikasi
+                              </button>
+                            )}
                             {isUnpaid && (
                               <button
                                 type="button"

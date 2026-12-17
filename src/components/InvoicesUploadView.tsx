@@ -22,6 +22,7 @@ import {
   formatBillingPeriodID,
   formatDateID,
   formatRp,
+  getJakartaCurrentAndNextMonthYms,
   getJakartaTodayYmd,
   parseSpreadsheetFile,
 } from '../lib/api.ts';
@@ -95,17 +96,46 @@ export default function InvoicesUploadView({
   onNavigate,
 }: InvoicesUploadViewProps) {
   const dueDays = Math.max(1, Math.min(60, Number(defaultDueDays || 10)));
+  const { currentYm, nextYm, combinedParam: currentAndNextYmParam } = useMemo(
+    () => getJakartaCurrentAndNextMonthYms(),
+    [],
+  );
   const [invoices, setInvoices] = useState<any[]>([]);
   const [customers, setCustomers] = useState<any[]>([]);
   const [customerGroups, setCustomerGroups] = useState<any[]>([]);
   const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter || 'ALL');
-  const [periodFilter, setPeriodFilter] = useState('ALL');
+  const [periodMode, setPeriodMode] = useState<'CURRENT_AND_NEXT' | 'CURRENT' | 'NEXT' | 'CUSTOM' | 'ALL'>(() =>
+    initialSearch?.trim() || initialStatusFilter === 'NEEDS_VERIFICATION' ? 'ALL' : 'CURRENT_AND_NEXT',
+  );
+  const [customPeriod, setCustomPeriod] = useState(currentYm);
   const [groupFilter, setGroupFilter] = useState('ALL');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(() => Number(appearance?.feature_prefs?.default_page_size || 25));
 
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const effectivePeriodParam = useMemo(() => {
+    if (periodMode === 'CURRENT_AND_NEXT') return currentAndNextYmParam;
+    if (periodMode === 'CURRENT') return currentYm;
+    if (periodMode === 'NEXT') return nextYm;
+    if (periodMode === 'CUSTOM') return customPeriod || 'ALL';
+    return 'ALL';
+  }, [periodMode, currentAndNextYmParam, currentYm, nextYm, customPeriod]);
+
+  const [pendingVerificationCount, setPendingVerificationCount] = useState(0);
+  const [verifyingInvoice, setVerifyingInvoice] = useState<any | null>(null);
+  const [verifyMode, setVerifyMode] = useState<'confirm_new' | 'link'>('confirm_new');
+  const [verifyLinkCustomerId, setVerifyLinkCustomerId] = useState('');
+  const [verifyNewForm, setVerifyNewForm] = useState({
+    name: '',
+    phone: '',
+    customer_code: '',
+    group_id: '',
+    internet_package: '',
+    package_price: '',
+  });
+  const [submittingVerify, setSubmittingVerify] = useState(false);
+
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [showSampleForm, setShowSampleForm] = useState(false);
   const [importPreview, setImportPreview] = useState<any>(null);
   const [previewOnlyErrors, setPreviewOnlyErrors] = useState(false);
@@ -148,6 +178,9 @@ export default function InvoicesUploadView({
     if (navNonce) {
       if (initialSearch !== undefined) setSearch(initialSearch);
       if (initialStatusFilter !== undefined) setStatusFilter(initialStatusFilter || 'ALL');
+      if (initialSearch?.trim() || initialStatusFilter === 'NEEDS_VERIFICATION') {
+        setPeriodMode('ALL');
+      }
     }
   }, [navNonce, initialSearch, initialStatusFilter]);
 
@@ -156,6 +189,7 @@ export default function InvoicesUploadView({
       if (e.key !== 'Escape') return;
       setShowCreateModal(false);
       setEditingInvoice(null);
+      setVerifyingInvoice(null);
       setBulkCancelConfirm(false);
       setBulkDeleteConfirm(false);
     };
@@ -168,17 +202,19 @@ export default function InvoicesUploadView({
       const params = new URLSearchParams();
       if (search.trim()) params.set('search', search.trim());
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
-      if (periodFilter !== 'ALL') params.set('period', periodFilter);
+      if (effectivePeriodParam && effectivePeriodParam !== 'ALL') params.set('period', effectivePeriodParam);
       if (groupFilter !== 'ALL') params.set('groupId', groupFilter);
 
-      const [iRes, cRes, gRes] = await Promise.all([
+      const [iRes, cRes, gRes, verRes] = await Promise.all([
         apiFetch(`/api/invoices?${params.toString()}`),
         apiFetch('/api/customers'),
         apiFetch('/api/customer-groups'),
+        apiFetch('/api/invoices/pending-verification-count'),
       ]);
       setInvoices(Array.isArray(iRes) ? iRes : []);
       setCustomers(Array.isArray(cRes) ? cRes : []);
       setCustomerGroups(Array.isArray(gRes) ? gRes : []);
+      setPendingVerificationCount(Number(verRes?.count || 0));
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }
@@ -189,7 +225,7 @@ export default function InvoicesUploadView({
     setSelectedIds([]);
     setBulkCancelConfirm(false);
     loadData();
-  }, [search, statusFilter, periodFilter, groupFilter]);
+  }, [search, statusFilter, effectivePeriodParam, groupFilter]);
 
   const metrics = useMemo(() => {
     const active = invoices.filter((i) => i.status !== 'Dibatalkan');
@@ -252,15 +288,76 @@ export default function InvoicesUploadView({
       });
       setImportPreview(null);
       setPreviewOnlyErrors(false);
+      const needsVerif = Number(res.needsVerificationCount || 0);
       setFeedback({
-        type: 'ok',
-        text: `${res.inserted} tagihan BayarInternet berhasil diupload dan dicatat sebagai piutang.`,
+        type: needsVerif > 0 ? 'warn' : 'ok',
+        text:
+          needsVerif > 0
+            ? `${res.inserted} tagihan berhasil diupload. Perhatian: ${needsVerif} tagihan belum ada di daftar pelanggan dan ditandai "Perlu Verifikasi Pelanggan".`
+            : `${res.inserted} tagihan BayarInternet berhasil diupload dan dicatat sebagai piutang.`,
       });
       loadData();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     } finally {
       setCommittingImport(false);
+    }
+  };
+
+  const registeredCustomersForLink = useMemo(
+    () => customers.filter((c) => !String(c.customer_code || '').startsWith('AUTO-UNVER-')),
+    [customers],
+  );
+
+  const openVerifyCustomerModal = (inv: any) => {
+    setVerifyingInvoice(inv);
+    setVerifyMode('confirm_new');
+    setVerifyLinkCustomerId('');
+    setVerifyNewForm({
+      name: inv.pending_customer_name || inv.customer_name_snapshot || '',
+      phone: inv.pending_customer_phone || inv.customer_phone || '',
+      customer_code: inv.pending_customer_code || '',
+      group_id: inv.customer_group_id ? String(inv.customer_group_id) : '',
+      internet_package: '',
+      package_price: String(Math.round(Number(inv.amount || 0))),
+    });
+  };
+
+  const handleSubmitVerifyCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!verifyingInvoice || submittingVerify) return;
+    setSubmittingVerify(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch(`/api/invoices/${verifyingInvoice.id}/verify-customer`, {
+        method: 'POST',
+        body: JSON.stringify(
+          verifyMode === 'link'
+            ? { mode: 'link', customer_id: Number(verifyLinkCustomerId) }
+            : {
+                mode: 'confirm_new',
+                name: verifyNewForm.name,
+                phone: verifyNewForm.phone,
+                customer_code: verifyNewForm.customer_code,
+                group_id: verifyNewForm.group_id ? Number(verifyNewForm.group_id) : null,
+                internet_package: verifyNewForm.internet_package,
+                package_price: Number(verifyNewForm.package_price || 0),
+              },
+        ),
+      });
+      setVerifyingInvoice(null);
+      setFeedback({
+        type: 'ok',
+        text:
+          res.mode === 'link'
+            ? `Tagihan ${verifyingInvoice.invoice_number} berhasil ditautkan ke pelanggan ${res.customer_name}.`
+            : `Pelanggan "${res.customer_name}" (${res.customer_code}) diaktifkan dan tagihan ${verifyingInvoice.invoice_number} terverifikasi.`,
+      });
+      loadData();
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setSubmittingVerify(false);
     }
   };
 
@@ -537,16 +634,52 @@ export default function InvoicesUploadView({
           className={`p-3.5 rounded-lg border text-xs flex items-center justify-between gap-3 ${
             feedback.type === 'ok'
               ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : feedback.type === 'warn'
+              ? 'bg-amber-50 border-amber-300 text-amber-950'
               : 'bg-red-50 border-red-200 text-red-700'
           }`}
         >
           <span className="flex items-center gap-2">
-            {feedback.type === 'ok' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
+            {feedback.type === 'ok' ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0 text-amber-700" />}
             {feedback.text}
           </span>
           <button onClick={() => setFeedback(null)} className="font-medium underline whitespace-nowrap">
             Tutup
           </button>
+        </div>
+      )}
+
+      {pendingVerificationCount > 0 && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-950">
+          <div className="flex items-start sm:items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+            <span>
+              Ada <strong className="font-mono">{pendingVerificationCount}</strong> tagihan yang pelanggannya belum ada di daftar pelanggan resmi dan berstatus{' '}
+              <strong className="text-amber-900">Perlu Verifikasi Pelanggan</strong>.
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {statusFilter !== 'NEEDS_VERIFICATION' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setPeriodMode('ALL');
+                  setStatusFilter('NEEDS_VERIFICATION');
+                }}
+                className="px-3 py-1.5 text-xs font-medium bg-amber-700 text-white rounded-lg hover:bg-amber-800 whitespace-nowrap"
+              >
+                Tampilkan &amp; Verifikasi
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('ALL')}
+                className="px-3 py-1.5 text-xs font-medium bg-white border border-amber-300 text-amber-900 rounded-lg hover:bg-amber-100 whitespace-nowrap"
+              >
+                Tampilkan Semua Status
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -689,8 +822,14 @@ export default function InvoicesUploadView({
             <div>
               <h3 className="text-sm font-semibold text-slate-900">Pratinjau & Validasi File Tagihan</h3>
               <p className="text-xs text-slate-500">
-                Total {importPreview.total} baris · Valid: <strong className="text-emerald-700">{importPreview.validCount}</strong> · Perlu Perbaikan:{' '}
-                <strong className="text-rose-700">{importPreview.invalidCount}</strong>
+                Total {importPreview.total} baris · Siap Disimpan: <strong className="text-emerald-700">{importPreview.validCount}</strong>
+                {Number(importPreview.needsVerificationCount || 0) > 0 && (
+                  <>
+                    {' '}
+                    · Perlu Verifikasi Pelanggan: <strong className="text-amber-700">{importPreview.needsVerificationCount}</strong>
+                  </>
+                )}{' '}
+                · Perlu Perbaikan: <strong className="text-rose-700">{importPreview.invalidCount}</strong>
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -735,10 +874,20 @@ export default function InvoicesUploadView({
                 disabled={importPreview.validCount === 0 || committingImport}
                 className="px-4 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg disabled:opacity-50"
               >
-                {committingImport ? 'Menyimpan...' : `Simpan ${importPreview.validCount} Tagihan Valid`}
+                {committingImport ? 'Menyimpan...' : `Simpan ${importPreview.validCount} Tagihan`}
               </button>
             </div>
           </div>
+
+          {Number(importPreview.needsVerificationCount || 0) > 0 && (
+            <div className="bg-amber-50 border border-amber-300 rounded-lg px-3.5 py-2.5 text-xs text-amber-950 flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <span>
+                Terdapat <strong>{importPreview.needsVerificationCount}</strong> tagihan yang pelanggannya belum terdaftar di database.
+                Tagihan tetap dapat disimpan dan akan diberi tanda <strong>Perlu Verifikasi Pelanggan</strong> agar Anda bisa menautkan atau mengaktifkan pelanggannya setelah upload.
+              </span>
+            </div>
+          )}
 
           <div className="overflow-x-auto max-h-72 border border-slate-200 rounded-lg">
             <table className="w-full text-xs">
@@ -754,17 +903,25 @@ export default function InvoicesUploadView({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {previewRows.map((r: any) => (
-                  <tr key={r.rowIndex} className={r.valid ? '' : 'bg-rose-50/40'}>
+                  <tr key={r.rowIndex} className={!r.valid ? 'bg-rose-50/40' : r.needs_customer_verification ? 'bg-amber-50/50' : ''}>
                     <td className="py-2 px-3 font-mono">{r.rowIndex}</td>
                     <td className="py-2 px-3 font-mono">{r.invoice_number}</td>
-                    <td className="py-2 px-3">{r.customer_name || r.customer_code}</td>
+                    <td className="py-2 px-3">
+                      <div>{r.customer_name || r.customer_code}</div>
+                      {r.customer_phone && <div className="text-[11px] text-slate-400 font-mono">{r.customer_phone}</div>}
+                    </td>
                     <td className="py-2 px-3">{formatBillingPeriodID(r.billing_period)}</td>
                     <td className="py-2 px-3 text-right font-mono tabular-nums">{formatRp(r.amount)}</td>
                     <td className="py-2 px-3">
-                      {r.valid ? (
-                        <span className="text-emerald-700 font-medium">Siap Disimpan</span>
-                      ) : (
+                      {!r.valid ? (
                         <span className="text-red-700">{r.errors.join('; ')}</span>
+                      ) : r.needs_customer_verification ? (
+                        <div>
+                          <span className="text-amber-800 font-semibold">Siap Disimpan · Perlu Verifikasi Pelanggan</span>
+                          {r.customer_match_note && <div className="text-[11px] text-amber-700 mt-0.5">{r.customer_match_note}</div>}
+                        </div>
+                      ) : (
+                        <span className="text-emerald-700 font-medium">Siap Disimpan</span>
                       )}
                     </td>
                   </tr>
@@ -790,22 +947,29 @@ export default function InvoicesUploadView({
               />
             </div>
 
-            <div className="flex items-center gap-1">
-              <input
-                type="month"
-                value={periodFilter === 'ALL' ? '' : periodFilter}
-                onChange={(e) => setPeriodFilter(e.target.value || 'ALL')}
-                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-700"
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                value={periodMode}
+                onChange={(e) => setPeriodMode(e.target.value as any)}
+                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-800"
                 title="Filter bulan tagihan"
-              />
-              {periodFilter !== 'ALL' && (
-                <button
-                  type="button"
-                  onClick={() => setPeriodFilter('ALL')}
-                  className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50 text-slate-600 hover:bg-slate-100 whitespace-nowrap"
-                >
-                  Semua Bulan
-                </button>
+              >
+                <option value="CURRENT_AND_NEXT">
+                  {formatBillingPeriodID(currentYm)} &amp; {formatBillingPeriodID(nextYm)} (Default)
+                </option>
+                <option value="CURRENT">{formatBillingPeriodID(currentYm)} (Bulan Ini)</option>
+                <option value="NEXT">{formatBillingPeriodID(nextYm)} (Bulan Depan)</option>
+                <option value="CUSTOM">Pilih Bulan Tertentu...</option>
+                <option value="ALL">Semua Bulan</option>
+              </select>
+              {periodMode === 'CUSTOM' && (
+                <input
+                  type="month"
+                  value={customPeriod}
+                  onChange={(e) => setCustomPeriod(e.target.value)}
+                  className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-700"
+                  title="Pilih bulan tagihan"
+                />
               )}
             </div>
 
@@ -815,6 +979,7 @@ export default function InvoicesUploadView({
               className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
             >
               <option value="ALL">Semua Status</option>
+              <option value="NEEDS_VERIFICATION">Perlu Verifikasi Pelanggan</option>
               <option value="Belum dibayar">Belum dibayar</option>
               <option value="Menunggu pembayaran">Menunggu pembayaran</option>
               <option value="Dibayar sebagian">Dibayar sebagian</option>
@@ -1027,9 +1192,19 @@ export default function InvoicesUploadView({
                   const isUnpaid = Number(inv.remaining_amount || 0) > 0 && inv.status !== 'Dibatalkan';
                   const isEditable = canManageInvoices && Number(inv.paid_amount || 0) === 0 && inv.status !== 'Dibatalkan';
                   const isDeletable = canManageInvoices && Number(inv.paid_amount || 0) === 0;
+                  const needsCustVerify = Boolean(inv.needs_customer_verification);
 
                   return (
-                    <tr key={inv.id} className={isSelected ? 'bg-sky-50/70' : 'hover:bg-slate-50'}>
+                    <tr
+                      key={inv.id}
+                      className={
+                        isSelected
+                          ? 'bg-sky-50/70'
+                          : needsCustVerify
+                          ? 'bg-amber-50/40 hover:bg-amber-50/75'
+                          : 'hover:bg-slate-50'
+                      }
+                    >
                       <td className="py-2.5 px-3">
                         <input
                           type="checkbox"
@@ -1053,6 +1228,12 @@ export default function InvoicesUploadView({
                           {inv.customer_phone || formatOptionalCustCode(inv.customer_code) || '-'}
                           {inv.group_name ? ` · ${inv.group_name}` : ''}
                         </div>
+                        {needsCustVerify && (
+                          <div className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-semibold">
+                            <AlertCircle className="w-3 h-3 shrink-0" />
+                            Perlu Verifikasi Pelanggan
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-slate-700 whitespace-nowrap">
                         {formatBillingPeriodID(inv.billing_period)}
@@ -1087,6 +1268,16 @@ export default function InvoicesUploadView({
                       </td>
                       <td className="py-2.5 px-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
+                          {needsCustVerify && canManageInvoices && (
+                            <button
+                              type="button"
+                              onClick={() => openVerifyCustomerModal(inv)}
+                              className="px-2 py-1 text-[11px] font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700 whitespace-nowrap"
+                              title="Verifikasi atau tautkan ke daftar pelanggan resmi"
+                            >
+                              Verifikasi
+                            </button>
+                          )}
                           {isUnpaid && onNavigate && (
                             <button
                               type="button"
@@ -1380,6 +1571,176 @@ export default function InvoicesUploadView({
                   className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg disabled:opacity-50"
                 >
                   {savingEdit ? 'Menyimpan...' : 'Simpan Perubahan'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL VERIFIKASI PELANGGAN TAGIHAN */}
+      {verifyingInvoice && (
+        <div className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">Verifikasi Pelanggan Tagihan</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Invoice <span className="font-mono font-semibold text-slate-800">{verifyingInvoice.invoice_number}</span> ·{' '}
+                  <strong className="text-slate-800">{formatRp(verifyingInvoice.amount)}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setVerifyingInvoice(null)}
+                className="p-1 text-slate-400 hover:text-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-[11px] text-amber-950">
+              Data dari upload tagihan: <strong>{verifyingInvoice.pending_customer_name || verifyingInvoice.customer_name_snapshot}</strong>
+              {(verifyingInvoice.pending_customer_phone || verifyingInvoice.customer_phone) && (
+                <> · HP: <span className="font-mono">{verifyingInvoice.pending_customer_phone || verifyingInvoice.customer_phone}</span></>
+              )}
+              {verifyingInvoice.pending_customer_code && (
+                <> · ID: <span className="font-mono">{verifyingInvoice.pending_customer_code}</span></>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setVerifyMode('confirm_new')}
+                className={`px-3 py-2 rounded-lg border font-medium text-center ${
+                  verifyMode === 'confirm_new'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Daftarkan Pelanggan Baru
+              </button>
+              <button
+                type="button"
+                onClick={() => setVerifyMode('link')}
+                className={`px-3 py-2 rounded-lg border font-medium text-center ${
+                  verifyMode === 'link'
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                Tautkan ke Pelanggan Ada
+              </button>
+            </div>
+
+            <form onSubmit={handleSubmitVerifyCustomer} className="space-y-3">
+              {verifyMode === 'link' ? (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Pilih Pelanggan Terdaftar</label>
+                  <SearchableCustomerSelect
+                    customers={registeredCustomersForLink}
+                    value={verifyLinkCustomerId}
+                    required
+                    onChange={(cid) => setVerifyLinkCustomerId(cid)}
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1.5">
+                    Cocok jika pelanggan sudah ada di database namun nama/HP pada file Excel sedikit berbeda.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Nama Pelanggan</label>
+                      <input
+                        type="text"
+                        required
+                        value={verifyNewForm.name}
+                        onChange={(e) => setVerifyNewForm({ ...verifyNewForm, name: e.target.value })}
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Nomor HP</label>
+                      <input
+                        type="text"
+                        value={verifyNewForm.phone}
+                        onChange={(e) => setVerifyNewForm({ ...verifyNewForm, phone: e.target.value })}
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Kode / ID Pelanggan (Opsional)</label>
+                      <input
+                        type="text"
+                        value={verifyNewForm.customer_code}
+                        onChange={(e) => setVerifyNewForm({ ...verifyNewForm, customer_code: e.target.value })}
+                        placeholder="Otomatis jika dikosongkan"
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Kelompok</label>
+                      <select
+                        value={verifyNewForm.group_id}
+                        onChange={(e) => setVerifyNewForm({ ...verifyNewForm, group_id: e.target.value })}
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                      >
+                        <option value="">Tanpa Kelompok</option>
+                        {customerGroups.map((g: any) => (
+                          <option key={g.id} value={g.id}>
+                            {g.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Paket Internet (Opsional)</label>
+                      <input
+                        type="text"
+                        value={verifyNewForm.internet_package}
+                        onChange={(e) => setVerifyNewForm({ ...verifyNewForm, internet_package: e.target.value })}
+                        placeholder="Contoh: Home 20Mbps"
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Harga Paket (Rp)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={verifyNewForm.package_price}
+                        onChange={(e) => setVerifyNewForm({ ...verifyNewForm, package_price: e.target.value })}
+                        className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setVerifyingInvoice(null)}
+                  className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingVerify || (verifyMode === 'link' && !verifyLinkCustomerId)}
+                  className="px-4 py-2 text-xs font-medium bg-amber-600 text-white rounded-lg hover:bg-amber-700 disabled:opacity-50"
+                >
+                  {submittingVerify
+                    ? 'Memverifikasi...'
+                    : verifyMode === 'link'
+                    ? 'Tautkan & Verifikasi'
+                    : 'Aktifkan Pelanggan & Verifikasi'}
                 </button>
               </div>
             </form>

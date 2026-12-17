@@ -123,6 +123,10 @@ export function initializeSchema(database: Database.Database) {
       source TEXT NOT NULL DEFAULT 'BayarInternet',
       notes TEXT DEFAULT '',
       journal_id INTEGER,
+      needs_customer_verification INTEGER NOT NULL DEFAULT 0,
+      pending_customer_name TEXT NOT NULL DEFAULT '',
+      pending_customer_phone TEXT NOT NULL DEFAULT '',
+      pending_customer_code TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -507,6 +511,20 @@ export function initializeSchema(database: Database.Database) {
   }
   if (!jrnCols.some((c) => c.name === 'source_meta')) {
     database.exec(`ALTER TABLE journals ADD COLUMN source_meta TEXT NOT NULL DEFAULT ''`);
+  }
+
+  const invCols = database.prepare(`PRAGMA table_info(invoices)`).all() as Array<{ name: string }>;
+  if (!invCols.some((c) => c.name === 'needs_customer_verification')) {
+    database.exec(`ALTER TABLE invoices ADD COLUMN needs_customer_verification INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!invCols.some((c) => c.name === 'pending_customer_name')) {
+    database.exec(`ALTER TABLE invoices ADD COLUMN pending_customer_name TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!invCols.some((c) => c.name === 'pending_customer_phone')) {
+    database.exec(`ALTER TABLE invoices ADD COLUMN pending_customer_phone TEXT NOT NULL DEFAULT ''`);
+  }
+  if (!invCols.some((c) => c.name === 'pending_customer_code')) {
+    database.exec(`ALTER TABLE invoices ADD COLUMN pending_customer_code TEXT NOT NULL DEFAULT ''`);
   }
 
   // Backfill journal source_channel for previously recorded AI / Telegram entries

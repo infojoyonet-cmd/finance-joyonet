@@ -175,6 +175,28 @@ export function getJakartaCurrentMonthYm(): string {
   return getJakartaTodayYmd().slice(0, 7);
 }
 
+export function getJakartaNextMonthYm(baseYm = getJakartaCurrentMonthYm()): string {
+  const m = baseYm.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return baseYm;
+  let year = Number(m[1]);
+  let month = Number(m[2]) + 1;
+  if (month > 12) {
+    month = 1;
+    year += 1;
+  }
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+export function getJakartaCurrentAndNextMonthYms() {
+  const currentYm = getJakartaCurrentMonthYm();
+  const nextYm = getJakartaNextMonthYm(currentYm);
+  return {
+    currentYm,
+    nextYm,
+    combinedParam: `${currentYm},${nextYm}`,
+  };
+}
+
 export function getJakartaMonthStartYmd(): string {
   return `${getJakartaCurrentMonthYm()}-01`;
 }

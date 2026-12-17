@@ -14,6 +14,7 @@ import {
   Lock,
   Plus,
   Printer,
+  RefreshCw,
   RotateCcw,
   Scale,
   Search,
@@ -200,6 +201,7 @@ export default function AccountingAndReportsView({
   const [hideZeroAccounts, setHideZeroAccounts] = useState(
     () => appearance?.feature_prefs?.reports_hide_zero_default ?? true,
   );
+  const [hideReversedGl, setHideReversedGl] = useState(true);
   const [customerGroups, setCustomerGroups] = useState<any[]>([]);
   const [arGroupFilter, setArGroupFilter] = useState('ALL');
   const [tripayMethodFilter, setTripayMethodFilter] = useState('ALL');
@@ -348,7 +350,7 @@ export default function AccountingAndReportsView({
         url = `/api/reports/trial-balance?startDate=${startDate}&endDate=${endDate}`;
       } else if (reportType === 'general-ledger') {
         if (!selectedGlCoaId) return;
-        url = `/api/reports/general-ledger?coaId=${selectedGlCoaId}&startDate=${startDate}&endDate=${endDate}`;
+        url = `/api/reports/general-ledger?coaId=${selectedGlCoaId}&startDate=${startDate}&endDate=${endDate}&excludeReversed=${hideReversedGl ? '1' : '0'}`;
       } else if (reportType === 'cash-bank') {
         url = `/api/reports/cash-bank?startDate=${startDate}&endDate=${endDate}`;
       } else if (reportType === 'receivables') {
@@ -388,7 +390,18 @@ export default function AccountingAndReportsView({
     if (subTab === 'reports') {
       loadReport();
     }
-  }, [subTab, reportType, startDate, endDate, selectedGlCoaId, arGroupFilter, tripayMethodFilter, tripayStatusFilter]);
+  }, [subTab, reportType, startDate, endDate, selectedGlCoaId, arGroupFilter, tripayMethodFilter, tripayStatusFilter, hideReversedGl]);
+
+  useEffect(() => {
+    const onRefresh = () => {
+      loadAccountingData();
+      if (subTab === 'reports') {
+        loadReport();
+      }
+    };
+    window.addEventListener('perwira:refresh-alerts', onRefresh);
+    return () => window.removeEventListener('perwira:refresh-alerts', onRefresh);
+  }, [subTab, reportType, startDate, endDate, selectedGlCoaId, arGroupFilter, tripayMethodFilter, tripayStatusFilter, hideReversedGl]);
 
   const applyPreset = (preset: 'this-month' | 'last-month' | '3-months' | 'this-year') => {
     const today = getJakartaTodayYmd();
@@ -2149,9 +2162,29 @@ export default function AccountingAndReportsView({
                     Sembunyikan akun Rp0
                   </label>
                 )}
+
+                {reportType === 'general-ledger' && (
+                  <label className="flex items-center gap-1.5 text-xs text-slate-700 ml-1 cursor-pointer whitespace-nowrap">
+                    <input
+                      type="checkbox"
+                      checked={hideReversedGl}
+                      onChange={(e) => setHideReversedGl(e.target.checked)}
+                    />
+                    Sembunyikan jurnal dikoreksi/dibalik
+                  </label>
+                )}
               </div>
 
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={loadReport}
+                  className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  title="Muat ulang data laporan terbaru"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Muat Ulang
+                </button>
                 <button
                   onClick={() => exportToExcel(getExportRowsForCurrentReport(), `laporan-${reportType}.xlsx`, reportType)}
                   className="px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
@@ -2528,9 +2561,16 @@ export default function AccountingAndReportsView({
             {reportData && reportType === 'general-ledger' && (
               <div className="space-y-3 text-xs">
                 <div className="flex flex-wrap justify-between gap-2 p-3.5 bg-indigo-50 rounded-xl border border-indigo-200 text-indigo-950">
-                  <span>
-                    Akun: <strong>{reportData.account?.code} — {reportData.account?.name}</strong>
-                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>
+                      Akun: <strong>{reportData.account?.code} — {reportData.account?.name}</strong>
+                    </span>
+                    {Number(reportData.hiddenReversedCount || 0) > 0 && (
+                      <span className="text-[11px] text-indigo-700 bg-white/80 border border-indigo-200 px-2 py-0.5 rounded">
+                        {reportData.hiddenReversedCount} baris jurnal dikoreksi/pembalik disembunyikan
+                      </span>
+                    )}
+                  </div>
                   <span className="font-mono">
                     Saldo Awal: <strong>{formatRp(reportData.openingBalance)}</strong> · Saldo Akhir:{' '}
                     <strong className="text-emerald-800">{formatRp(reportData.endingBalance)}</strong>
@@ -2549,16 +2589,57 @@ export default function AccountingAndReportsView({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-indigo-100">
-                      {paginateList(reportData.entries || []).map((e: any, idx: number) => (
-                        <tr key={idx} className="odd:bg-white even:bg-indigo-50/55 hover:bg-indigo-100/50">
-                          <td className="py-2 px-3 tabular-nums whitespace-nowrap">{formatDateID(e.journal_date)}</td>
-                          <td className="py-2 px-3 font-mono whitespace-nowrap text-indigo-900">{e.journal_number}</td>
-                          <td className="py-2 px-3">{e.line_description || e.journal_description}</td>
-                          <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-700">{e.debit > 0 ? formatRp(e.debit) : '-'}</td>
-                          <td className="py-2 px-3 text-right font-mono tabular-nums text-rose-700">{e.credit > 0 ? formatRp(e.credit) : '-'}</td>
-                          <td className="py-2 px-3 text-right font-mono font-semibold tabular-nums text-slate-900">{formatRp(e.running_balance)}</td>
-                        </tr>
-                      ))}
+                      {paginateList(reportData.entries || []).map((e: any, idx: number) => {
+                        const isReversed = e.status === 'REVERSED';
+                        const isReversal = e.reference_type === 'REVERSAL';
+                        return (
+                          <tr
+                            key={idx}
+                            className={
+                              isReversed
+                                ? 'bg-slate-50 text-slate-400'
+                                : isReversal
+                                ? 'bg-amber-50/45 hover:bg-amber-50'
+                                : 'odd:bg-white even:bg-indigo-50/55 hover:bg-indigo-100/50'
+                            }
+                          >
+                            <td className="py-2 px-3 tabular-nums whitespace-nowrap">{formatDateID(e.journal_date)}</td>
+                            <td className="py-2 px-3 font-mono whitespace-nowrap text-indigo-900">
+                              <span className={isReversed ? 'line-through text-slate-400' : ''}>{e.journal_number}</span>
+                              {isReversed && (
+                                <span className="ml-1.5 inline-block px-1.5 py-0.5 text-[10px] font-sans font-semibold bg-slate-200 text-slate-700 rounded">
+                                  Dikoreksi
+                                </span>
+                              )}
+                              {isReversal && (
+                                <span className="ml-1.5 inline-block px-1.5 py-0.5 text-[10px] font-sans font-semibold bg-amber-100 text-amber-800 rounded">
+                                  Pembalik
+                                </span>
+                              )}
+                            </td>
+                            <td className={`py-2 px-3 ${isReversed ? 'line-through' : ''}`}>
+                              {e.line_description || e.journal_description}
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right font-mono tabular-nums ${
+                                isReversed ? 'line-through text-slate-400' : 'text-emerald-700'
+                              }`}
+                            >
+                              {e.debit > 0 ? formatRp(e.debit) : '-'}
+                            </td>
+                            <td
+                              className={`py-2 px-3 text-right font-mono tabular-nums ${
+                                isReversed ? 'line-through text-slate-400' : 'text-rose-700'
+                              }`}
+                            >
+                              {e.credit > 0 ? formatRp(e.credit) : '-'}
+                            </td>
+                            <td className="py-2 px-3 text-right font-mono font-semibold tabular-nums text-slate-900">
+                              {formatRp(e.running_balance)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

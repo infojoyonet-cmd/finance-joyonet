@@ -1282,12 +1282,13 @@ financeRouter.get('/reports/general-ledger', requireAuth, requirePermission('vie
   try {
     const db = getDb();
     const coaId = Number(req.query.coaId);
-    const { startDate, endDate } = req.query as Record<string, string>;
+    const { startDate, endDate, excludeReversed } = req.query as Record<string, string>;
     if (!coaId) {
       res.status(400).json({ error: 'Pilih akun COA untuk melihat buku besar.' });
       return;
     }
-    res.json(getGeneralLedger(db, coaId, startDate || undefined, endDate || undefined));
+    const shouldExcludeReversed = excludeReversed === '1' || excludeReversed === 'true';
+    res.json(getGeneralLedger(db, coaId, startDate || undefined, endDate || undefined, shouldExcludeReversed));
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Gagal memuat buku besar.' });
   }
@@ -2548,7 +2549,7 @@ financeRouter.patch('/other-incomes/:id', requireAuth, requirePermission('manage
       };
 
       const oldJrnMeta = row.journal_id
-        ? (db.prepare(`SELECT source_channel, source_meta, status FROM journals WHERE id = ?`).get(row.journal_id) as any)
+        ? (db.prepare(`SELECT journal_date, source_channel, source_meta, status FROM journals WHERE id = ?`).get(row.journal_id) as any)
         : null;
       const aiRow = db
         .prepare(`SELECT source_channel, telegram_username, topic_label FROM ai_entry_logs WHERE ref_number = ? ORDER BY id DESC LIMIT 1`)
@@ -2569,6 +2570,7 @@ financeRouter.patch('/other-incomes/:id', requireAuth, requirePermission('manage
           `Koreksi / Edit pemasukan ${row.income_number}`,
           req.user!.id,
           req.user!.username,
+          oldJrnMeta?.journal_date,
         );
       }
 
