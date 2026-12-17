@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type Database from 'better-sqlite3';
 import { logAudit } from '../auth.ts';
 import { createDatabaseBackup, getDb, pruneExpiredAutoBackups } from '../db.ts';
@@ -227,6 +229,21 @@ export function runOverdueSyncCycleIfDue(force = false, actorId: number | null =
   return { ran: true, updatedCount };
 }
 
+export function runAutoBackupNow(actorId: number | null, actorUsername?: string) {
+  const db = getDb();
+  const res = runAutoBackupCycleIfDue(true);
+  if (actorId && actorUsername) {
+    logAudit(db, {
+      userId: actorId,
+      username: actorUsername,
+      action: 'RUN_AUTO_BACKUP_NOW',
+      entityType: 'backups',
+      summary: `Menjalankan backup otomatis & pembersihan retensi secara manual (${res.backupFilename || '-'}, dihapus ${res.prunedCount} AUTO lama)`,
+    });
+  }
+  return res;
+}
+
 function schedulerTick() {
   if (schedulerTickInFlight) return;
   schedulerTickInFlight = true;
@@ -290,12 +307,47 @@ export function getAutomationOverview() {
     )
     .get() as { auto_count: number | null; manual_count: number | null; total_bytes: number | null } | undefined;
 
+  const countOf = (tableName: string): number => {
+    try {
+      const row = db.prepare(`SELECT COUNT(*) AS cnt FROM ${tableName}`).get() as { cnt: number } | undefined;
+      return Number(row?.cnt || 0);
+    } catch {
+      return 0;
+    }
+  };
+
+  let dbFileSizeBytes = 0;
+  try {
+    const dbPath = path.resolve(process.cwd(), 'data', 'perwira_finance.db');
+    if (fs.existsSync(dbPath)) {
+      dbFileSizeBytes = fs.statSync(dbPath).size;
+    }
+  } catch {
+    dbFileSizeBytes = 0;
+  }
+
   return {
     autoBackup: {
       ...autoBackup,
       autoCount: Number(backupCounts?.auto_count || 0),
       manualCount: Number(backupCounts?.manual_count || 0),
       totalSizeBytes: Number(backupCounts?.total_bytes || 0),
+    },
+    databaseSummary: {
+      dbFileSizeBytes,
+      tables: {
+        customers: countOf('customers'),
+        customerGroups: countOf('customer_groups'),
+        invoices: countOf('invoices'),
+        tripayTransactions: countOf('tripay_transactions'),
+        manualPayments: countOf('manual_payments'),
+        expenses: countOf('expenses'),
+        journals: countOf('journals'),
+        coaAccounts: countOf('coa_accounts'),
+        users: countOf('users'),
+        auditLogs: countOf('audit_logs'),
+        appSettings: countOf('app_settings'),
+      },
     },
     overdueSync,
     tripayPolling: {

@@ -8,6 +8,7 @@ import {
   Bot,
   Building2,
   Clock,
+  DatabaseBackup,
   FileSpreadsheet,
   FileText,
   FlaskConical,
@@ -51,6 +52,7 @@ type NavKey =
   | 'ai'
   | 'users'
   | 'audit'
+  | 'backups'
   | 'appearance'
   | 'qa';
 
@@ -729,6 +731,12 @@ export default function App() {
           visible: isNavVisible('audit', isSuper || Boolean(perms.view_audit_logs) || Boolean(perms.manage_backups)),
         },
         {
+          key: 'backups',
+          label: labelFor('backups', 'Backup & Otomatisasi'),
+          icon: DatabaseBackup,
+          visible: isNavVisible('backups', isSuper || Boolean(perms.manage_backups)),
+        },
+        {
           key: 'appearance',
           label: 'Tampilan & Pengaturan',
           icon: SlidersHorizontal,
@@ -759,6 +767,7 @@ export default function App() {
     ai: labelFor('ai', 'Integrasi AI Keuangan'),
     users: labelFor('users', 'Manajemen Pengguna & Hak Akses'),
     audit: labelFor('audit', 'Audit Trail & Backup Database'),
+    backups: labelFor('backups', 'Backup All Database, Pengaturan & Otomatisasi'),
     appearance: 'Editor Tampilan & Pengaturan Semua Fitur',
     qa: labelFor('qa', 'Pengujian Akuntansi Wajib'),
   };
@@ -1387,7 +1396,7 @@ export default function App() {
             />
           )}
 
-          {(activeNav === 'ai' || activeNav === 'users' || activeNav === 'audit' || activeNav === 'qa') && (
+          {(activeNav === 'ai' || activeNav === 'users' || activeNav === 'audit' || activeNav === 'backups' || activeNav === 'qa') && (
             <AiAndAdminView
               initialSubTab={activeNav}
               initialAuditSubTab={navContext.subTab as any}
@@ -1405,7 +1414,7 @@ export default function App() {
               appearance={appearance}
               onUpdated={(updated) => setAppearance(updated)}
               canManageBackups={Boolean(user.role === 'SUPERADMIN' || perms.manage_backups)}
-              onOpenBackupCenter={() => navigateTo('audit', { subTab: 'backups' })}
+              onOpenBackupCenter={() => navigateTo('backups')}
             />
           )}
         </main>

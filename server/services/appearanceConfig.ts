@@ -36,6 +36,7 @@ export const DEFAULT_APPEARANCE_CONFIG = {
     ai: true,
     users: true,
     audit: true,
+    backups: true,
     qa: true,
   },
   nav_labels: {} as Record<string, string>,

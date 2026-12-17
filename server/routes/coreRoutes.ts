@@ -43,6 +43,7 @@ import {
   listSettingsSnapshots,
   restoreSettingsBackupBundle,
   restoreSettingsSnapshotById,
+  runAutoBackupNow,
   runOverdueSyncCycleIfDue,
   syncOverdueInvoices,
   updateAutomationSettings,
@@ -5440,6 +5441,15 @@ coreRouter.post('/backups/prune', requireAuth, requirePermission('manage_backups
     res.json({ ok: true, ...resPrune });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Gagal membersihkan backup otomatis lama.' });
+  }
+});
+
+coreRouter.post('/backups/run-auto-now', requireAuth, requirePermission('manage_backups'), (req: AuthenticatedRequest, res) => {
+  try {
+    const result = runAutoBackupNow(req.user!.id, req.user!.username);
+    res.json({ ok: true, ...result });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Gagal menjalankan backup otomatis.' });
   }
 });
 

@@ -136,6 +136,7 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
     ai: true,
     users: true,
     audit: true,
+    backups: true,
     qa: true,
   },
   nav_labels: {},

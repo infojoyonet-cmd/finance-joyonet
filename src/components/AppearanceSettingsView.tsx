@@ -16,6 +16,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AppearanceConfig, DEFAULT_APPEARANCE_CONFIG, apiFetch, getJakartaTodayYmd } from '../lib/api.ts';
+import BackupAutomationPanel from './BackupAutomationPanel.tsx';
 
 interface AppearanceSettingsViewProps {
   appearance: AppearanceConfig;
@@ -24,7 +25,7 @@ interface AppearanceSettingsViewProps {
   onOpenBackupCenter?: () => void;
 }
 
-type EditorTab = 'identity' | 'theme' | 'dashboard' | 'features';
+type EditorTab = 'identity' | 'theme' | 'dashboard' | 'features' | 'backup';
 
 const SIDEBAR_THEMES: Array<{ value: AppearanceConfig['sidebar_theme']; label: string; swatch: string }> = [
   { value: 'slate', label: 'Slate Gelap', swatch: 'bg-slate-900 text-white' },
@@ -88,6 +89,7 @@ const EDITABLE_FEATURE_MENUS: Array<{ key: string; defaultLabel: string; group: 
   { key: 'ai', defaultLabel: 'Analisis AI', group: 'Analisis & Tata Kelola' },
   { key: 'users', defaultLabel: 'Pengguna & Hak Akses', group: 'Analisis & Tata Kelola' },
   { key: 'audit', defaultLabel: 'Audit Trail & Backup', group: 'Analisis & Tata Kelola' },
+  { key: 'backups', defaultLabel: 'Backup & Otomatisasi', group: 'Analisis & Tata Kelola' },
   { key: 'qa', defaultLabel: 'Pengujian Sistem', group: 'Analisis & Tata Kelola' },
 ];
 
@@ -304,13 +306,16 @@ export default function AppearanceSettingsView({
         </div>
       </div>
 
-      {/* Sub-Navigasi 4 Tab Rapi */}
+      {/* Sub-Navigasi Tab Rapi */}
       <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-200/70 rounded-xl w-full sm:w-fit">
         {[
           { key: 'theme' as EditorTab, label: 'Tema & Gaya Global', icon: Palette },
           { key: 'identity' as EditorTab, label: 'Identitas Perusahaan', icon: Building2 },
           { key: 'dashboard' as EditorTab, label: 'Dashboard Utama', icon: LayoutGrid },
           { key: 'features' as EditorTab, label: 'Menu & Pengaturan Fitur', icon: ListChecks },
+          ...(canManageBackups
+            ? [{ key: 'backup' as EditorTab, label: 'Backup & Otomatisasi', icon: DatabaseBackup }]
+            : []),
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -319,7 +324,7 @@ export default function AppearanceSettingsView({
               key={tab.key}
               type="button"
               onClick={() => setActiveTab(tab.key)}
-              className={`px-3.5 py-2 text-xs font-medium rounded-lg flex items-center gap-1.5 transition-colors ${
+              className={`px-3.5 py-2 text-xs font-medium rounded-lg flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                 active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
               }`}
             >
@@ -343,6 +348,9 @@ export default function AppearanceSettingsView({
         </div>
       )}
 
+      {activeTab === 'backup' && canManageBackups ? (
+        <BackupAutomationPanel />
+      ) : (
       <form onSubmit={handleSave} className="space-y-6">
         {/* TAB 1: IDENTITAS & KUITANSI */}
         {activeTab === 'identity' && (
@@ -1104,6 +1112,7 @@ export default function AppearanceSettingsView({
           </button>
         </div>
       </form>
+      )}
     </div>
   );
 }

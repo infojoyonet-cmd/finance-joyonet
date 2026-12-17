@@ -47,7 +47,7 @@ import PaginationBar from './PaginationBar.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
 
 interface AiAndAdminViewProps {
-  initialSubTab?: 'ai' | 'users' | 'audit' | 'qa';
+  initialSubTab?: 'ai' | 'users' | 'audit' | 'backups' | 'qa';
   initialAuditSubTab?: 'logs' | 'backups';
   navNonce?: number;
   userPermissions: Record<string, boolean>;
@@ -195,7 +195,7 @@ export default function AiAndAdminView({
   appearance,
   onNavigate,
 }: AiAndAdminViewProps) {
-  const [subTab, setSubTab] = useState<'ai' | 'users' | 'audit' | 'qa'>(initialSubTab);
+  const [subTab, setSubTab] = useState<'ai' | 'users' | 'audit' | 'backups' | 'qa'>(initialSubTab);
 
   useEffect(() => {
     setSubTab(initialSubTab);
@@ -800,7 +800,7 @@ export default function AiAndAdminView({
     return Array.from(groups.entries());
   }, [roleDefaults, permModalUser]);
 
-  const headerMeta: Record<'ai' | 'users' | 'audit' | 'qa', { title: string; subtitle: string }> = {
+  const headerMeta: Record<'ai' | 'users' | 'audit' | 'backups' | 'qa', { title: string; subtitle: string }> = {
     ai: {
       title: 'Analisis Keuangan AI (Read-Only)',
       subtitle: 'Analisa Laba/Rugi, efisiensi kanal Tripay, piutang menunggak & hutang vendor berbasis data aktual buku besar',
@@ -812,6 +812,10 @@ export default function AiAndAdminView({
     audit: {
       title: 'Audit Trail & Backup Database',
       subtitle: 'Pantau histori aktivitas lengkap beserta detail perubahan, export log, serta snapshot & pemulihan database',
+    },
+    backups: {
+      title: 'Backup All Database, Pengaturan & Otomatisasi',
+      subtitle: 'Atur jadwal backup otomatis seluruh database, retensi hapus otomatis, backup/pemulihan pengaturan, dan panduan backup VPS ke Google Drive',
     },
     qa: {
       title: `Pengujian Sistem Akuntansi Terisolasi (${qaResult?.total || 20} Kriteria)`,
@@ -2089,6 +2093,25 @@ export default function AiAndAdminView({
           )}
 
           {auditTab === 'backups' && canManageBackups && (
+            <BackupAutomationPanel
+              backups={backups}
+              onRefreshBackups={loadData}
+              onFeedback={setFeedback}
+              onRequestRestoreDb={(target) => setRestoreTarget(target)}
+              onRequestDeleteDb={(filename) => setDeleteBackupTarget(filename)}
+            />
+          )}
+        </div>
+      )}
+
+      {/* ==================== SUBTAB: BACKUP & OTOMATISASI LANGSUNG ==================== */}
+      {subTab === 'backups' && (
+        <div className="space-y-5">
+          {!canManageBackups ? (
+            <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">
+              Akun Anda tidak memiliki izin mengelola backup database dan otomatisasi.
+            </div>
+          ) : (
             <BackupAutomationPanel
               backups={backups}
               onRefreshBackups={loadData}
