@@ -105,8 +105,8 @@ export default function InvoicesUploadView({
   const [customerGroups, setCustomerGroups] = useState<any[]>([]);
   const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter || 'ALL');
-  const [periodMode, setPeriodMode] = useState<'CURRENT_AND_NEXT' | 'CURRENT' | 'NEXT' | 'CUSTOM' | 'ALL'>(() =>
-    initialSearch?.trim() || initialStatusFilter === 'NEEDS_VERIFICATION' ? 'ALL' : 'CURRENT_AND_NEXT',
+  const [periodMode, setPeriodMode] = useState<'CURRENT' | 'CURRENT_AND_NEXT' | 'NEXT' | 'CUSTOM' | 'ALL'>(() =>
+    initialSearch?.trim() || initialStatusFilter === 'NEEDS_VERIFICATION' ? 'ALL' : 'CURRENT',
   );
   const [customPeriod, setCustomPeriod] = useState(currentYm);
   const [groupFilter, setGroupFilter] = useState('ALL');
@@ -954,10 +954,10 @@ export default function InvoicesUploadView({
                 className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-800"
                 title="Filter bulan tagihan"
               >
+                <option value="CURRENT">{formatBillingPeriodID(currentYm)} (Bulan Ini · Default)</option>
                 <option value="CURRENT_AND_NEXT">
-                  {formatBillingPeriodID(currentYm)} &amp; {formatBillingPeriodID(nextYm)} (Default)
+                  {formatBillingPeriodID(currentYm)} &amp; {formatBillingPeriodID(nextYm)}
                 </option>
-                <option value="CURRENT">{formatBillingPeriodID(currentYm)} (Bulan Ini)</option>
                 <option value="NEXT">{formatBillingPeriodID(nextYm)} (Bulan Depan)</option>
                 <option value="CUSTOM">Pilih Bulan Tertentu...</option>
                 <option value="ALL">Semua Bulan</option>

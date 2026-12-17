@@ -733,6 +733,14 @@ export function seedInitialReferenceData(database: Database.Database) {
     ['telegram_expense_topic_id', '', 0],
     ['telegram_topic_strict', 'true', 0],
     ['auto_backup_enabled', 'true', 0],
+    ['auto_backup_interval_hours', '24', 0],
+    ['auto_backup_retention_days', '14', 0],
+    ['auto_backup_keep_min_count', '3', 0],
+    ['auto_backup_last_run_at', '', 0],
+    ['auto_overdue_sync_enabled', 'true', 0],
+    ['auto_overdue_sync_interval_minutes', '60', 0],
+    ['auto_overdue_last_run_at', '', 0],
+    ['auto_overdue_last_updated_count', '0', 0],
     ['company_name', 'Perwira Media ISP', 0],
     [
       'appearance_config',
@@ -972,6 +980,82 @@ export function getBackupFilePath(filename: string): string | null {
   if (!resolved.startsWith(BACKUP_DIR + path.sep)) return null;
   if (!fs.existsSync(resolved)) return null;
   return resolved;
+}
+
+export function pruneExpiredAutoBackups(
+  explicitRetentionDays?: number,
+  explicitKeepMinCount?: number,
+): { deletedCount: number; deletedFiles: string[]; retentionDays: number; keepMinCount: number } {
+  ensureDataDirs();
+  const database = getDb();
+
+  let retentionDays = explicitRetentionDays;
+  if (retentionDays === undefined) {
+    const row = database
+      .prepare(`SELECT value_plain FROM app_settings WHERE key = 'auto_backup_retention_days'`)
+      .get() as { value_plain: string } | undefined;
+    const parsed = Number(row?.value_plain ?? 14);
+    retentionDays = Number.isFinite(parsed) ? Math.max(0, Math.min(365, Math.round(parsed))) : 14;
+  } else {
+    retentionDays = Math.max(0, Math.min(365, Math.round(retentionDays)));
+  }
+
+  let keepMinCount = explicitKeepMinCount;
+  if (keepMinCount === undefined) {
+    const row = database
+      .prepare(`SELECT value_plain FROM app_settings WHERE key = 'auto_backup_keep_min_count'`)
+      .get() as { value_plain: string } | undefined;
+    const parsed = Number(row?.value_plain ?? 3);
+    keepMinCount = Number.isFinite(parsed) ? Math.max(1, Math.min(30, Math.round(parsed))) : 3;
+  } else {
+    keepMinCount = Math.max(1, Math.min(30, Math.round(keepMinCount)));
+  }
+
+  if (retentionDays <= 0) {
+    return { deletedCount: 0, deletedFiles: [], retentionDays, keepMinCount };
+  }
+
+  const autoRows = database
+    .prepare(
+      `SELECT id, filename, created_at
+       FROM backups
+       WHERE backup_type = 'AUTO'
+       ORDER BY id DESC`,
+    )
+    .all() as Array<{ id: number; filename: string; created_at: string }>;
+
+  const cutoffMs = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+  const deletedFiles: string[] = [];
+
+  for (let i = 0; i < autoRows.length; i += 1) {
+    // Never delete the newest keepMinCount AUTO snapshots
+    if (i < keepMinCount) continue;
+    const row = autoRows[i];
+    const rawTime = String(row.created_at || '').trim();
+    const isoTime = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/.test(rawTime)
+      ? `${rawTime.replace(' ', 'T')}Z`
+      : rawTime;
+    const createdMs = Date.parse(isoTime);
+    if (!Number.isFinite(createdMs) || createdMs >= cutoffMs) continue;
+
+    const safePath = getBackupFilePath(row.filename);
+    if (safePath && fs.existsSync(safePath)) {
+      try {
+        fs.unlinkSync(safePath);
+      } catch {
+        // ignore disk unlink error if file already missing
+      }
+    }
+    database.prepare(`DELETE FROM backups WHERE id = ?`).run(row.id);
+    deletedFiles.push(row.filename);
+  }
+
+  return {
+    deletedCount: deletedFiles.length,
+    deletedFiles,
+    retentionDays,
+    keepMinCount,
+  };
 }
 
 export function restoreDatabaseFromBuffer(buffer: Buffer, userId: number | null = null) {

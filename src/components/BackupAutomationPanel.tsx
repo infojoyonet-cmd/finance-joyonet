@@ -1,0 +1,1504 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  DatabaseBackup,
+  Download,
+  FileJson,
+  HardDriveUpload,
+  History,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  ShieldCheck,
+  SlidersHorizontal,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  apiFetch,
+  formatDateTimeID,
+  getJakartaTodayYmd,
+  getSessionToken,
+} from '../lib/api.ts';
+import PaginationBar from './PaginationBar.tsx';
+
+export interface AutomationOverview {
+  autoBackup: {
+    enabled: boolean;
+    intervalHours: number;
+    retentionDays: number;
+    keepMinCount: number;
+    lastRunAt: string;
+    nextDueAt: string | null;
+    autoCount: number;
+    manualCount: number;
+    totalSizeBytes: number;
+  };
+  overdueSync: {
+    enabled: boolean;
+    intervalMinutes: number;
+    lastRunAt: string;
+    lastUpdatedCount: number;
+  };
+  tripayPolling: {
+    enabled: boolean;
+    intervalMinutes: number;
+    scope: string;
+    env: string;
+    hasApiKey: boolean;
+  };
+  telegramBot: {
+    enabled: boolean;
+    pollingRunning: boolean;
+    botUsername: string;
+    hasToken: boolean;
+    lastPollSuccessAt: string;
+    lastPollError: string;
+  };
+  aiAssistant: {
+    enabled: boolean;
+    provider: string;
+    model: string;
+    maxTokens: number;
+    geminiConfigured: boolean;
+    hasOpenaiKey: boolean;
+  };
+  sessionTimeoutMinutes: number;
+}
+
+interface SettingsSnapshotItem {
+  id: string;
+  label: string;
+  snapshot_type: 'MANUAL' | 'PRE_RESTORE';
+  created_at: string;
+  created_by: string;
+  app_name?: string;
+  company_name?: string;
+}
+
+interface BackupAutomationPanelProps {
+  backups: any[];
+  onRefreshBackups: () => void;
+  onFeedback: (fb: { type: 'ok' | 'err'; text: string } | null) => void;
+  onRequestRestoreDb: (target: { filename?: string; fileBase64?: string; label: string }) => void;
+  onRequestDeleteDb: (filename: string) => void;
+}
+
+type BackupSectionTab = 'db' | 'automation' | 'settings_backup' | 'guide';
+
+export default function BackupAutomationPanel({
+  backups,
+  onRefreshBackups,
+  onFeedback,
+  onRequestRestoreDb,
+  onRequestDeleteDb,
+}: BackupAutomationPanelProps) {
+  const [sectionTab, setSectionTab] = useState<BackupSectionTab>('db');
+  const [backupPage, setBackupPage] = useState(1);
+  const [backupPageSize, setBackupPageSize] = useState(10);
+
+  // Automation state
+  const [overview, setOverview] = useState<AutomationOverview | null>(null);
+  const [loadingAuto, setLoadingAuto] = useState(false);
+  const [savingAuto, setSavingAuto] = useState(false);
+  const [pruning, setPruning] = useState(false);
+  const [runningOverdue, setRunningOverdue] = useState(false);
+
+  const [autoForm, setAutoForm] = useState({
+    autoBackupEnabled: true,
+    autoBackupIntervalHours: 24,
+    autoBackupRetentionDays: 14,
+    autoBackupKeepMinCount: 3,
+    autoOverdueSyncEnabled: true,
+    autoOverdueSyncIntervalMinutes: 60,
+    tripayPollingEnabled: false,
+    tripayPollingMinutes: 10,
+    telegramEnabled: false,
+    aiEnabled: true,
+    sessionTimeoutMinutes: 30,
+  });
+
+  // Settings backup/restore & snapshots state
+  const [snapshots, setSnapshots] = useState<SettingsSnapshotItem[]>([]);
+  const [snapshotLabel, setSnapshotLabel] = useState('');
+  const [creatingSnap, setCreatingSnap] = useState(false);
+  const [exportingSettings, setExportingSettings] = useState(false);
+  const [restoreJsonTarget, setRestoreJsonTarget] = useState<{
+    bundle: any;
+    fileName: string;
+  } | null>(null);
+  const [restoreOpts, setRestoreOpts] = useState({
+    restoreAppearance: true,
+    restoreAutomation: true,
+    restoreCutoff: true,
+  });
+  const [restoringSettings, setRestoringSettings] = useState(false);
+  const [snapActionTarget, setSnapActionTarget] = useState<{
+    mode: 'restore' | 'delete';
+    item: SettingsSnapshotItem;
+  } | null>(null);
+
+  // VPS Google Drive guide interactive controls
+  const [guideRetentionDays, setGuideRetentionDays] = useState<7 | 14 | 30>(14);
+  const [guideSchedule, setGuideSchedule] = useState<'daily' | '12h'>('daily');
+  const [guideVpsPath, setGuideVpsPath] = useState('/var/www/finance-joyonet');
+  const [guideDriveRemote, setGuideDriveRemote] = useState('gdrive:backup-joyonet');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const loadAutomationAndSnapshots = async () => {
+    setLoadingAuto(true);
+    try {
+      const [ov, snaps] = await Promise.all([
+        apiFetch<AutomationOverview>('/api/automation/settings'),
+        apiFetch<SettingsSnapshotItem[]>('/api/settings/snapshots'),
+      ]);
+      setOverview(ov);
+      setAutoForm({
+        autoBackupEnabled: Boolean(ov.autoBackup.enabled),
+        autoBackupIntervalHours: Number(ov.autoBackup.intervalHours || 24),
+        autoBackupRetentionDays: Number(ov.autoBackup.retentionDays ?? 14),
+        autoBackupKeepMinCount: Number(ov.autoBackup.keepMinCount || 3),
+        autoOverdueSyncEnabled: Boolean(ov.overdueSync.enabled),
+        autoOverdueSyncIntervalMinutes: Number(ov.overdueSync.intervalMinutes || 60),
+        tripayPollingEnabled: Boolean(ov.tripayPolling.enabled),
+        tripayPollingMinutes: Number(ov.tripayPolling.intervalMinutes || 10),
+        telegramEnabled: Boolean(ov.telegramBot.enabled),
+        aiEnabled: Boolean(ov.aiAssistant.enabled),
+        sessionTimeoutMinutes: Number(ov.sessionTimeoutMinutes ?? 30),
+      });
+      setSnapshots(Array.isArray(snaps) ? snaps : []);
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message || 'Gagal memuat pengaturan otomatisasi.' });
+    } finally {
+      setLoadingAuto(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAutomationAndSnapshots();
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setRestoreJsonTarget(null);
+        setSnapActionTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const pagedBackups = useMemo(
+    () => backups.slice((backupPage - 1) * backupPageSize, backupPage * backupPageSize),
+    [backups, backupPage, backupPageSize],
+  );
+
+  const totalBackupKb = useMemo(
+    () => Math.round(backups.reduce((s, b) => s + Number(b.size_bytes || 0), 0) / 1024),
+    [backups],
+  );
+
+  const latestBackupSizeKb = useMemo(() => {
+    const first = backups[0];
+    if (!first) return 450;
+    return Math.max(1, Math.round(Number(first.size_bytes || 0) / 1024));
+  }, [backups]);
+
+  const estimatedDailyDriveKb = Math.max(50, Math.round(latestBackupSizeKb * 0.35)); // gzipped ~35%
+  const estimatedRetentionDriveMb = (
+    ((estimatedDailyDriveKb * (guideSchedule === '12h' ? 2 : 1) * guideRetentionDays) / 1024)
+  ).toFixed(1);
+
+  const handleCreateDbBackup = async () => {
+    try {
+      await apiFetch('/api/backups', { method: 'POST' });
+      onFeedback({ type: 'ok', text: 'Backup database relasional berhasil dibuat.' });
+      onRefreshBackups();
+      loadAutomationAndSnapshots();
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handlePruneAutoBackups = async () => {
+    setPruning(true);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        deletedCount: number;
+        retentionDays: number;
+        keepMinCount: number;
+      }>('/api/backups/prune', { method: 'POST' });
+      onFeedback({
+        type: 'ok',
+        text:
+          res.deletedCount > 0
+            ? `Pembersihan selesai: ${res.deletedCount} snapshot AUTO lebih lama dari ${res.retentionDays} hari dihapus (minimal ${res.keepMinCount} snapshot terbaru tetap dijaga).`
+            : `Tidak ada snapshot AUTO yang melebihi batas retensi ${res.retentionDays} hari.`,
+      });
+      onRefreshBackups();
+      loadAutomationAndSnapshots();
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message });
+    } finally {
+      setPruning(false);
+    }
+  };
+
+  const handleDownloadBackup = async (filename: string) => {
+    try {
+      const token = getSessionToken();
+      const headers: Record<string, string> = {};
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const res = await fetch(`/api/backups/download/${encodeURIComponent(filename)}`, {
+        credentials: 'include',
+        headers,
+      });
+      if (!res.ok) throw new Error('Gagal mengunduh file backup.');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message });
+    }
+  };
+
+  const handleUploadBackupForRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      const fileBase64 = btoa(binary);
+      onRequestRestoreDb({ fileBase64, label: `File upload "${file.name}" (${Math.round(file.size / 1024)} KB)` });
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message });
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveAutomation = async (e: React.FormEvent, pruneNow = false) => {
+    e.preventDefault();
+    setSavingAuto(true);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        overview: AutomationOverview;
+        pruned?: { deletedCount: number } | null;
+      }>('/api/automation/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ ...autoForm, pruneNow }),
+      });
+      setOverview(res.overview);
+      window.dispatchEvent(new Event('perwira:appearance-updated'));
+      onRefreshBackups();
+      const pruneMsg =
+        res.pruned && res.pruned.deletedCount > 0
+          ? ` Sekaligus menghapus ${res.pruned.deletedCount} snapshot AUTO kadaluarsa.`
+          : '';
+      onFeedback({
+        type: 'ok',
+        text: `Pengaturan otomatisasi backup, tagihan terlambat, integrasi & sesi berhasil disimpan.${pruneMsg}`,
+      });
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message });
+    } finally {
+      setSavingAuto(false);
+    }
+  };
+
+  const handleRunOverdueSyncNow = async () => {
+    setRunningOverdue(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; updatedCount: number }>('/api/automation/run-overdue-sync', {
+        method: 'POST',
+      });
+      onFeedback({
+        type: 'ok',
+        text: `Sinkronisasi selesai: ${res.updatedCount} tagihan melewati jatuh tempo ditandai Terlambat.`,
+      });
+      loadAutomationAndSnapshots();
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message });
+    } finally {
+      setRunningOverdue(false);
+    }
+  };
+
+  const handleExportSettingsJson = async () => {
+    setExportingSettings(true);
+    try {
+      const bundle = await apiFetch<any>('/api/settings/backup-export');
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `joyonet-settings-backup-${getJakartaTodayYmd()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      onFeedback({
+        type: 'ok',
+        text: 'Cadangan pengaturan (.json) berhasil diunduh (kunci API & token tidak ikut diekspor demi keamanan).',
+      });
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message });
+    } finally {
+      setExportingSettings(false);
+    }
+  };
+
+  const handleUploadSettingsJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!parsed || parsed.format !== 'joyonet-settings-backup-v1' || !parsed.sections) {
+        throw new Error('File bukan format backup pengaturan Joyonet Ledger yang valid (joyonet-settings-backup-v1).');
+      }
+      setRestoreOpts({
+        restoreAppearance: Boolean(parsed.sections.appearance_config),
+        restoreAutomation: Boolean(parsed.sections.automation),
+        restoreCutoff: typeof parsed.sections.accounting_opening_cutoff_date === 'string',
+      });
+      setRestoreJsonTarget({ bundle: parsed, fileName: file.name });
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message || 'File JSON pengaturan tidak valid atau rusak.' });
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleConfirmRestoreSettingsJson = async () => {
+    if (!restoreJsonTarget) return;
+    setRestoringSettings(true);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        restoredSections: string[];
+        appearanceConfig?: any;
+        overview?: AutomationOverview;
+      }>('/api/settings/backup-restore', {
+        method: 'POST',
+        body: JSON.stringify({
+          bundle: restoreJsonTarget.bundle,
+          restoreAppearance: restoreOpts.restoreAppearance,
+          restoreAutomation: restoreOpts.restoreAutomation,
+          restoreCutoff: restoreOpts.restoreCutoff,
+          sourceLabel: restoreJsonTarget.fileName,
+        }),
+      });
+      setRestoreJsonTarget(null);
+      if (res.overview) setOverview(res.overview);
+      window.dispatchEvent(new CustomEvent('perwira:appearance-updated', { detail: res.appearanceConfig }));
+      await loadAutomationAndSnapshots();
+      onFeedback({
+        type: 'ok',
+        text: `Pengaturan berhasil dipulihkan (${res.restoredSections.join(', ')}). Checkpoint pengaman sebelum restore telah disimpan.`,
+      });
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message });
+    } finally {
+      setRestoringSettings(false);
+    }
+  };
+
+  const handleCreateSnapshot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingSnap(true);
+    try {
+      await apiFetch('/api/settings/snapshots', {
+        method: 'POST',
+        body: JSON.stringify({ label: snapshotLabel.trim() || `Checkpoint ${getJakartaTodayYmd()}` }),
+      });
+      setSnapshotLabel('');
+      onFeedback({ type: 'ok', text: 'Checkpoint pengaturan berhasil disimpan di server.' });
+      loadAutomationAndSnapshots();
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message });
+    } finally {
+      setCreatingSnap(false);
+    }
+  };
+
+  const handleConfirmSnapshotAction = async () => {
+    if (!snapActionTarget) return;
+    setRestoringSettings(true);
+    try {
+      if (snapActionTarget.mode === 'restore') {
+        const res = await apiFetch<{
+          ok: boolean;
+          restoredSections: string[];
+          appearanceConfig?: any;
+        }>(`/api/settings/snapshots/${encodeURIComponent(snapActionTarget.item.id)}/restore`, {
+          method: 'POST',
+        });
+        window.dispatchEvent(new CustomEvent('perwira:appearance-updated', { detail: res.appearanceConfig }));
+        onFeedback({
+          type: 'ok',
+          text: `Pengaturan berhasil dipulihkan ke checkpoint "${snapActionTarget.item.label}".`,
+        });
+      } else {
+        await apiFetch(`/api/settings/snapshots/${encodeURIComponent(snapActionTarget.item.id)}`, {
+          method: 'DELETE',
+        });
+        onFeedback({ type: 'ok', text: `Checkpoint "${snapActionTarget.item.label}" dihapus.` });
+      }
+      setSnapActionTarget(null);
+      loadAutomationAndSnapshots();
+    } catch (err: any) {
+      onFeedback({ type: 'err', text: err.message });
+    } finally {
+      setRestoringSettings(false);
+    }
+  };
+
+  const copyCommand = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 2000);
+    } catch {
+      onFeedback({ type: 'err', text: 'Gagal menyalin ke clipboard browser.' });
+    }
+  };
+
+  const cleanVpsPath = guideVpsPath.trim().replace(/\/+$/, '') || '/var/www/finance-joyonet';
+  const cleanRemote = guideDriveRemote.trim() || 'gdrive:backup-joyonet';
+
+  const rcloneInstallCmd = `sudo apt update && sudo apt install -y rclone sqlite3\nrclone config`;
+  const rcloneScriptContent = `cat << 'EOF' | sudo tee /usr/local/bin/backup-joyonet-gdrive.sh > /dev/null
+#!/bin/bash
+set -e
+APP_DIR="${cleanVpsPath}"
+DB_FILE="$APP_DIR/data/perwira_finance.db"
+TMP_DIR="/tmp/joyonet-gdrive-sync"
+STAMP=$(date +"%Y-%m-%d_%H-%M")
+OUT_FILE="$TMP_DIR/joyonet-$STAMP.db"
+
+mkdir -p "$TMP_DIR"
+
+# 1. Snapshot aman saat aplikasi tetap berjalan (tanpa korupsi WAL)
+sqlite3 "$DB_FILE" ".backup '$OUT_FILE'"
+gzip -f "$OUT_FILE"
+
+# 2. Upload ke Google Drive
+rclone copy "$OUT_FILE.gz" "${cleanRemote}" --log-level ERROR
+
+# 3. Hapus file sementara di VPS & hapus backup Google Drive > ${guideRetentionDays} hari
+rm -f "$OUT_FILE.gz"
+rclone delete "${cleanRemote}" --min-age ${guideRetentionDays}d --rmdirs
+EOF
+sudo chmod +x /usr/local/bin/backup-joyonet-gdrive.sh
+sudo /usr/local/bin/backup-joyonet-gdrive.sh`;
+
+  const cronLine =
+    guideSchedule === 'daily'
+      ? `0 2 * * * /usr/local/bin/backup-joyonet-gdrive.sh >> /var/log/joyonet-backup.log 2>&1`
+      : `0 */12 * * * /usr/local/bin/backup-joyonet-gdrive.sh >> /var/log/joyonet-backup.log 2>&1`;
+
+  return (
+    <div className="space-y-5">
+      {/* Sub-navigation 4 bagian rapi */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
+          <button
+            type="button"
+            onClick={() => setSectionTab('db')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              sectionTab === 'db' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <DatabaseBackup className="w-3.5 h-3.5" />
+            Backup Database ({backups.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSectionTab('automation')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              sectionTab === 'automation' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <Clock className="w-3.5 h-3.5" />
+            Pusat Otomatisasi
+          </button>
+          <button
+            type="button"
+            onClick={() => setSectionTab('settings_backup')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              sectionTab === 'settings_backup' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            Backup &amp; Pulihkan Pengaturan
+          </button>
+          <button
+            type="button"
+            onClick={() => setSectionTab('guide')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+              sectionTab === 'guide' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            Panduan Auto-Backup VPS
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            onRefreshBackups();
+            loadAutomationAndSnapshots();
+          }}
+          className="px-3 py-1.5 text-xs font-medium border border-slate-200 bg-white text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loadingAuto ? 'animate-spin' : ''}`} />
+          Segarkan Status
+        </button>
+      </div>
+
+      {/* Ringkasan Jadwal & Ukuran Backup */}
+      {overview && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="text-xs text-slate-500">Auto Backup Database</div>
+            <div className="text-sm font-semibold text-slate-900 mt-1">
+              {overview.autoBackup.enabled
+                ? `Aktif · Setiap ${overview.autoBackup.intervalHours} jam`
+                : 'Nonaktif'}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
+              {overview.autoBackup.lastRunAt
+                ? `Terakhir: ${formatDateTimeID(overview.autoBackup.lastRunAt)}`
+                : 'Belum ada riwayat auto backup'}
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="text-xs text-slate-500">Retensi Hapus Otomatis</div>
+            <div className="text-sm font-semibold text-slate-900 mt-1 tabular-nums">
+              {overview.autoBackup.retentionDays > 0
+                ? `Hapus AUTO > ${overview.autoBackup.retentionDays} hari`
+                : 'Disimpan Selamanya'}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
+              Minimal {overview.autoBackup.keepMinCount} snapshot AUTO dijaga · Manual aman
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="text-xs text-slate-500">Total Penyimpanan Snapshot</div>
+            <div className="text-sm font-semibold text-slate-900 mt-1 font-mono tabular-nums">
+              {totalBackupKb.toLocaleString('id-ID')} KB
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
+              {overview.autoBackup.autoCount} AUTO · {overview.autoBackup.manualCount} MANUAL
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl p-4">
+            <div className="text-xs text-slate-500">Checkpoint Pengaturan</div>
+            <div className="text-sm font-semibold text-slate-900 mt-1 font-mono tabular-nums">
+              {snapshots.length} tersimpan
+            </div>
+            <div className="text-[11px] text-slate-500 mt-1">
+              Tanpa API key / token · Siap export &amp; pulihkan
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 1: BACKUP DATABASE (.db) ==================== */}
+      {sectionTab === 'db' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Backup &amp; Pemulihan (Restore) Database Relasional
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Menggunakan snapshot SQLite konsisten (<span className="font-mono">VACUUM INTO</span>) · Total{' '}
+                <span className="tabular-nums">{backups.length}</span> snapshot ({totalBackupKb.toLocaleString('id-ID')} KB)
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={pruning}
+                onClick={handlePruneAutoBackups}
+                className="px-3 py-2 text-xs font-medium border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                title="Hapus snapshot AUTO yang melewati batas retensi hari"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {pruning ? 'Membersihkan...' : 'Bersihkan AUTO Lama'}
+              </button>
+              <label className="px-3.5 py-2 text-xs font-medium border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0">
+                <Upload className="w-3.5 h-3.5" />
+                Upload &amp; Restore .db
+                <input type="file" accept=".db,.sqlite,.sqlite3" onChange={handleUploadBackupForRestore} className="hidden" />
+              </label>
+              <button
+                type="button"
+                onClick={handleCreateDbBackup}
+                className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <DatabaseBackup className="w-3.5 h-3.5" />
+                Buat Backup Sekarang
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 text-slate-500 text-left">
+                  <th className="py-2.5 px-4 font-medium">Nama File</th>
+                  <th className="py-2.5 px-4 font-medium">Tipe</th>
+                  <th className="py-2.5 px-4 font-medium">Dibuat Oleh</th>
+                  <th className="py-2.5 px-4 text-right font-medium">Ukuran</th>
+                  <th className="py-2.5 px-4 font-medium">Waktu</th>
+                  <th className="py-2.5 px-4 text-right font-medium">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {pagedBackups.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-slate-400">
+                      Belum ada snapshot backup tersimpan. Klik &ldquo;Buat Backup Sekarang&rdquo; untuk memulai.
+                    </td>
+                  </tr>
+                ) : (
+                  pagedBackups.map((b) => (
+                    <tr key={b.id} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-4 font-mono text-slate-900">{b.filename}</td>
+                      <td className="py-2.5 px-4 text-slate-700 font-medium">
+                        {b.backup_type === 'AUTO' ? 'Otomatis' : 'Manual'}
+                      </td>
+                      <td className="py-2.5 px-4 text-slate-600">{b.created_by_name || 'Sistem Otomatis'}</td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-800">
+                        {Math.round(b.size_bytes / 1024)} KB
+                      </td>
+                      <td className="py-2.5 px-4 tabular-nums text-slate-600">{formatDateTimeID(b.created_at)}</td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-3">
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadBackup(b.filename)}
+                            className="text-slate-900 hover:underline inline-flex items-center gap-1"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            Unduh
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRequestRestoreDb({ filename: b.filename, label: `Snapshot "${b.filename}"` })
+                            }
+                            className="text-amber-700 hover:underline inline-flex items-center gap-1 font-medium"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            Restore
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRequestDeleteDb(b.filename)}
+                            className="text-rose-700 hover:underline inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Hapus
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar
+            total={backups.length}
+            page={backupPage}
+            pageSize={backupPageSize}
+            onPageChange={setBackupPage}
+            onPageSizeChange={setBackupPageSize}
+          />
+        </div>
+      )}
+
+      {/* ==================== TAB 2: PUSAT OTOMATISASI SISTEM ==================== */}
+      {sectionTab === 'automation' && (
+        <form onSubmit={(e) => handleSaveAutomation(e, false)} className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Kartu 1: Otomatisasi Backup & Retensi */}
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="border-b border-slate-100 pb-3 flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">1. Otomatisasi Backup Database &amp; Retensi</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Menjaga snapshot berkala di server sekaligus menghapus backup AUTO lama agar disk VPS tetap hemat.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={autoForm.autoBackupEnabled}
+                    onChange={(e) => setAutoForm((p) => ({ ...p, autoBackupEnabled: e.target.checked }))}
+                  />
+                  Aktif
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">Interval Backup Otomatis</label>
+                  <select
+                    value={autoForm.autoBackupIntervalHours}
+                    onChange={(e) =>
+                      setAutoForm((p) => ({ ...p, autoBackupIntervalHours: Number(e.target.value) }))
+                    }
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                  >
+                    <option value={6}>Setiap 6 Jam</option>
+                    <option value={12}>Setiap 12 Jam</option>
+                    <option value={24}>Setiap 24 Jam (Harian)</option>
+                    <option value={48}>Setiap 2 Hari</option>
+                    <option value={72}>Setiap 3 Hari</option>
+                    <option value={168}>Setiap 7 Hari (Mingguan)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Hapus Otomatis Snapshot AUTO Lebih Dari
+                  </label>
+                  <select
+                    value={autoForm.autoBackupRetentionDays}
+                    onChange={(e) =>
+                      setAutoForm((p) => ({ ...p, autoBackupRetentionDays: Number(e.target.value) }))
+                    }
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+                  >
+                    <option value={7}>7 Hari</option>
+                    <option value={14}>14 Hari (Direkomendasikan)</option>
+                    <option value={30}>30 Hari</option>
+                    <option value={60}>60 Hari</option>
+                    <option value={90}>90 Hari</option>
+                    <option value={0}>Jangan Hapus Otomatis</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Minimal Snapshot AUTO Selalu Dijaga
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={autoForm.autoBackupKeepMinCount}
+                    onChange={(e) =>
+                      setAutoForm((p) => ({ ...p, autoBackupKeepMinCount: Number(e.target.value) || 3 }))
+                    }
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white tabular-nums"
+                  />
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Snapshot manual tidak pernah dihapus oleh pembersihan otomatis.
+                  </p>
+                </div>
+
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1">
+                  <div className="text-slate-500">Status Jadwal Server</div>
+                  <div className="text-slate-800 tabular-nums">
+                    Terakhir:{' '}
+                    <strong>
+                      {overview?.autoBackup.lastRunAt ? formatDateTimeID(overview.autoBackup.lastRunAt) : '-'}
+                    </strong>
+                  </div>
+                  <div className="text-slate-600 tabular-nums">
+                    Berikutnya:{' '}
+                    {overview?.autoBackup.nextDueAt ? formatDateTimeID(overview.autoBackup.nextDueAt) : 'Nonaktif'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Kartu 2: Otomatisasi Tagihan & Sesi */}
+            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+              <div className="border-b border-slate-100 pb-3 flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900">2. Otomatisasi Tagihan &amp; Keamanan Sesi</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Penandaan tagihan melewati jatuh tempo dan batas sesi idle otomatis pengguna.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={runningOverdue}
+                  onClick={handleRunOverdueSyncNow}
+                  className="px-2.5 py-1.5 text-xs font-medium border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
+                >
+                  <Play className="w-3 h-3" />
+                  {runningOverdue ? 'Menyinkronkan...' : 'Cek Terlambat Sekarang'}
+                </button>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50/70">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">Auto-Tandai Tagihan Terlambat</div>
+                    <div className="text-[11px] text-slate-500 tabular-nums">
+                      {overview?.overdueSync.lastRunAt
+                        ? `Terakhir jalan: ${formatDateTimeID(overview.overdueSync.lastRunAt)} · ${overview.overdueSync.lastUpdatedCount} tagihan`
+                        : 'Mengubah status Belum dibayar → Terlambat saat melewati jatuh tempo'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={autoForm.autoOverdueSyncIntervalMinutes}
+                      onChange={(e) =>
+                        setAutoForm((p) => ({ ...p, autoOverdueSyncIntervalMinutes: Number(e.target.value) }))
+                      }
+                      className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value={15}>Tiap 15 menit</option>
+                      <option value={30}>Tiap 30 menit</option>
+                      <option value={60}>Tiap 1 jam</option>
+                      <option value={180}>Tiap 3 jam</option>
+                      <option value={360}>Tiap 6 jam</option>
+                      <option value={1440}>Tiap 24 jam</option>
+                    </select>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoForm.autoOverdueSyncEnabled}
+                        onChange={(e) =>
+                          setAutoForm((p) => ({ ...p, autoOverdueSyncEnabled: e.target.checked }))
+                        }
+                      />
+                      Aktif
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50/70">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">Auto-Logout Sesi Tidak Aktif</div>
+                    <div className="text-[11px] text-slate-500">
+                      Keluar otomatis bila tidak ada aktivitas keyboard/mouse (0 = nonaktif).
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={0}
+                      max={1440}
+                      value={autoForm.sessionTimeoutMinutes}
+                      onChange={(e) =>
+                        setAutoForm((p) => ({ ...p, sessionTimeoutMinutes: Number(e.target.value) }))
+                      }
+                      className="w-20 px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-right tabular-nums"
+                    />
+                    <span className="text-xs text-slate-600">menit</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Kartu 3: Otomatisasi Integrasi (Tripay, Telegram, AI) */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-semibold text-slate-900">3. Kontrol Otomatisasi Integrasi &amp; Bot</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Aktifkan atau jeda worker otomatis latar belakang dari satu tempat tanpa mengubah API key atau token.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div className="p-3.5 rounded-lg border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-900">Auto-Polling Tripay</span>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoForm.tripayPollingEnabled}
+                      onChange={(e) =>
+                        setAutoForm((p) => ({ ...p, tripayPollingEnabled: e.target.checked }))
+                      }
+                    />
+                    Aktif
+                  </label>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Mode: <strong className="text-slate-700">{overview?.tripayPolling.env || '-'}</strong> · API Key:{' '}
+                  <strong className="text-slate-700">
+                    {overview?.tripayPolling.hasApiKey ? 'Tersedia' : 'Belum Diset'}
+                  </strong>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="text-[11px] text-slate-600 shrink-0">Interval (menit):</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10080}
+                    value={autoForm.tripayPollingMinutes}
+                    onChange={(e) =>
+                      setAutoForm((p) => ({ ...p, tripayPollingMinutes: Number(e.target.value) || 5 }))
+                    }
+                    className="w-full px-2.5 py-1 text-xs border border-slate-200 rounded-md tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-lg border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-900">Bot Telegram Pembukuan</span>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoForm.telegramEnabled}
+                      onChange={(e) => setAutoForm((p) => ({ ...p, telegramEnabled: e.target.checked }))}
+                    />
+                    Aktif
+                  </label>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Status:{' '}
+                  <strong className="text-slate-700">
+                    {overview?.telegramBot.pollingRunning
+                      ? `Berjalan (@${overview.telegramBot.botUsername || 'bot'})`
+                      : 'Berhenti'}
+                  </strong>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Token: {overview?.telegramBot.hasToken ? 'Tersedia' : 'Belum Diset'}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-lg border border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-900">Asisten &amp; Input AI</span>
+                  <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoForm.aiEnabled}
+                      onChange={(e) => setAutoForm((p) => ({ ...p, aiEnabled: e.target.checked }))}
+                    />
+                    Aktif
+                  </label>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Provider: <strong className="text-slate-700">{overview?.aiAssistant.provider || 'GEMINI'}</strong> ·{' '}
+                  {overview?.aiAssistant.model || '-'}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Kunci Server:{' '}
+                  {overview?.aiAssistant.geminiConfigured || overview?.aiAssistant.hasOpenaiKey
+                    ? 'Terdeteksi'
+                    : 'Belum Diset'}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-slate-500">
+              Jadwal otomatis tetap berjalan akurat meski server VPS atau PM2 di-restart.
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={savingAuto}
+                onClick={(e) => handleSaveAutomation(e as any, true)}
+                className="px-4 py-2 text-xs font-medium border border-slate-200 text-slate-800 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                Simpan &amp; Bersihkan AUTO Lama
+              </button>
+              <button
+                type="submit"
+                disabled={savingAuto}
+                className="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {savingAuto ? 'Menyimpan...' : 'Simpan Pengaturan Otomatisasi'}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {/* ==================== TAB 3: BACKUP & PULIHKAN PENGATURAN ==================== */}
+      {sectionTab === 'settings_backup' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Backup &amp; Pemulihan (Restore) File Pengaturan (.json)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">
+                  Ekspor atau pulihkan konfigurasi tampilan, logo, tata letak dashboard, visibilitas/nama menu, jadwal auto-backup, serta preferensi non-rahasia Tripay, AI, dan Bot Telegram. Kunci API &amp; kata sandi tidak pernah disertakan.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="px-3.5 py-2 text-xs font-medium border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0">
+                  <Upload className="w-3.5 h-3.5" />
+                  Upload &amp; Pulihkan (.json)
+                  <input type="file" accept=".json,application/json" onChange={handleUploadSettingsJson} className="hidden" />
+                </label>
+                <button
+                  type="button"
+                  disabled={exportingSettings}
+                  onClick={handleExportSettingsJson}
+                  className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <FileJson className="w-3.5 h-3.5" />
+                  {exportingSettings ? 'Mengekspor...' : 'Download Backup Pengaturan (.json)'}
+                </button>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 text-xs text-slate-700 flex items-start gap-2.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+              <div>
+                <strong>Keamanan Terjaga:</strong> File JSON pengaturan hanya menyimpan tema, identitas, jadwal otomatisasi, serta ID chat/model non-rahasia. Token Bot Telegram, API Key Tripay, API Key Gemini/OpenAI, dan akun pengguna tetap aman tersimpan terpisah di server.
+              </div>
+            </div>
+          </div>
+
+          {/* Checkpoint Pengaturan di Server */}
+          <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Checkpoint Pengaturan di Server ({snapshots.length}/10)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Simpan titik pemulihan sebelum mengubah pengaturan. Sistem juga otomatis membuat checkpoint sebelum setiap proses restore.
+                </p>
+              </div>
+              <form onSubmit={handleCreateSnapshot} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={snapshotLabel}
+                  onChange={(e) => setSnapshotLabel(e.target.value)}
+                  placeholder="Label checkpoint (mis. Sebelum ubah tema)"
+                  className="w-60 px-3 py-1.5 text-xs border border-slate-200 rounded-lg"
+                />
+                <button
+                  type="submit"
+                  disabled={creatingSnap}
+                  className="px-3.5 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <History className="w-3.5 h-3.5" />
+                  {creatingSnap ? 'Menyimpan...' : 'Simpan Checkpoint'}
+                </button>
+              </form>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500 text-left">
+                    <th className="py-2.5 px-4 font-medium">Label Checkpoint</th>
+                    <th className="py-2.5 px-4 font-medium">Jenis</th>
+                    <th className="py-2.5 px-4 font-medium">Identitas Tersimpan</th>
+                    <th className="py-2.5 px-4 font-medium">Dibuat Oleh</th>
+                    <th className="py-2.5 px-4 font-medium">Waktu</th>
+                    <th className="py-2.5 px-4 text-right font-medium">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {snapshots.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-slate-400">
+                        Belum ada checkpoint pengaturan tersimpan. Buat checkpoint di atas sebelum bereksperimen dengan pengaturan baru.
+                      </td>
+                    </tr>
+                  ) : (
+                    snapshots.map((s) => (
+                      <tr key={s.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-medium text-slate-900">{s.label}</td>
+                        <td className="py-2.5 px-4 text-slate-600">
+                          {s.snapshot_type === 'PRE_RESTORE' ? 'Otomatis Sebelum Restore' : 'Manual'}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-700">
+                          {[s.app_name, s.company_name].filter(Boolean).join(' · ') || '-'}
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-600">{s.created_by}</td>
+                        <td className="py-2.5 px-4 tabular-nums text-slate-600">{formatDateTimeID(s.created_at)}</td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                          <div className="flex items-center justify-end gap-3">
+                            <button
+                              type="button"
+                              onClick={() => setSnapActionTarget({ mode: 'restore', item: s })}
+                              className="text-amber-700 hover:underline inline-flex items-center gap-1 font-medium"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Pulihkan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSnapActionTarget({ mode: 'delete', item: s })}
+                              className="text-rose-700 hover:underline inline-flex items-center gap-1"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Hapus
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 4: PANDUAN BACKUP OTOMATIS VPS -> GOOGLE DRIVE ==================== */}
+      {sectionTab === 'guide' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-5">
+          <div className="border-b border-slate-100 pb-4 flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                Panduan Backup Otomatis VPS ke Google Drive (dengan Auto-Hapus File Lama)
+              </h3>
+              <p className="text-xs text-slate-500 mt-1 max-w-3xl">
+                Backup otomatis bawaan aplikasi menyimpan file di dalam VPS. Agar tetap aman jika server VPS bermasalah atau terhapus, pasang sinkronisasi otomatis ke Google Drive menggunakan <span className="font-mono">rclone</span> dan <span className="font-mono">cron</span>.
+              </p>
+            </div>
+            <div className="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs">
+              <div className="text-slate-500">Perkiraan Ukuran Backup Terkompresi</div>
+              <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                ~{estimatedDailyDriveKb} KB/file · ~{estimatedRetentionDriveMb} MB ({guideRetentionDays} hari)
+              </div>
+            </div>
+          </div>
+
+          {/* Kustomisasi Parameter Script */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Auto-Hapus di Google Drive Setelah</label>
+              <select
+                value={guideRetentionDays}
+                onChange={(e) => setGuideRetentionDays(Number(e.target.value) as 7 | 14 | 30)}
+                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium"
+              >
+                <option value={7}>7 Hari</option>
+                <option value={14}>14 Hari (Direkomendasikan)</option>
+                <option value={30}>30 Hari</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Jadwal Backup ke Drive</label>
+              <select
+                value={guideSchedule}
+                onChange={(e) => setGuideSchedule(e.target.value as 'daily' | '12h')}
+                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium"
+              >
+                <option value="daily">1x Sehari (Jam 02:00)</option>
+                <option value="12h">2x Sehari (Tiap 12 Jam)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Folder Aplikasi di VPS</label>
+              <input
+                type="text"
+                value={guideVpsPath}
+                onChange={(e) => setGuideVpsPath(e.target.value)}
+                className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-lg bg-white"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">Nama Remote &amp; Folder Google Drive</label>
+              <input
+                type="text"
+                value={guideDriveRemote}
+                onChange={(e) => setGuideDriveRemote(e.target.value)}
+                className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-lg bg-white"
+              />
+            </div>
+          </div>
+
+          {/* 3 Langkah Panduan Praktis */}
+          <div className="space-y-4">
+            <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold text-slate-900">
+                  Langkah 1 · Pasang rclone &amp; Hubungkan Akun Google Drive
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => copyCommand('step1', rcloneInstallCmd)}
+                  className="px-2.5 py-1 text-xs border border-slate-200 rounded-md hover:bg-slate-50 inline-flex items-center gap-1"
+                >
+                  {copiedId === 'step1' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  {copiedId === 'step1' ? 'Disalin' : 'Salin Perintah'}
+                </button>
+              </div>
+              <p className="text-xs text-slate-600">
+                Jalankan di terminal SSH VPS. Saat menjalankan <span className="font-mono">rclone config</span>, pilih <span className="font-mono">n</span> (New remote), beri nama <span className="font-mono">gdrive</span>, lalu pilih jenis penyimpanan <strong>Google Drive</strong> dan ikuti login akun Google Anda.
+              </p>
+              <pre className="bg-slate-900 text-slate-100 rounded-lg p-3 text-[11px] font-mono overflow-x-auto">
+                {rcloneInstallCmd}
+              </pre>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold text-slate-900">
+                  Langkah 2 · Buat Script Backup + Auto-Hapus File Lebih Dari {guideRetentionDays} Hari
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => copyCommand('step2', rcloneScriptContent)}
+                  className="px-2.5 py-1 text-xs border border-slate-200 rounded-md hover:bg-slate-50 inline-flex items-center gap-1"
+                >
+                  {copiedId === 'step2' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  {copiedId === 'step2' ? 'Disalin' : 'Salin Script'}
+                </button>
+              </div>
+              <p className="text-xs text-slate-600">
+                Script ini membuat salinan database SQLite yang aman (<span className="font-mono">.backup</span>) tanpa mematikan aplikasi, mengompres dengan gzip, mengunggah ke Google Drive, lalu otomatis menghapus file di Google Drive yang usianya melebihi <strong>{guideRetentionDays} hari</strong>.
+              </p>
+              <pre className="bg-slate-900 text-slate-100 rounded-lg p-3 text-[11px] font-mono overflow-x-auto">
+                {rcloneScriptContent}
+              </pre>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-xs font-semibold text-slate-900">
+                  Langkah 3 · Jadwalkan Otomatis di Crontab VPS
+                </h4>
+                <button
+                  type="button"
+                  onClick={() => copyCommand('step3', `(crontab -l 2>/dev/null; echo "${cronLine}") | crontab -`)}
+                  className="px-2.5 py-1 text-xs border border-slate-200 rounded-md hover:bg-slate-50 inline-flex items-center gap-1"
+                >
+                  {copiedId === 'step3' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  {copiedId === 'step3' ? 'Disalin' : 'Salin Perintah Cron'}
+                </button>
+              </div>
+              <p className="text-xs text-slate-600">
+                Jalankan perintah berikut sekali saja di VPS agar script berjalan otomatis sesuai jadwal yang dipilih:
+              </p>
+              <pre className="bg-slate-900 text-slate-100 rounded-lg p-3 text-[11px] font-mono overflow-x-auto">
+                {`(crontab -l 2>/dev/null; echo "${cronLine}") | crontab -`}
+              </pre>
+              <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                <HardDriveUpload className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                <span>
+                  Untuk memulihkan data dari Google Drive suatu hari nanti: unduh file <span className="font-mono">.db.gz</span>, ekstrak menjadi <span className="font-mono">.db</span>, lalu unggah di tab <strong>Backup Database → Upload &amp; Restore .db</strong>.
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL KONFIRMASI RESTORE PENGATURAN JSON ==================== */}
+      {restoreJsonTarget && (
+        <div
+          onClick={() => !restoringSettings && setRestoreJsonTarget(null)}
+          className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-200 rounded-xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">Pulihkan Pengaturan dari File JSON</h3>
+                <p className="text-xs text-slate-500 font-mono mt-0.5">{restoreJsonTarget.fileName}</p>
+              </div>
+              <button
+                type="button"
+                disabled={restoringSettings}
+                onClick={() => setRestoreJsonTarget(null)}
+                className="p-1 text-slate-500 hover:text-slate-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs space-y-1">
+              <div>
+                Diekspor pada:{' '}
+                <strong className="tabular-nums">
+                  {restoreJsonTarget.bundle.exported_at
+                    ? formatDateTimeID(restoreJsonTarget.bundle.exported_at)
+                    : '-'}
+                </strong>
+              </div>
+              <div>
+                Oleh: <strong>{restoreJsonTarget.bundle.exported_by || '-'}</strong>
+              </div>
+              {restoreJsonTarget.bundle.sections?.appearance_config && (
+                <div>
+                  Identitas:{' '}
+                  <strong>
+                    {restoreJsonTarget.bundle.sections.appearance_config.app_name} ·{' '}
+                    {restoreJsonTarget.bundle.sections.appearance_config.company_name}
+                  </strong>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-slate-800">Pilih bagian yang akan dipulihkan:</div>
+              {restoreJsonTarget.bundle.sections?.appearance_config && (
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 cursor-pointer text-xs">
+                  <input
+                    type="checkbox"
+                    checked={restoreOpts.restoreAppearance}
+                    onChange={(e) => setRestoreOpts((p) => ({ ...p, restoreAppearance: e.target.checked }))}
+                    className="mt-0.5"
+                  />
+                  <div>
+                    <div className="font-medium text-slate-900">Identitas, Tampilan, Dashboard &amp; Menu</div>
+                    <div className="text-[11px] text-slate-500">
+                      Logo, warna tema, judul dashboard, visibilitas &amp; nama menu, dan batas sesi idle.
+                    </div>
+                  </div>
+                </label>
+              )}
+              {restoreJsonTarget.bundle.sections?.automation && (
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 cursor-pointer text-xs">
+                  <input
+                    type="checkbox"
+                    checked={restoreOpts.restoreAutomation}
+                    onChange={(e) => setRestoreOpts((p) => ({ ...p, restoreAutomation: e.target.checked }))}
+                    className="mt-0.5"
+                  />
+                  <div>
+                    <div className="font-medium text-slate-900">Otomatisasi &amp; Konfigurasi Integrasi Non-Rahasia</div>
+                    <div className="text-[11px] text-slate-500">
+                      Jadwal auto-backup, retensi hapus otomatis, cek terlambat, interval Tripay, provider AI, dan chat/topic Telegram (tanpa API key/token).
+                    </div>
+                  </div>
+                </label>
+              )}
+              {typeof restoreJsonTarget.bundle.sections?.accounting_opening_cutoff_date === 'string' && (
+                <label className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 cursor-pointer text-xs">
+                  <input
+                    type="checkbox"
+                    checked={restoreOpts.restoreCutoff}
+                    onChange={(e) => setRestoreOpts((p) => ({ ...p, restoreCutoff: e.target.checked }))}
+                    className="mt-0.5"
+                  />
+                  <div>
+                    <div className="font-medium text-slate-900">Tanggal Cutoff Saldo Awal Akuntansi</div>
+                    <div className="text-[11px] text-slate-500 font-mono">
+                      {restoreJsonTarget.bundle.sections.accounting_opening_cutoff_date || '(Kosong)'}
+                    </div>
+                  </div>
+                </label>
+              )}
+            </div>
+
+            <div className="text-[11px] text-slate-600 bg-amber-50 border border-amber-200 rounded-lg p-2.5 flex items-start gap-2">
+              <AlertCircle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+              <span>
+                Sistem otomatis menyimpan checkpoint kondisi saat ini sebelum memulihkan agar Anda bisa membatalkan perubahan kapan saja.
+              </span>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={restoringSettings}
+                onClick={() => setRestoreJsonTarget(null)}
+                className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={
+                  restoringSettings ||
+                  (!restoreOpts.restoreAppearance && !restoreOpts.restoreAutomation && !restoreOpts.restoreCutoff)
+                }
+                onClick={handleConfirmRestoreSettingsJson}
+                className="px-4 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-50"
+              >
+                {restoringSettings ? 'Memulihkan...' : 'Pulihkan Pengaturan'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MODAL KONFIRMASI CHECKPOINT ==================== */}
+      {snapActionTarget && (
+        <div
+          onClick={() => !restoringSettings && setSnapActionTarget(null)}
+          className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white border border-slate-200 rounded-xl w-full max-w-md max-h-[90dvh] overflow-y-auto p-5 space-y-4 shadow-xl"
+          >
+            <h3 className="text-base font-semibold text-slate-900">
+              {snapActionTarget.mode === 'restore' ? 'Pulihkan Checkpoint Pengaturan?' : 'Hapus Checkpoint Pengaturan?'}
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {snapActionTarget.mode === 'restore'
+                ? `Seluruh tampilan, tema, menu, dan jadwal otomatisasi akan dikembalikan ke checkpoint "${snapActionTarget.item.label}". Checkpoint pengaman kondisi saat ini akan dibuat otomatis terlebih dahulu.`
+                : `Checkpoint "${snapActionTarget.item.label}" akan dihapus dari daftar checkpoint server.`}
+            </p>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={restoringSettings}
+                onClick={() => setSnapActionTarget(null)}
+                className="px-4 py-2 text-xs border border-slate-200 rounded-lg"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={restoringSettings}
+                onClick={handleConfirmSnapshotAction}
+                className={`px-4 py-2 text-xs font-medium text-white rounded-lg disabled:opacity-50 ${
+                  snapActionTarget.mode === 'restore'
+                    ? 'bg-amber-600 hover:bg-amber-700'
+                    : 'bg-rose-600 hover:bg-rose-700'
+                }`}
+              >
+                {restoringSettings
+                  ? 'Memproses...'
+                  : snapActionTarget.mode === 'restore'
+                    ? 'Ya, Pulihkan'
+                    : 'Ya, Hapus'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

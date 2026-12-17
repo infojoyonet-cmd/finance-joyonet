@@ -88,8 +88,8 @@ export default function TransactionsHubView({
   const [invSearch, setInvSearch] = useState(initialSubTab === 'all' ? initialSearch : '');
   const [invStatus, setInvStatus] = useState('ALL');
   const [invGroup, setInvGroup] = useState('ALL');
-  const [invPeriodMode, setInvPeriodMode] = useState<'CURRENT_AND_NEXT' | 'CURRENT' | 'NEXT' | 'CUSTOM' | 'ALL'>(() =>
-    initialSubTab === 'all' && initialSearch?.trim() ? 'ALL' : 'CURRENT_AND_NEXT',
+  const [invPeriodMode, setInvPeriodMode] = useState<'CURRENT' | 'CURRENT_AND_NEXT' | 'NEXT' | 'CUSTOM' | 'ALL'>(() =>
+    initialSubTab === 'all' && initialSearch?.trim() ? 'ALL' : 'CURRENT',
   );
   const [invCustomPeriod, setInvCustomPeriod] = useState(currentYm);
   const [invSourceFilter, setInvSourceFilter] = useState<'ALL' | 'TRIPAY' | 'MANUAL' | 'UNPAID' | 'NEEDS_VERIFICATION'>(
@@ -1087,10 +1087,10 @@ export default function TransactionsHubView({
                     className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-800"
                     title="Filter bulan tagihan"
                   >
+                    <option value="CURRENT">{formatBillingPeriodID(currentYm)} (Bulan Ini · Default)</option>
                     <option value="CURRENT_AND_NEXT">
-                      {formatBillingPeriodID(currentYm)} &amp; {formatBillingPeriodID(nextYm)} (Default)
+                      {formatBillingPeriodID(currentYm)} &amp; {formatBillingPeriodID(nextYm)}
                     </option>
-                    <option value="CURRENT">{formatBillingPeriodID(currentYm)} (Bulan Ini)</option>
                     <option value="NEXT">{formatBillingPeriodID(nextYm)} (Bulan Depan)</option>
                     <option value="CUSTOM">Pilih Bulan Tertentu...</option>
                     <option value="ALL">Semua Bulan</option>

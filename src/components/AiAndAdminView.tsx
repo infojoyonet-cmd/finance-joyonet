@@ -42,11 +42,14 @@ import {
   getSessionToken,
 } from '../lib/api.ts';
 import AiTransactionInputModal from './AiTransactionInputModal.tsx';
+import BackupAutomationPanel from './BackupAutomationPanel.tsx';
 import PaginationBar from './PaginationBar.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
 
 interface AiAndAdminViewProps {
   initialSubTab?: 'ai' | 'users' | 'audit' | 'qa';
+  initialAuditSubTab?: 'logs' | 'backups';
+  navNonce?: number;
   userPermissions: Record<string, boolean>;
   userRole: string;
   currentUserId?: number;
@@ -184,6 +187,8 @@ function FormattedAiMarkdown({ text }: { text: string }) {
 
 export default function AiAndAdminView({
   initialSubTab = 'ai',
+  initialAuditSubTab,
+  navNonce = 0,
   userPermissions,
   userRole,
   currentUserId,
@@ -284,7 +289,16 @@ export default function AiAndAdminView({
   const [ownPwForm, setOwnPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
 
   // Audit & Backups
-  const [auditTab, setAuditTab] = useState<'logs' | 'backups'>(canViewAudit ? 'logs' : 'backups');
+  const [auditTab, setAuditTab] = useState<'logs' | 'backups'>(
+    initialAuditSubTab === 'backups' && canManageBackups ? 'backups' : canViewAudit ? 'logs' : 'backups',
+  );
+  useEffect(() => {
+    if (initialAuditSubTab === 'backups' && canManageBackups) {
+      setAuditTab('backups');
+    } else if (initialAuditSubTab === 'logs' && canViewAudit) {
+      setAuditTab('logs');
+    }
+  }, [initialAuditSubTab, navNonce, canManageBackups, canViewAudit]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditUserFilter, setAuditUserFilter] = useState('ALL');
@@ -297,8 +311,6 @@ export default function AiAndAdminView({
   const [auditDetailItem, setAuditDetailItem] = useState<any>(null);
 
   const [backups, setBackups] = useState<any[]>([]);
-  const [backupPage, setBackupPage] = useState(1);
-  const [backupPageSize, setBackupPageSize] = useState(10);
   const [restoreTarget, setRestoreTarget] = useState<{ filename?: string; fileBase64?: string; label: string } | null>(
     null,
   );
@@ -631,59 +643,6 @@ export default function AiAndAdminView({
     }
   };
 
-  const handleCreateBackup = async () => {
-    try {
-      await apiFetch('/api/backups', { method: 'POST' });
-      setFeedback({ type: 'ok', text: 'Backup database relasional berhasil dibuat.' });
-      loadData();
-    } catch (err: any) {
-      setFeedback({ type: 'err', text: err.message });
-    }
-  };
-
-  const handleDownloadBackup = async (filename: string) => {
-    try {
-      const token = getSessionToken();
-      const headers: Record<string, string> = {};
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-      const res = await fetch(`/api/backups/download/${encodeURIComponent(filename)}`, {
-        credentials: 'include',
-        headers,
-      });
-      if (!res.ok) throw new Error('Gagal mengunduh file backup.');
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    } catch (err: any) {
-      setFeedback({ type: 'err', text: err.message });
-    }
-  };
-
-  const handleUploadBackupForRestore = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const buf = await file.arrayBuffer();
-      const bytes = new Uint8Array(buf);
-      let binary = '';
-      for (let i = 0; i < bytes.byteLength; i++) {
-        binary += String.fromCharCode(bytes[i]);
-      }
-      const fileBase64 = btoa(binary);
-      setRestoreTarget({ fileBase64, label: `File upload "${file.name}" (${Math.round(file.size / 1024)} KB)` });
-    } catch (err: any) {
-      setFeedback({ type: 'err', text: err.message });
-    } finally {
-      e.target.value = '';
-    }
-  };
-
   const handleConfirmRestore = async () => {
     if (!restoreTarget) return;
     setRestoring(true);
@@ -829,16 +788,6 @@ export default function AiAndAdminView({
     [filteredAudit, auditPage, auditPageSize],
   );
 
-  const pagedBackups = useMemo(
-    () => backups.slice((backupPage - 1) * backupPageSize, backupPage * backupPageSize),
-    [backups, backupPage, backupPageSize],
-  );
-
-  const totalBackupKb = useMemo(
-    () => Math.round(backups.reduce((s, b) => s + Number(b.size_bytes || 0), 0) / 1024),
-    [backups],
-  );
-
   const permissionGroups = useMemo(() => {
     const keys = Object.keys(roleDefaults[permModalUser?.role] || PERMISSION_LABELS);
     const groups = new Map<string, Array<{ key: string; label: string }>>();
@@ -961,12 +910,12 @@ export default function AiAndAdminView({
               <button
                 type="button"
                 onClick={() => setAuditTab('backups')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 ${
+                className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
                   auditTab === 'backups' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
                 }`}
               >
                 <DatabaseBackup className="w-3.5 h-3.5" />
-                Backup & Restore ({backups.length})
+                Backup &amp; Otomatisasi ({backups.length})
               </button>
             )}
           </div>
@@ -2140,113 +2089,13 @@ export default function AiAndAdminView({
           )}
 
           {auditTab === 'backups' && canManageBackups && (
-            <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900">
-                    Backup & Pemulihan (Restore) Database Relasional
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Backup otomatis berjalan setiap 24 jam · Total tersimpan: {backups.length} snapshot ({totalBackupKb.toLocaleString('id-ID')} KB)
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <label className="px-3.5 py-2 text-xs font-medium border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer">
-                    <Upload className="w-3.5 h-3.5" />
-                    Upload & Restore File .db
-                    <input type="file" accept=".db,.sqlite,.sqlite3" onChange={handleUploadBackupForRestore} className="hidden" />
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleCreateBackup}
-                    className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5"
-                  >
-                    <DatabaseBackup className="w-3.5 h-3.5" />
-                    Buat Backup Sekarang
-                  </button>
-                </div>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-slate-500 text-left">
-                      <th className="py-2.5 px-4 font-medium">Nama File</th>
-                      <th className="py-2.5 px-4 font-medium">Tipe</th>
-                      <th className="py-2.5 px-4 font-medium">Dibuat Oleh</th>
-                      <th className="py-2.5 px-4 text-right font-medium">Ukuran</th>
-                      <th className="py-2.5 px-4 font-medium">Waktu</th>
-                      <th className="py-2.5 px-4 text-right font-medium">Aksi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {pagedBackups.length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="py-6 text-center text-slate-400">
-                          Belum ada snapshot backup tersimpan.
-                        </td>
-                      </tr>
-                    ) : (
-                      pagedBackups.map((b) => (
-                        <tr key={b.id}>
-                          <td className="py-2.5 px-4 font-mono">{b.filename}</td>
-                          <td className="py-2.5 px-4">
-                            <span
-                              className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-                                b.backup_type === 'AUTO' ? 'bg-slate-100 text-slate-700' : 'bg-sky-50 text-sky-800'
-                              }`}
-                            >
-                              {b.backup_type}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 text-slate-600">{b.created_by_name || 'Sistem Otomatis'}</td>
-                          <td className="py-2.5 px-4 text-right font-mono tabular-nums">
-                            {Math.round(b.size_bytes / 1024)} KB
-                          </td>
-                          <td className="py-2.5 px-4 tabular-nums">{formatDateTimeID(b.created_at)}</td>
-                          <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                            <div className="flex items-center justify-end gap-3">
-                              <button
-                                type="button"
-                                onClick={() => handleDownloadBackup(b.filename)}
-                                className="text-slate-900 hover:underline inline-flex items-center gap-1"
-                              >
-                                <Download className="w-3.5 h-3.5" />
-                                Unduh
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setRestoreTarget({ filename: b.filename, label: `Snapshot "${b.filename}"` })
-                                }
-                                className="text-amber-700 hover:underline inline-flex items-center gap-1 font-medium"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                Restore
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setDeleteBackupTarget(b.filename)}
-                                className="text-rose-700 hover:underline inline-flex items-center gap-1"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                Hapus
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-              <PaginationBar
-                total={backups.length}
-                page={backupPage}
-                pageSize={backupPageSize}
-                onPageChange={setBackupPage}
-                onPageSizeChange={setBackupPageSize}
-              />
-            </div>
+            <BackupAutomationPanel
+              backups={backups}
+              onRefreshBackups={loadData}
+              onFeedback={setFeedback}
+              onRequestRestoreDb={(target) => setRestoreTarget(target)}
+              onRequestDeleteDb={(filename) => setDeleteBackupTarget(filename)}
+            />
           )}
         </div>
       )}

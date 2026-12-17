@@ -2,9 +2,10 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
-import { createDatabaseBackup, getDb } from './server/db.ts';
+import { getDb } from './server/db.ts';
 import { coreRouter } from './server/routes/coreRoutes.ts';
 import { financeRouter } from './server/routes/financeRoutes.ts';
+import { rescheduleAutomationSchedulers } from './server/services/automationAndSettingsBackup.ts';
 import { restartTelegramBotPolling } from './server/services/telegramBot.ts';
 import { rescheduleTripayPolling } from './server/services/tripay.ts';
 
@@ -45,21 +46,7 @@ async function startServer() {
     console.log(`Joyonet Ledger server listening on http://0.0.0.0:${PORT}`);
     rescheduleTripayPolling();
     restartTelegramBotPolling();
-
-    // Automatic daily backup scheduler (every 24h)
-    setInterval(() => {
-      try {
-        const db = getDb();
-        const autoRow = db.prepare(`SELECT value_plain FROM app_settings WHERE key = 'auto_backup_enabled'`).get() as
-          | { value_plain: string }
-          | undefined;
-        if (autoRow?.value_plain !== 'false') {
-          createDatabaseBackup('AUTO', null);
-        }
-      } catch (err) {
-        console.error('Auto backup error:', err);
-      }
-    }, 24 * 60 * 60 * 1000);
+    rescheduleAutomationSchedulers();
   });
 }
 

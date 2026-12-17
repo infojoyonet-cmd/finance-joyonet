@@ -17,6 +17,12 @@ import {
 } from '../services/accounting.ts';
 import { getAiConfig, runAiFinancialAnalysis, saveAiConfig } from '../services/ai.ts';
 import {
+  DEFAULT_APPEARANCE_CONFIG,
+  getAppearanceConfig,
+  sanitizeAppearanceConfig,
+} from '../services/appearanceConfig.ts';
+export { DEFAULT_APPEARANCE_CONFIG };
+import {
   commitParsedTransactions,
   createOtherIncome,
   parseTransactionsWithAi,
@@ -87,99 +93,6 @@ function getTripayTxEpochMs(t: {
   );
 }
 
-export const DEFAULT_APPEARANCE_CONFIG = {
-  app_name: 'Joyonet Ledger',
-  company_name: 'Perwira Media ISP',
-  app_tagline: 'Sistem Keuangan & Akuntansi ISP',
-  company_address: '',
-  company_phone: '',
-  company_logo_data_url: '',
-  receipt_footer: 'Terima kasih atas pembayaran tepat waktu.',
-  default_due_days: 10,
-  dashboard_title: 'Ringkasan Keuangan & Operasional ISP',
-  dashboard_subtitle: 'Data terhubung langsung ke jurnal double-entry & transaksi terverifikasi',
-  sidebar_theme: 'slate',
-  accent_color: 'blue',
-  header_theme: 'sky',
-  main_bg_theme: 'slate',
-  card_radius: 'rounded',
-  card_shadow: 'flat',
-  table_density: 'comfortable',
-  table_zebra: true,
-  font_scale: 'normal',
-  sidebar_default_collapsed: false,
-  chart_columns: 2,
-  nav_visibility: {
-    customers: true,
-    invoices: true,
-    transactions: true,
-    tripay: true,
-    reconciliation: true,
-    'manual-payments': true,
-    expenses: true,
-    accounting: true,
-    reports: true,
-    ai: true,
-    users: true,
-    audit: true,
-    qa: true,
-  },
-  nav_labels: {} as Record<string, string>,
-  feature_prefs: {
-    default_page_size: 25,
-    hide_onboarding_guide: false,
-    journal_default_view: 'compact',
-    reports_hide_zero_default: true,
-    auto_logout_minutes: 30,
-  },
-  dashboard_sections: {
-    kpi_cards: true,
-    cash_breakdown: true,
-    chart_daily_revenue: true,
-    chart_monthly_pnl: true,
-    chart_payment_methods: true,
-    chart_ar_aging: true,
-    chart_customer_growth: true,
-    table_alerts: true,
-    table_latest_payments: true,
-    table_unpaid_invoices: true,
-    table_latest_expenses: true,
-    table_latest_tripay: true,
-  },
-};
-
-function getAppearanceConfig(db = getDb()) {
-  const row = db.prepare(`SELECT value_plain FROM app_settings WHERE key = 'appearance_config'`).get() as
-    | { value_plain: string }
-    | undefined;
-  if (!row?.value_plain) return DEFAULT_APPEARANCE_CONFIG;
-  try {
-    const parsed = JSON.parse(row.value_plain);
-    return {
-      ...DEFAULT_APPEARANCE_CONFIG,
-      ...parsed,
-      nav_visibility: {
-        ...DEFAULT_APPEARANCE_CONFIG.nav_visibility,
-        ...(parsed?.nav_visibility || {}),
-      },
-      nav_labels: {
-        ...DEFAULT_APPEARANCE_CONFIG.nav_labels,
-        ...(parsed?.nav_labels || {}),
-      },
-      feature_prefs: {
-        ...DEFAULT_APPEARANCE_CONFIG.feature_prefs,
-        ...(parsed?.feature_prefs || {}),
-      },
-      dashboard_sections: {
-        ...DEFAULT_APPEARANCE_CONFIG.dashboard_sections,
-        ...(parsed?.dashboard_sections || {}),
-      },
-    };
-  } catch {
-    return DEFAULT_APPEARANCE_CONFIG;
-  }
-}
-
 // ==================== BRANDING & TAMPILAN ====================
 financeRouter.get('/branding', (_req, res) => {
   res.json(getAppearanceConfig());
@@ -187,120 +100,9 @@ financeRouter.get('/branding', (_req, res) => {
 
 financeRouter.post('/branding', requireAuth, requirePermission('manage_appearance'), (req: AuthenticatedRequest, res) => {
   try {
-    const b = req.body || {};
     const db = getDb();
     const current = getAppearanceConfig(db);
-
-    const allowedThemes = ['slate', 'navy', 'emerald', 'light'];
-    const allowedAccents = ['blue', 'emerald', 'indigo', 'teal', 'rose'];
-    const allowedHeaders = ['sky', 'indigo', 'emerald', 'teal', 'amber', 'rose', 'slate', 'white'];
-    const allowedMainBg = ['slate', 'white', 'warm', 'cool'];
-    const allowedRadius = ['sharp', 'medium', 'rounded'];
-    const allowedShadow = ['flat', 'soft'];
-    const allowedDensities = ['comfortable', 'compact'];
-    const allowedFontScale = ['compact', 'normal', 'large'];
-    const allowedPageSizes = [10, 25, 50, 100];
-
-    let nextLogo = current.company_logo_data_url || '';
-    if (typeof b.company_logo_data_url === 'string') {
-      const trimmedLogo = b.company_logo_data_url.trim();
-      if (trimmedLogo === '') {
-        nextLogo = '';
-      } else if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmedLogo)) {
-        if (trimmedLogo.length > 750000) {
-          res.status(400).json({ error: 'Ukuran logo maksimal ~500 KB (PNG/JPG/WebP).' });
-          return;
-        }
-        nextLogo = trimmedLogo;
-      } else {
-        res.status(400).json({ error: 'Format logo harus PNG, JPG, atau WebP.' });
-        return;
-      }
-    }
-
-    const sanitizedLabels: Record<string, string> = {};
-    if (b.nav_labels && typeof b.nav_labels === 'object') {
-      for (const [k, v] of Object.entries(b.nav_labels)) {
-        if (typeof v === 'string' && v.trim()) {
-          sanitizedLabels[String(k).slice(0, 40)] = v.trim().slice(0, 60);
-        }
-      }
-    }
-
-    const rawVis = b.nav_visibility && typeof b.nav_visibility === 'object' ? b.nav_visibility : {};
-    const nextVis = { ...current.nav_visibility };
-    for (const k of Object.keys(DEFAULT_APPEARANCE_CONFIG.nav_visibility) as Array<
-      keyof typeof DEFAULT_APPEARANCE_CONFIG.nav_visibility
-    >) {
-      if (typeof rawVis[k] === 'boolean') nextVis[k] = rawVis[k];
-    }
-
-    const rawPrefs = b.feature_prefs && typeof b.feature_prefs === 'object' ? b.feature_prefs : {};
-    const reqPageSize = Number(rawPrefs.default_page_size);
-    const rawIdle = rawPrefs.auto_logout_minutes;
-    const parsedIdle =
-      rawIdle === undefined || rawIdle === null || rawIdle === ''
-        ? current.feature_prefs.auto_logout_minutes
-        : Number(rawIdle);
-    const autoLogoutMinutes = Number.isFinite(parsedIdle)
-      ? parsedIdle <= 0
-        ? 0
-        : Math.min(1440, Math.max(1, Math.round(parsedIdle)))
-      : current.feature_prefs.auto_logout_minutes;
-
-    const next = {
-      app_name: String(b.app_name ?? current.app_name).trim().slice(0, 80) || DEFAULT_APPEARANCE_CONFIG.app_name,
-      company_name: String(b.company_name ?? current.company_name).trim().slice(0, 100) || DEFAULT_APPEARANCE_CONFIG.company_name,
-      app_tagline: String(b.app_tagline ?? current.app_tagline).trim().slice(0, 140),
-      company_address: String(b.company_address ?? current.company_address).trim().slice(0, 200),
-      company_phone: String(b.company_phone ?? current.company_phone).trim().slice(0, 60),
-      company_logo_data_url: nextLogo,
-      receipt_footer: String(b.receipt_footer ?? current.receipt_footer).trim().slice(0, 200),
-      default_due_days: Math.min(
-        60,
-        Math.max(1, Math.round(Number(b.default_due_days ?? current.default_due_days ?? 10)) || 10),
-      ),
-      dashboard_title: String(b.dashboard_title ?? current.dashboard_title).trim().slice(0, 120) || DEFAULT_APPEARANCE_CONFIG.dashboard_title,
-      dashboard_subtitle: String(b.dashboard_subtitle ?? current.dashboard_subtitle).trim().slice(0, 180),
-      sidebar_theme: allowedThemes.includes(b.sidebar_theme) ? b.sidebar_theme : current.sidebar_theme,
-      accent_color: allowedAccents.includes(b.accent_color) ? b.accent_color : current.accent_color,
-      header_theme: allowedHeaders.includes(b.header_theme) ? b.header_theme : current.header_theme,
-      main_bg_theme: allowedMainBg.includes(b.main_bg_theme) ? b.main_bg_theme : current.main_bg_theme,
-      card_radius: allowedRadius.includes(b.card_radius) ? b.card_radius : current.card_radius,
-      card_shadow: allowedShadow.includes(b.card_shadow) ? b.card_shadow : current.card_shadow,
-      table_density: allowedDensities.includes(b.table_density) ? b.table_density : current.table_density,
-      table_zebra: typeof b.table_zebra === 'boolean' ? b.table_zebra : current.table_zebra,
-      font_scale: allowedFontScale.includes(b.font_scale) ? b.font_scale : current.font_scale,
-      sidebar_default_collapsed:
-        typeof b.sidebar_default_collapsed === 'boolean'
-          ? b.sidebar_default_collapsed
-          : current.sidebar_default_collapsed,
-      chart_columns: Number(b.chart_columns) === 1 ? 1 : Number(b.chart_columns) === 2 ? 2 : current.chart_columns,
-      nav_visibility: nextVis,
-      nav_labels: b.nav_labels && typeof b.nav_labels === 'object' ? sanitizedLabels : current.nav_labels,
-      feature_prefs: {
-        default_page_size: allowedPageSizes.includes(reqPageSize)
-          ? reqPageSize
-          : current.feature_prefs.default_page_size,
-        hide_onboarding_guide:
-          typeof rawPrefs.hide_onboarding_guide === 'boolean'
-            ? rawPrefs.hide_onboarding_guide
-            : current.feature_prefs.hide_onboarding_guide,
-        journal_default_view:
-          rawPrefs.journal_default_view === 'expanded' || rawPrefs.journal_default_view === 'compact'
-            ? rawPrefs.journal_default_view
-            : current.feature_prefs.journal_default_view,
-        reports_hide_zero_default:
-          typeof rawPrefs.reports_hide_zero_default === 'boolean'
-            ? rawPrefs.reports_hide_zero_default
-            : current.feature_prefs.reports_hide_zero_default,
-        auto_logout_minutes: autoLogoutMinutes,
-      },
-      dashboard_sections: {
-        ...current.dashboard_sections,
-        ...(b.dashboard_sections && typeof b.dashboard_sections === 'object' ? b.dashboard_sections : {}),
-      },
-    };
+    const next = sanitizeAppearanceConfig(req.body || {}, current);
 
     db.transaction(() => {
       db.prepare(`INSERT OR REPLACE INTO app_settings (key, value_plain, is_secret, updated_at) VALUES ('appearance_config', ?, 0, datetime('now'))`).run(

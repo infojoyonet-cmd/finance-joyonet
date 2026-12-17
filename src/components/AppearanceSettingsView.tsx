@@ -4,6 +4,8 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  DatabaseBackup,
+  FileJson,
   ImagePlus,
   LayoutGrid,
   ListChecks,
@@ -13,11 +15,13 @@ import {
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import { AppearanceConfig, DEFAULT_APPEARANCE_CONFIG, apiFetch } from '../lib/api.ts';
+import { AppearanceConfig, DEFAULT_APPEARANCE_CONFIG, apiFetch, getJakartaTodayYmd } from '../lib/api.ts';
 
 interface AppearanceSettingsViewProps {
   appearance: AppearanceConfig;
   onUpdated: (cfg: AppearanceConfig) => void;
+  canManageBackups?: boolean;
+  onOpenBackupCenter?: () => void;
 }
 
 type EditorTab = 'identity' | 'theme' | 'dashboard' | 'features';
@@ -89,7 +93,12 @@ const EDITABLE_FEATURE_MENUS: Array<{ key: string; defaultLabel: string; group: 
 
 const LOCKED_VISIBILITY_KEYS = new Set(['dashboard', 'users', 'appearance']);
 
-export default function AppearanceSettingsView({ appearance, onUpdated }: AppearanceSettingsViewProps) {
+export default function AppearanceSettingsView({
+  appearance,
+  onUpdated,
+  canManageBackups = false,
+  onOpenBackupCenter,
+}: AppearanceSettingsViewProps) {
   const [activeTab, setActiveTab] = useState<EditorTab>('theme');
   const [form, setForm] = useState<AppearanceConfig>(appearance);
   const [saving, setSaving] = useState(false);
@@ -221,12 +230,53 @@ export default function AppearanceSettingsView({ appearance, onUpdated }: Appear
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {canManageBackups && (
+            <>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const bundle = await apiFetch<any>('/api/settings/backup-export');
+                    const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `joyonet-settings-backup-${getJakartaTodayYmd()}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    URL.revokeObjectURL(url);
+                    setNotice({
+                      type: 'success',
+                      text: 'Cadangan pengaturan (.json) berhasil diunduh.',
+                    });
+                  } catch (err: any) {
+                    setNotice({ type: 'error', text: err.message || 'Gagal mengekspor pengaturan.' });
+                  }
+                }}
+                className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <FileJson className="w-3.5 h-3.5" />
+                Export Pengaturan (.json)
+              </button>
+              {onOpenBackupCenter && (
+                <button
+                  type="button"
+                  onClick={onOpenBackupCenter}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                >
+                  <DatabaseBackup className="w-3.5 h-3.5" />
+                  Pulihkan &amp; Otomatisasi
+                </button>
+              )}
+            </>
+          )}
           {!confirmReset ? (
             <button
               type="button"
               onClick={() => setConfirmReset(true)}
-              className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 flex items-center gap-1.5"
+              className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Reset Semua ke Default

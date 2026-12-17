@@ -17,7 +17,13 @@ import {
   type RolePermissions,
   type UserRole,
 } from '../auth.ts';
-import { createDatabaseBackup, getBackupFilePath, getDb, restoreDatabaseFromBuffer } from '../db.ts';
+import {
+  createDatabaseBackup,
+  getBackupFilePath,
+  getDb,
+  pruneExpiredAutoBackups,
+  restoreDatabaseFromBuffer,
+} from '../db.ts';
 import { hashPassword, verifyPassword } from '../security.ts';
 import {
   createJournal,
@@ -29,28 +35,26 @@ import {
   reverseJournal,
   roundMoney,
 } from '../services/accounting.ts';
+import {
+  buildSettingsBackupBundle,
+  createSettingsSnapshot,
+  deleteSettingsSnapshot,
+  getAutomationOverview,
+  listSettingsSnapshots,
+  restoreSettingsBackupBundle,
+  restoreSettingsSnapshotById,
+  runOverdueSyncCycleIfDue,
+  syncOverdueInvoices,
+  updateAutomationSettings,
+} from '../services/automationAndSettingsBackup.ts';
 import { runMandatoryAccountingQaSuite } from '../services/qaRunner.ts';
 
+export { syncOverdueInvoices };
 export const coreRouter = Router();
 
 const LOGIN_ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 8;
 const loginFailures = new Map<string, { count: number; firstAt: number; blockedUntil: number }>();
-
-export function syncOverdueInvoices(db = getDb()): number {
-  const todayWib = getJakartaTodayYmd();
-  const info = db
-    .prepare(
-      `UPDATE invoices
-       SET status = 'Terlambat', updated_at = datetime('now')
-       WHERE status IN ('Belum dibayar', 'Menunggu pembayaran')
-         AND remaining_amount > 0.01
-         AND length(TRIM(due_date)) >= 10
-         AND substr(due_date, 1, 10) < ?`,
-    )
-    .run(todayWib);
-  return info.changes;
-}
 
 // ==================== AUTH & USERS ====================
 coreRouter.get('/auth/status', (_req, res) => {
@@ -5418,6 +5422,124 @@ coreRouter.delete('/backups/:filename', requireAuth, requirePermission('manage_b
     res.json({ ok: true });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Gagal menghapus snapshot backup.' });
+  }
+});
+
+// ==================== AUTOMATION & SETTINGS BACKUP / RESTORE ====================
+coreRouter.post('/backups/prune', requireAuth, requirePermission('manage_backups'), (req: AuthenticatedRequest, res) => {
+  try {
+    const db = getDb();
+    const resPrune = pruneExpiredAutoBackups();
+    logAudit(db, {
+      userId: req.user!.id,
+      username: req.user!.username,
+      action: 'PRUNE_AUTO_BACKUPS',
+      entityType: 'backups',
+      summary: `Pembersihan backup AUTO (> ${resPrune.retentionDays} hari, jaga min ${resPrune.keepMinCount}): ${resPrune.deletedCount} snapshot dihapus`,
+    });
+    res.json({ ok: true, ...resPrune });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal membersihkan backup otomatis lama.' });
+  }
+});
+
+coreRouter.get('/automation/settings', requireAuth, requirePermission('manage_backups'), (_req, res) => {
+  try {
+    res.json(getAutomationOverview());
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Gagal membaca konfigurasi otomatisasi.' });
+  }
+});
+
+coreRouter.put('/automation/settings', requireAuth, requirePermission('manage_backups'), (req: AuthenticatedRequest, res) => {
+  try {
+    const result = updateAutomationSettings(req.body || {}, req.user!.id, req.user!.username);
+    res.json({ ok: true, ...result });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal memperbarui pengaturan otomatisasi.' });
+  }
+});
+
+coreRouter.post('/automation/run-overdue-sync', requireAuth, requirePermission('manage_backups'), (req: AuthenticatedRequest, res) => {
+  try {
+    const result = runOverdueSyncCycleIfDue(true, req.user!.id, req.user!.username);
+    res.json({ ok: true, updatedCount: result.updatedCount });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal menjalankan sinkronisasi tagihan terlambat.' });
+  }
+});
+
+coreRouter.get('/settings/backup-export', requireAuth, requirePermission('manage_backups'), (req: AuthenticatedRequest, res) => {
+  try {
+    const db = getDb();
+    const bundle = buildSettingsBackupBundle(req.user!.username);
+    logAudit(db, {
+      userId: req.user!.id,
+      username: req.user!.username,
+      action: 'EXPORT_SETTINGS_BACKUP',
+      entityType: 'app_settings',
+      summary: 'Mengunduh backup konfigurasi tampilan & otomatisasi (.json tanpa kunci rahasia)',
+    });
+    res.json(bundle);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Gagal mengekspor cadangan pengaturan.' });
+  }
+});
+
+coreRouter.post('/settings/backup-restore', requireAuth, requirePermission('manage_backups'), (req: AuthenticatedRequest, res) => {
+  try {
+    const { bundle, restoreAppearance, restoreAutomation, restoreCutoff, sourceLabel } = req.body || {};
+    const result = restoreSettingsBackupBundle(
+      bundle,
+      { restoreAppearance, restoreAutomation, restoreCutoff, sourceLabel },
+      req.user!.id,
+      req.user!.username,
+    );
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal memulihkan cadangan pengaturan.' });
+  }
+});
+
+coreRouter.get('/settings/snapshots', requireAuth, requirePermission('manage_backups'), (_req, res) => {
+  try {
+    res.json(listSettingsSnapshots());
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Gagal membaca daftar checkpoint pengaturan.' });
+  }
+});
+
+coreRouter.post('/settings/snapshots', requireAuth, requirePermission('manage_backups'), (req: AuthenticatedRequest, res) => {
+  try {
+    const label = String(req.body?.label || '').trim() || `Checkpoint ${getJakartaTodayYmd()}`;
+    const created = createSettingsSnapshot(label, 'MANUAL', req.user!.id, req.user!.username);
+    res.status(201).json({
+      id: created.id,
+      label: created.label,
+      snapshot_type: created.snapshot_type,
+      created_at: created.created_at,
+      created_by: created.created_by,
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal membuat checkpoint pengaturan.' });
+  }
+});
+
+coreRouter.post('/settings/snapshots/:id/restore', requireAuth, requirePermission('manage_backups'), (req: AuthenticatedRequest, res) => {
+  try {
+    const result = restoreSettingsSnapshotById(String(req.params.id), req.user!.id, req.user!.username);
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal memulihkan checkpoint pengaturan.' });
+  }
+});
+
+coreRouter.delete('/settings/snapshots/:id', requireAuth, requirePermission('manage_backups'), (req: AuthenticatedRequest, res) => {
+  try {
+    deleteSettingsSnapshot(String(req.params.id), req.user!.id, req.user!.username);
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal menghapus checkpoint pengaturan.' });
   }
 });
 

@@ -400,12 +400,42 @@ export default function App() {
         setShowSelfPwModal(false);
       }
     };
+    const onAppearanceUpdated = async (ev: Event) => {
+      const detail = (ev as CustomEvent<AppearanceConfig | undefined>).detail;
+      const cfg =
+        detail && typeof detail === 'object'
+          ? detail
+          : await apiFetch<AppearanceConfig>('/api/branding').catch(() => null);
+      if (!cfg) return;
+      setAppearance({
+        ...DEFAULT_APPEARANCE_CONFIG,
+        ...cfg,
+        nav_visibility: {
+          ...DEFAULT_APPEARANCE_CONFIG.nav_visibility,
+          ...(cfg.nav_visibility || {}),
+        },
+        nav_labels: {
+          ...DEFAULT_APPEARANCE_CONFIG.nav_labels,
+          ...(cfg.nav_labels || {}),
+        },
+        feature_prefs: {
+          ...DEFAULT_APPEARANCE_CONFIG.feature_prefs,
+          ...(cfg.feature_prefs || {}),
+        },
+        dashboard_sections: {
+          ...DEFAULT_APPEARANCE_CONFIG.dashboard_sections,
+          ...(cfg.dashboard_sections || {}),
+        },
+      });
+    };
     window.addEventListener('perwira:refresh-alerts', onRefreshAlerts);
     window.addEventListener('perwira:session-expired', onSessionExpired);
+    window.addEventListener('perwira:appearance-updated', onAppearanceUpdated);
     window.addEventListener('keydown', onKeyDown);
     return () => {
       window.removeEventListener('perwira:refresh-alerts', onRefreshAlerts);
       window.removeEventListener('perwira:session-expired', onSessionExpired);
+      window.removeEventListener('perwira:appearance-updated', onAppearanceUpdated);
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [user]);
@@ -1360,6 +1390,8 @@ export default function App() {
           {(activeNav === 'ai' || activeNav === 'users' || activeNav === 'audit' || activeNav === 'qa') && (
             <AiAndAdminView
               initialSubTab={activeNav}
+              initialAuditSubTab={navContext.subTab as any}
+              navNonce={navContext.nonce}
               userPermissions={perms}
               userRole={user.role}
               currentUserId={user.id}
@@ -1372,6 +1404,8 @@ export default function App() {
             <AppearanceSettingsView
               appearance={appearance}
               onUpdated={(updated) => setAppearance(updated)}
+              canManageBackups={Boolean(user.role === 'SUPERADMIN' || perms.manage_backups)}
+              onOpenBackupCenter={() => navigateTo('audit', { subTab: 'backups' })}
             />
           )}
         </main>
