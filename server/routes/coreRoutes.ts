@@ -45,10 +45,12 @@ import {
   restoreSettingsSnapshotById,
   runAutoBackupNow,
   runOverdueSyncCycleIfDue,
+  sendBackupNowToTelegram,
   syncOverdueInvoices,
   updateAutomationSettings,
 } from '../services/automationAndSettingsBackup.ts';
 import { runMandatoryAccountingQaSuite } from '../services/qaRunner.ts';
+import { getDetectedTelegramChatsForBackup } from '../services/telegramBot.ts';
 
 export { syncOverdueInvoices };
 export const coreRouter = Router();
@@ -5476,6 +5478,26 @@ coreRouter.post('/automation/run-overdue-sync', requireAuth, requirePermission('
     res.json({ ok: true, updatedCount: result.updatedCount });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Gagal menjalankan sinkronisasi tagihan terlambat.' });
+  }
+});
+
+coreRouter.get('/automation/telegram-backup-chats', requireAuth, requirePermission('manage_backups'), (_req, res) => {
+  try {
+    res.json(getDetectedTelegramChatsForBackup());
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || 'Gagal membaca daftar chat Telegram terdeteksi.' });
+  }
+});
+
+coreRouter.post('/automation/send-telegram-backup', requireAuth, requirePermission('manage_backups'), async (req: AuthenticatedRequest, res) => {
+  try {
+    const result = await sendBackupNowToTelegram(req.user!.id, req.user!.username, {
+      chatId: req.body?.chatId,
+      topicId: req.body?.topicId,
+    });
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal mengirim backup database ke Telegram.' });
   }
 });
 

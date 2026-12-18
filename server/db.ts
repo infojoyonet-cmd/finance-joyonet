@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
+import zlib from 'zlib';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const BACKUP_DIR = path.join(DATA_DIR, 'backups');
@@ -1066,12 +1067,20 @@ export function pruneExpiredAutoBackups(
 
 export function restoreDatabaseFromBuffer(buffer: Buffer, userId: number | null = null) {
   ensureDataDirs();
-  if (!buffer || buffer.length < 100 || buffer.subarray(0, 16).toString('utf8') !== 'SQLite format 3\0') {
-    throw new Error('File bukan database SQLite yang valid.');
+  let dbBuffer = buffer;
+  if (dbBuffer && dbBuffer.length >= 2 && dbBuffer[0] === 0x1f && dbBuffer[1] === 0x8b) {
+    try {
+      dbBuffer = zlib.gunzipSync(dbBuffer, { maxOutputLength: 50 * 1024 * 1024 });
+    } catch {
+      throw new Error('File backup .gz rusak atau melebihi batas ukuran 50 MB.');
+    }
+  }
+  if (!dbBuffer || dbBuffer.length < 100 || dbBuffer.subarray(0, 16).toString('utf8') !== 'SQLite format 3\0') {
+    throw new Error('File bukan database SQLite (.db / .db.gz) yang valid.');
   }
 
   const tempPath = path.join(DATA_DIR, `restore-verify-${Date.now()}.db`);
-  fs.writeFileSync(tempPath, buffer);
+  fs.writeFileSync(tempPath, dbBuffer);
 
   try {
     const checkDb = new Database(tempPath, { readonly: true });

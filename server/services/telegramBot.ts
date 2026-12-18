@@ -224,6 +224,49 @@ export function allowTelegramChatId(chatId: string, actorId: number, actorUserna
   return current;
 }
 
+export function getDetectedTelegramChatsForBackup() {
+  const db = getDb();
+  const cfg = getTelegramConfig();
+  const rows = db
+    .prepare(
+      `SELECT chat_id,
+              MAX(topic_thread_id) AS topic_thread_id,
+              MAX(telegram_username) AS telegram_username,
+              MAX(CASE WHEN detail LIKE 'Grup: %' THEN substr(detail, 7) ELSE '' END) AS group_title,
+              MAX(action_taken) AS last_action,
+              MAX(created_at) AS last_seen
+       FROM telegram_bot_logs
+       WHERE chat_id != ''
+       GROUP BY chat_id
+       ORDER BY MAX(id) DESC
+       LIMIT 15`,
+    )
+    .all() as Array<{
+    chat_id: string;
+    topic_thread_id: string;
+    telegram_username: string;
+    group_title: string;
+    last_action: string;
+    last_seen: string;
+  }>;
+
+  return {
+    enabled: cfg.enabled,
+    hasToken: cfg.hasToken,
+    pollingRunning: cfg.pollingRunning,
+    botUsername: cfg.botUsername,
+    allowedChatIds: cfg.allowedChatIds,
+    detectedChats: rows.map((r) => ({
+      chatId: String(r.chat_id),
+      isGroup: String(r.chat_id).startsWith('-'),
+      topicThreadId: String(r.topic_thread_id || ''),
+      username: String(r.telegram_username || ''),
+      groupTitle: String(r.group_title || ''),
+      lastSeen: String(r.last_seen || ''),
+    })),
+  };
+}
+
 function escapeHtml(str: string): string {
   return String(str || '')
     .replace(/&/g, '&amp;')
@@ -284,6 +327,118 @@ export async function testTelegramBotConnection(overrideToken?: string) {
     username: me?.username || '',
     firstName: me?.first_name || '',
   };
+}
+
+export async function sendTelegramBackupDocument(params: {
+  filename: string;
+  gzBuffer: Buffer;
+  caption: string;
+  chatIdOverride?: string;
+  threadIdOverride?: string;
+}) {
+  const { token } = getRawTelegramToken();
+  if (!token) {
+    throw new Error('Bot Token Telegram belum diisi. Atur terlebih dahulu di Integrasi → Bot Telegram.');
+  }
+
+  const configuredChat = String(
+    params.chatIdOverride !== undefined
+      ? params.chatIdOverride
+      : getSettingRow('telegram_backup_chat_id').plain,
+  ).trim();
+  const fallbackAllowed = parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain)[0] || '';
+  const targetChatId = configuredChat || fallbackAllowed;
+
+  if (!targetChatId) {
+    throw new Error(
+      'Chat ID tujuan backup Telegram belum tersedia. Isi Chat ID tujuan atau tambahkan minimal 1 Chat ID di pengaturan Bot Telegram.',
+    );
+  }
+  if (!/^-?\d+$/.test(targetChatId)) {
+    throw new Error('Format Chat ID tujuan backup Telegram tidak valid (harus berupa angka).');
+  }
+
+  const threadId = String(
+    params.threadIdOverride !== undefined
+      ? params.threadIdOverride
+      : getSettingRow('telegram_backup_topic_id').plain,
+  ).trim();
+  if (threadId && !/^\d+$/.test(threadId)) {
+    throw new Error('Topic Thread ID backup Telegram harus berupa angka positif.');
+  }
+
+  // Telegram Bot API standard upload limit is 50 MB
+  if (params.gzBuffer.length > 48 * 1024 * 1024) {
+    throw new Error('Ukuran file backup terkompresi melebihi batas upload Bot Telegram (48 MB).');
+  }
+
+  const form = new FormData();
+  form.append('chat_id', targetChatId);
+  if (threadId) {
+    form.append('message_thread_id', threadId);
+  }
+  form.append(
+    'document',
+    new Blob([new Uint8Array(params.gzBuffer)], { type: 'application/gzip' }),
+    params.filename,
+  );
+  form.append('caption', String(params.caption || '').slice(0, 1024));
+  form.append('parse_mode', 'HTML');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    const res = await fetch(`${TELEGRAM_API_BASE}/bot${encodeURIComponent(token)}/sendDocument`, {
+      method: 'POST',
+      body: form,
+      signal: controller.signal,
+    });
+    const json = (await res.json().catch(() => null)) as any;
+    if (!res.ok || !json?.ok) {
+      const msg = json?.description || `Telegram sendDocument error (${res.status})`;
+      logTelegramActivity({
+        chatId: targetChatId,
+        topicThreadId: threadId,
+        topicLabel: 'backup',
+        actionTaken: 'BACKUP_ERROR',
+        status: 'ERROR',
+        detail: msg,
+      });
+      throw new Error(msg);
+    }
+
+    logTelegramActivity({
+      chatId: targetChatId,
+      topicThreadId: threadId,
+      topicLabel: 'backup',
+      actionTaken: 'BACKUP_SENT',
+      status: 'OK',
+      detail: `${params.filename} (${Math.max(1, Math.round(params.gzBuffer.length / 1024))} KB)`,
+    });
+
+    return {
+      chatId: targetChatId,
+      threadId,
+      messageId: Number(json?.result?.message_id || 0),
+      compressedBytes: params.gzBuffer.length,
+    };
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      const msg = 'Waktu upload backup ke Telegram habis (timeout 45 detik).';
+      logTelegramActivity({
+        chatId: targetChatId,
+        topicThreadId: threadId,
+        topicLabel: 'backup',
+        actionTaken: 'BACKUP_ERROR',
+        status: 'ERROR',
+        detail: msg,
+      });
+      throw new Error(msg);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function logTelegramActivity(params: {
@@ -580,6 +735,7 @@ async function handleIncomingMessage(token: string, message: any) {
   const messageId = Number(message?.message_id || 0);
   const chatType = String(message?.chat?.type || 'private');
   const isGroup = chatType === 'group' || chatType === 'supergroup';
+  const chatTitle = String(message?.chat?.title || '').trim();
   const threadIdNum = Number(message?.message_thread_id || 0);
   const threadId = threadIdNum > 0 ? String(threadIdNum) : '';
   const threadProps = threadIdNum > 0 && (message?.is_topic_message || threadIdNum > 1) ? { message_thread_id: threadIdNum } : {};
@@ -599,6 +755,25 @@ async function handleIncomingMessage(token: string, message: any) {
     return;
   }
 
+  if (
+    isGroup &&
+    (message?.group_chat_created ||
+      message?.supergroup_chat_created ||
+      (Array.isArray(message?.new_chat_members) && message.new_chat_members.length > 0))
+  ) {
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: detectedTopicName || 'group',
+      userId: fromId,
+      username,
+      messageText: rawText || '[Bot ditambahkan ke grup]',
+      actionTaken: 'GROUP_DETECTED',
+      status: 'OK',
+      detail: chatTitle ? `Grup: ${chatTitle}` : 'Grup Telegram terdeteksi',
+    });
+  }
+
   const allowed = new Set(parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain));
   const isAuthorized = allowed.has(chatId) || allowed.has(fromId);
 
@@ -612,7 +787,9 @@ async function handleIncomingMessage(token: string, message: any) {
       messageText: rawText || (photos.length > 0 ? '[Foto Nota/Transfer]' : ''),
       actionTaken: 'UNAUTHORIZED',
       status: 'BLOCKED',
-      detail: 'Chat/User ID belum masuk daftar izin (telegram_allowed_chat_ids).',
+      detail: chatTitle
+        ? `Grup: ${chatTitle}`
+        : 'Chat/User ID belum masuk daftar izin (telegram_allowed_chat_ids).',
     });
 
     if (chatType === 'private' || rawText.startsWith('/')) {
@@ -804,12 +981,24 @@ async function handleIncomingMessage(token: string, message: any) {
       text: [
         `Chat ID: <code>${escapeHtml(chatId)}</code>`,
         `User ID: <code>${escapeHtml(fromId)}</code>`,
+        chatTitle ? `Nama Grup: <b>${escapeHtml(chatTitle)}</b>` : '',
         threadId ? `Topic Thread ID: <code>${escapeHtml(threadId)}</code>` : 'Topic Thread ID: <i>(bukan topic forum)</i>',
         currentTopicRole ? `Fungsi Topic: <b>${escapeHtml(currentTopicRole)}</b>` : '',
       ]
         .filter(Boolean)
         .join('\n'),
       parse_mode: 'HTML',
+    });
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: currentTopicRole || (isGroup ? 'group' : 'private'),
+      userId: fromId,
+      username,
+      messageText: rawText,
+      actionTaken: 'COMMAND_MYID',
+      status: 'OK',
+      detail: chatTitle ? `Grup: ${chatTitle}` : '',
     });
     return;
   }

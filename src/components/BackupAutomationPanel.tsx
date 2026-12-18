@@ -8,12 +8,12 @@ import {
   DatabaseBackup,
   Download,
   FileJson,
-  HardDriveUpload,
   History,
   Play,
   RefreshCw,
   RotateCcw,
   Save,
+  Send,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
@@ -77,6 +77,13 @@ export interface AutomationOverview {
     lastPollSuccessAt: string;
     lastPollError: string;
   };
+  telegramBackup?: {
+    enabled: boolean;
+    chatId: string;
+    topicId: string;
+    lastSentAt: string;
+    lastError: string;
+  };
   aiAssistant: {
     enabled: boolean;
     provider: string;
@@ -96,6 +103,24 @@ interface SettingsSnapshotItem {
   created_by: string;
   app_name?: string;
   company_name?: string;
+}
+
+interface DetectedTelegramChatItem {
+  chatId: string;
+  isGroup: boolean;
+  topicThreadId: string;
+  username: string;
+  groupTitle: string;
+  lastSeen: string;
+}
+
+interface DetectedTelegramChatsState {
+  enabled: boolean;
+  hasToken: boolean;
+  pollingRunning: boolean;
+  botUsername: string;
+  allowedChatIds: string[];
+  detectedChats: DetectedTelegramChatItem[];
 }
 
 interface BackupAutomationPanelProps {
@@ -159,6 +184,7 @@ export default function BackupAutomationPanel({
   const [pruning, setPruning] = useState(false);
   const [runningAutoNow, setRunningAutoNow] = useState(false);
   const [runningOverdue, setRunningOverdue] = useState(false);
+  const [sendingTelegramBackup, setSendingTelegramBackup] = useState(false);
 
   const [autoForm, setAutoForm] = useState({
     autoBackupEnabled: true,
@@ -170,6 +196,9 @@ export default function BackupAutomationPanel({
     tripayPollingEnabled: false,
     tripayPollingMinutes: 10,
     telegramEnabled: false,
+    telegramBackupEnabled: false,
+    telegramBackupChatId: '',
+    telegramBackupTopicId: '',
     aiEnabled: true,
     sessionTimeoutMinutes: 30,
   });
@@ -194,12 +223,22 @@ export default function BackupAutomationPanel({
     item: SettingsSnapshotItem;
   } | null>(null);
 
-  // VPS Google Drive guide interactive controls
-  const [guideRetentionDays, setGuideRetentionDays] = useState<7 | 14 | 30>(14);
-  const [guideSchedule, setGuideSchedule] = useState<'daily' | '12h'>('daily');
-  const [guideVpsPath, setGuideVpsPath] = useState('/var/www/finance-joyonet');
-  const [guideDriveRemote, setGuideDriveRemote] = useState('gdrive:backup-joyonet');
+  // Telegram backup group detection
+  const [tgChats, setTgChats] = useState<DetectedTelegramChatsState | null>(null);
+  const [loadingTgChats, setLoadingTgChats] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const loadDetectedTelegramChats = async () => {
+    setLoadingTgChats(true);
+    try {
+      const res = await apiFetch<DetectedTelegramChatsState>('/api/automation/telegram-backup-chats');
+      setTgChats(res);
+    } catch {
+      // ignore background chat detection failure
+    } finally {
+      setLoadingTgChats(false);
+    }
+  };
 
   const loadAutomationAndSnapshots = async () => {
     setLoadingAuto(true);
@@ -207,12 +246,14 @@ export default function BackupAutomationPanel({
       const requests: Promise<any>[] = [
         apiFetch<AutomationOverview>('/api/automation/settings'),
         apiFetch<SettingsSnapshotItem[]>('/api/settings/snapshots'),
+        apiFetch<DetectedTelegramChatsState>('/api/automation/telegram-backup-chats').catch(() => null),
       ];
       if (externalBackups === undefined) {
         requests.push(apiFetch<any[]>('/api/backups'));
       }
-      const [ov, snaps, dbList] = await Promise.all(requests);
+      const [ov, snaps, detectedTg, dbList] = await Promise.all(requests);
       setOverview(ov);
+      if (detectedTg) setTgChats(detectedTg);
       setAutoForm({
         autoBackupEnabled: Boolean(ov.autoBackup.enabled),
         autoBackupIntervalHours: Number(ov.autoBackup.intervalHours || 24),
@@ -223,6 +264,9 @@ export default function BackupAutomationPanel({
         tripayPollingEnabled: Boolean(ov.tripayPolling.enabled),
         tripayPollingMinutes: Number(ov.tripayPolling.intervalMinutes || 10),
         telegramEnabled: Boolean(ov.telegramBot.enabled),
+        telegramBackupEnabled: Boolean(ov.telegramBackup?.enabled),
+        telegramBackupChatId: String(ov.telegramBackup?.chatId || ''),
+        telegramBackupTopicId: String(ov.telegramBackup?.topicId || ''),
         aiEnabled: Boolean(ov.aiAssistant.enabled),
         sessionTimeoutMinutes: Number(ov.sessionTimeoutMinutes ?? 30),
       });
@@ -272,10 +316,7 @@ export default function BackupAutomationPanel({
     return Math.max(1, Math.round(Number(first.size_bytes || 0) / 1024));
   }, [backups, overview]);
 
-  const estimatedDailyDriveKb = Math.max(50, Math.round(latestBackupSizeKb * 0.35));
-  const estimatedRetentionDriveMb = (
-    ((estimatedDailyDriveKb * (guideSchedule === '12h' ? 2 : 1) * guideRetentionDays) / 1024)
-  ).toFixed(1);
+  const estimatedCompressedBackupKb = Math.max(15, Math.round(latestBackupSizeKb * 0.12));
 
   const handleCreateDbBackup = async () => {
     try {
@@ -291,15 +332,17 @@ export default function BackupAutomationPanel({
   const handleRunAutoBackupNow = async () => {
     setRunningAutoNow(true);
     try {
-      const res = await apiFetch<{ ok: boolean; backupFilename?: string; prunedCount: number }>(
-        '/api/backups/run-auto-now',
-        { method: 'POST' },
-      );
+      const res = await apiFetch<{
+        ok: boolean;
+        backupFilename?: string;
+        prunedCount: number;
+        telegramQueued?: boolean;
+      }>('/api/backups/run-auto-now', { method: 'POST' });
       notify({
         type: 'ok',
         text: `Siklus Auto-Backup All Database dijalankan (${res.backupFilename || '-'})${
-          res.prunedCount > 0 ? ` dan ${res.prunedCount} snapshot AUTO kadaluarsa dihapus` : ''
-        }.`,
+          res.prunedCount > 0 ? `, ${res.prunedCount} snapshot AUTO kadaluarsa dihapus` : ''
+        }${res.telegramQueued ? ', dan salinan .db.gz sedang dikirim ke Telegram' : ''}.`,
       });
       await refreshBackups();
       loadAutomationAndSnapshots();
@@ -307,6 +350,36 @@ export default function BackupAutomationPanel({
       notify({ type: 'err', text: err.message });
     } finally {
       setRunningAutoNow(false);
+    }
+  };
+
+  const handleSendTelegramBackupNow = async () => {
+    setSendingTelegramBackup(true);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        filename: string;
+        compressedBytes: number;
+        chatId: string;
+      }>('/api/automation/send-telegram-backup', {
+        method: 'POST',
+        body: JSON.stringify({
+          chatId: autoForm.telegramBackupChatId,
+          topicId: autoForm.telegramBackupTopicId,
+        }),
+      });
+      const kb = Math.max(1, Math.round(Number(res.compressedBytes || 0) / 1024));
+      notify({
+        type: 'ok',
+        text: `Backup ${res.filename} (${kb.toLocaleString('id-ID')} KB) berhasil dikirim ke Telegram (Chat ID ${res.chatId}).`,
+      });
+      await refreshBackups();
+      loadAutomationAndSnapshots();
+    } catch (err: any) {
+      notify({ type: 'err', text: err.message || 'Gagal mengirim backup ke Telegram.' });
+      loadAutomationAndSnapshots();
+    } finally {
+      setSendingTelegramBackup(false);
     }
   };
 
@@ -626,40 +699,6 @@ export default function BackupAutomationPanel({
     }
   };
 
-  const cleanVpsPath = guideVpsPath.trim().replace(/\/+$/, '') || '/var/www/finance-joyonet';
-  const cleanRemote = guideDriveRemote.trim() || 'gdrive:backup-joyonet';
-
-  const rcloneInstallCmd = `sudo apt update && sudo apt install -y rclone sqlite3\nrclone config`;
-  const rcloneScriptContent = `cat << 'EOF' | sudo tee /usr/local/bin/backup-joyonet-gdrive.sh > /dev/null
-#!/bin/bash
-set -e
-APP_DIR="${cleanVpsPath}"
-DB_FILE="$APP_DIR/data/perwira_finance.db"
-TMP_DIR="/tmp/joyonet-gdrive-sync"
-STAMP=$(date +"%Y-%m-%d_%H-%M")
-OUT_FILE="$TMP_DIR/joyonet-$STAMP.db"
-
-mkdir -p "$TMP_DIR"
-
-# 1. Snapshot aman saat aplikasi tetap berjalan (tanpa korupsi WAL)
-sqlite3 "$DB_FILE" ".backup '$OUT_FILE'"
-gzip -f "$OUT_FILE"
-
-# 2. Upload ke Google Drive
-rclone copy "$OUT_FILE.gz" "${cleanRemote}" --log-level ERROR
-
-# 3. Hapus file sementara di VPS & hapus backup Google Drive > ${guideRetentionDays} hari
-rm -f "$OUT_FILE.gz"
-rclone delete "${cleanRemote}" --min-age ${guideRetentionDays}d --rmdirs
-EOF
-sudo chmod +x /usr/local/bin/backup-joyonet-gdrive.sh
-sudo /usr/local/bin/backup-joyonet-gdrive.sh`;
-
-  const cronLine =
-    guideSchedule === 'daily'
-      ? `0 2 * * * /usr/local/bin/backup-joyonet-gdrive.sh >> /var/log/joyonet-backup.log 2>&1`
-      : `0 */12 * * * /usr/local/bin/backup-joyonet-gdrive.sh >> /var/log/joyonet-backup.log 2>&1`;
-
   const tbl = overview?.databaseSummary?.tables;
   const activeDbKb = Math.round((overview?.databaseSummary?.dbFileSizeBytes || 0) / 1024);
 
@@ -721,7 +760,7 @@ sudo /usr/local/bin/backup-joyonet-gdrive.sh`;
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            Panduan Auto-Backup VPS
+            Panduan Grup Backup Telegram
           </button>
         </div>
 
@@ -927,6 +966,159 @@ sudo /usr/local/bin/backup-joyonet-gdrive.sh`;
               </div>
             </div>
 
+            {/* Sub-bagian Backup Otomatis ke Grup / Chat Telegram */}
+            <div className="pt-4 border-t border-slate-100 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-900">
+                    Backup Otomatis ke Grup / Chat Telegram (.db.gz)
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Kirim salinan database terkompresi langsung ke grup atau chat Telegram Anda setiap kali Auto-Backup berjalan.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-900 cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={autoForm.telegramBackupEnabled}
+                    onChange={(e) => setAutoForm((p) => ({ ...p, telegramBackupEnabled: e.target.checked }))}
+                  />
+                  Kirim Otomatis ke Telegram Tiap Auto-Backup
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Chat ID Grup / Tujuan Backup
+                  </label>
+                  <input
+                    type="text"
+                    value={autoForm.telegramBackupChatId}
+                    onChange={(e) => setAutoForm((p) => ({ ...p, telegramBackupChatId: e.target.value }))}
+                    placeholder="Contoh: -1001234567890 (kosong = Chat ID bot utama)"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Topic Thread ID Grup (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={autoForm.telegramBackupTopicId}
+                    onChange={(e) => setAutoForm((p) => ({ ...p, telegramBackupTopicId: e.target.value }))}
+                    placeholder="Kosongkan jika grup biasa tanpa Topic"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg bg-white"
+                  />
+                </div>
+                <div className="flex justify-start sm:justify-end">
+                  <button
+                    type="button"
+                    disabled={sendingTelegramBackup}
+                    onClick={handleSendTelegramBackupNow}
+                    className="px-3.5 py-2 text-xs font-medium border border-slate-200 bg-slate-50 text-slate-800 rounded-lg hover:bg-slate-100 flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {sendingTelegramBackup ? 'Mengirim ke Telegram...' : 'Kirim Backup ke Telegram Sekarang'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Pemilih Chat / Grup Telegram Terdeteksi */}
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-slate-700">
+                    Deteksi Grup / Chat ID Telegram (ketik <span className="font-mono">/myid</span> di grup backup lalu klik Cek)
+                  </span>
+                  <button
+                    type="button"
+                    disabled={loadingTgChats}
+                    onClick={loadDetectedTelegramChats}
+                    className="px-2.5 py-1 text-[11px] font-medium border border-slate-200 bg-white text-slate-700 rounded-md hover:bg-slate-100 inline-flex items-center gap-1 whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${loadingTgChats ? 'animate-spin' : ''}`} />
+                    {loadingTgChats ? 'Memeriksa...' : 'Cek Grup Terbaru'}
+                  </button>
+                </div>
+
+                {tgChats?.detectedChats && tgChats.detectedChats.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {tgChats.detectedChats.map((c) => {
+                      const active = autoForm.telegramBackupChatId.trim() === c.chatId;
+                      return (
+                        <button
+                          key={c.chatId}
+                          type="button"
+                          onClick={() =>
+                            setAutoForm((p) => ({
+                              ...p,
+                              telegramBackupChatId: c.chatId,
+                              telegramBackupTopicId: c.topicThreadId || '',
+                            }))
+                          }
+                          className={`px-2.5 py-1 text-[11px] rounded-md border transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-slate-900 text-white border-slate-900'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span className="font-medium">
+                            {c.groupTitle
+                              ? c.groupTitle
+                              : c.isGroup
+                                ? 'Grup Telegram'
+                                : c.username
+                                  ? `@${c.username}`
+                                  : 'Chat Pribadi'}
+                          </span>
+                          <span className="font-mono opacity-80">{c.chatId}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-slate-500">
+                    Belum ada grup baru terdeteksi. Buka grup backup Telegram Anda, ketik <span className="font-mono">/myid</span>, lalu klik <strong>Cek Grup Terbaru</strong>.
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 tabular-nums">
+                <span>
+                  Bot Telegram:{' '}
+                  <strong className="text-slate-700">
+                    {overview?.telegramBot.hasToken
+                      ? overview.telegramBot.botUsername
+                        ? `@${overview.telegramBot.botUsername}`
+                        : 'Token tersedia'
+                      : 'Belum diisi (atur di Integrasi → Bot Telegram)'}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Perkiraan file kirim: <strong className="text-slate-700">~{estimatedCompressedBackupKb} KB</strong> (.db.gz)
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  Terakhir terkirim:{' '}
+                  <strong className="text-slate-700">
+                    {overview?.telegramBackup?.lastSentAt
+                      ? formatDateTimeID(overview.telegramBackup.lastSentAt)
+                      : 'Belum pernah'}
+                  </strong>
+                </span>
+                {overview?.telegramBackup?.lastError && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-rose-700 font-medium">
+                      Error terakhir: {overview.telegramBackup.lastError}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
               <span className="text-[11px] text-slate-500">
                 Snapshot MANUAL tidak pernah dihapus otomatis oleh aturan retensi.
@@ -979,8 +1171,8 @@ sudo /usr/local/bin/backup-joyonet-gdrive.sh`;
                 </button>
                 <label className="px-3.5 py-2 text-xs font-medium border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0">
                   <Upload className="w-3.5 h-3.5" />
-                  Upload &amp; Restore .db
-                  <input type="file" accept=".db,.sqlite,.sqlite3" onChange={handleUploadBackupForRestore} className="hidden" />
+                  Upload &amp; Restore .db / .gz
+                  <input type="file" accept=".db,.sqlite,.sqlite3,.gz" onChange={handleUploadBackupForRestore} className="hidden" />
                 </label>
                 <button
                   type="button"
@@ -1396,141 +1588,94 @@ sudo /usr/local/bin/backup-joyonet-gdrive.sh`;
         </div>
       )}
 
-      {/* ==================== TAB 4: PANDUAN BACKUP OTOMATIS VPS -> GOOGLE DRIVE ==================== */}
+      {/* ==================== TAB 4: PANDUAN GRUP BOT BACKUP TELEGRAM ==================== */}
       {sectionTab === 'guide' && (
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-5">
           <div className="border-b border-slate-100 pb-4 flex flex-wrap items-start justify-between gap-4">
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
-                Panduan Backup Otomatis VPS ke Google Drive (dengan Auto-Hapus File Lama)
+                Panduan Setup Grup Bot Backup Telegram &amp; Auto-Hapus 7 Hari
               </h3>
               <p className="text-xs text-slate-500 mt-1 max-w-3xl">
-                Backup otomatis bawaan aplikasi menyimpan file di dalam VPS. Agar tetap aman jika server VPS bermasalah atau terhapus, pasang sinkronisasi otomatis ke Google Drive menggunakan <span className="font-mono">rclone</span> dan <span className="font-mono">cron</span>.
+                Backup lokal tersimpan di VPS sesuai batas retensi, sedangkan salinan terkompresi (<span className="font-mono">.db.gz</span>) dikirim otomatis ke grup Telegram khusus backup yang Anda buat.
               </p>
             </div>
             <div className="bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs">
-              <div className="text-slate-500">Perkiraan Ukuran Backup Terkompresi</div>
+              <div className="text-slate-500">Perkiraan Ukuran &amp; Jadwal Kirim</div>
               <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
-                ~{estimatedDailyDriveKb} KB/file · ~{estimatedRetentionDriveMb} MB ({guideRetentionDays} hari)
+                ~{estimatedCompressedBackupKb} KB/file · Setiap {autoForm.autoBackupIntervalHours} jam
               </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Auto-Hapus di Google Drive Setelah</label>
-              <select
-                value={guideRetentionDays}
-                onChange={(e) => setGuideRetentionDays(Number(e.target.value) as 7 | 14 | 30)}
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium"
-              >
-                <option value={7}>7 Hari</option>
-                <option value={14}>14 Hari (Direkomendasikan)</option>
-                <option value={30}>30 Hari</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Jadwal Backup ke Drive</label>
-              <select
-                value={guideSchedule}
-                onChange={(e) => setGuideSchedule(e.target.value as 'daily' | '12h')}
-                className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium"
-              >
-                <option value="daily">1x Sehari (Jam 02:00)</option>
-                <option value="12h">2x Sehari (Tiap 12 Jam)</option>
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Folder Aplikasi di VPS</label>
-              <input
-                type="text"
-                value={guideVpsPath}
-                onChange={(e) => setGuideVpsPath(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-lg bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Nama Remote &amp; Folder Google Drive</label>
-              <input
-                type="text"
-                value={guideDriveRemote}
-                onChange={(e) => setGuideDriveRemote(e.target.value)}
-                className="w-full px-2.5 py-1.5 text-xs font-mono border border-slate-200 rounded-lg bg-white"
-              />
             </div>
           </div>
 
           <div className="space-y-4">
             <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-semibold text-slate-900">
-                  Langkah 1 · Pasang rclone &amp; Hubungkan Akun Google Drive
+                  Langkah 1 · Ambil Chat ID Grup Backup Anda
                 </h4>
                 <button
                   type="button"
-                  onClick={() => copyCommand('step1', rcloneInstallCmd)}
-                  className="px-2.5 py-1 text-xs border border-slate-200 rounded-md hover:bg-slate-50 inline-flex items-center gap-1"
+                  onClick={() => copyCommand('cmd_myid', '/myid')}
+                  className="px-2.5 py-1 text-xs border border-slate-200 rounded-md hover:bg-slate-50 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                 >
-                  {copiedId === 'step1' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                  {copiedId === 'step1' ? 'Disalin' : 'Salin Perintah'}
+                  {copiedId === 'cmd_myid' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                  {copiedId === 'cmd_myid' ? 'Disalin' : 'Salin /myid'}
                 </button>
               </div>
-              <p className="text-xs text-slate-600">
-                Jalankan di terminal SSH VPS. Saat menjalankan <span className="font-mono">rclone config</span>, pilih <span className="font-mono">n</span> (New remote), beri nama <span className="font-mono">gdrive</span>, lalu pilih jenis penyimpanan <strong>Google Drive</strong> dan ikuti login akun Google Anda.
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Buka grup Telegram yang sudah berisi bot Joyonet Anda, lalu kirim perintah <span className="font-mono font-semibold">/myid</span>. Bot akan membalas <strong>Chat ID</strong> grup (diawali tanda minus, misalnya <span className="font-mono">-1001234567890</span>). Setelah itu kembali ke tab <strong>Backup &amp; Otomatisasi All Database</strong>, klik <strong>Cek Grup Terbaru</strong> atau tempel Chat ID tersebut pada kolom <strong>Chat ID Grup / Tujuan Backup</strong>.
               </p>
-              <pre className="bg-slate-900 text-slate-100 rounded-lg p-3 text-[11px] font-mono overflow-x-auto">
-                {rcloneInstallCmd}
-              </pre>
+              <div className="text-[11px] text-slate-500">
+                Tips: Jika ingin grup ini khusus menerima backup tanpa memproses catatan transaksi AI, cukup jangan masukkan Chat ID grup backup ke daftar Topic transaksi utama.
+              </div>
             </div>
 
             <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h4 className="text-xs font-semibold text-slate-900">
-                  Langkah 2 · Buat Script Backup + Auto-Hapus File Lebih Dari {guideRetentionDays} Hari
-                </h4>
-                <button
-                  type="button"
-                  onClick={() => copyCommand('step2', rcloneScriptContent)}
-                  className="px-2.5 py-1 text-xs border border-slate-200 rounded-md hover:bg-slate-50 inline-flex items-center gap-1"
-                >
-                  {copiedId === 'step2' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                  {copiedId === 'step2' ? 'Disalin' : 'Salin Script'}
-                </button>
-              </div>
-              <p className="text-xs text-slate-600">
-                Script ini membuat salinan All Database SQLite yang aman (<span className="font-mono">.backup</span>) tanpa mematikan aplikasi, mengompres dengan gzip, mengunggah ke Google Drive, lalu otomatis menghapus file di Google Drive yang usianya melebihi <strong>{guideRetentionDays} hari</strong>.
+              <h4 className="text-xs font-semibold text-slate-900">
+                Langkah 2 · Aktifkan Hapus Otomatis 7 Hari di Grup Telegram
+              </h4>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Aturan resmi Telegram Bot API hanya mengizinkan bot menghapus pesan di bawah 48 jam. Agar file backup lama di grup otomatis bersih setiap <strong>7 hari</strong>, aktifkan langsung fitur bawaan Telegram pada grup backup tersebut:
               </p>
-              <pre className="bg-slate-900 text-slate-100 rounded-lg p-3 text-[11px] font-mono overflow-x-auto">
-                {rcloneScriptContent}
-              </pre>
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs text-slate-700 space-y-1">
+                <div>1. Buka grup Telegram backup Anda.</div>
+                <div>2. Ketuk nama grup di bagian atas → pilih ikon <strong>Edit / Titik Tiga (⋮)</strong>.</div>
+                <div>3. Pilih <strong>Hapus Otomatis (Auto-Delete Messages)</strong> → pilih <strong>1 minggu (7 hari)</strong>.</div>
+              </div>
+              <p className="text-[11px] text-slate-500">
+                Memisahkan grup backup dari grup transaksi memastikan riwayat pencatatan transaksi Anda tetap aman dan tidak ikut terhapus otomatis.
+              </p>
             </div>
 
             <div className="border border-slate-200 rounded-xl p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-xs font-semibold text-slate-900">
-                  Langkah 3 · Jadwalkan Otomatis di Crontab VPS
+                  Langkah 3 · Uji Kirim Backup &amp; Cara Memulihkan (.db.gz)
                 </h4>
                 <button
                   type="button"
-                  onClick={() => copyCommand('step3', `(crontab -l 2>/dev/null; echo "${cronLine}") | crontab -`)}
-                  className="px-2.5 py-1 text-xs border border-slate-200 rounded-md hover:bg-slate-50 inline-flex items-center gap-1"
+                  onClick={() => setSectionTab('db')}
+                  className="px-2.5 py-1 text-xs font-medium border border-slate-200 bg-slate-50 text-slate-800 rounded-md hover:bg-slate-100 whitespace-nowrap shrink-0"
                 >
-                  {copiedId === 'step3' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                  {copiedId === 'step3' ? 'Disalin' : 'Salin Perintah Cron'}
+                  Buka Pengaturan Backup Telegram
                 </button>
               </div>
-              <p className="text-xs text-slate-600">
-                Jalankan perintah berikut sekali saja di VPS agar script berjalan otomatis sesuai jadwal yang dipilih:
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Centang <strong>Kirim Otomatis ke Telegram Tiap Auto-Backup</strong>, klik <strong>Simpan Pengaturan Backup</strong>, lalu tekan <strong>Kirim Backup ke Telegram Sekarang</strong> untuk memastikan file <span className="font-mono">.db.gz</span> langsung masuk ke grup Anda.
               </p>
-              <pre className="bg-slate-900 text-slate-100 rounded-lg p-3 text-[11px] font-mono overflow-x-auto">
-                {`(crontab -l 2>/dev/null; echo "${cronLine}") | crontab -`}
-              </pre>
-              <div className="text-[11px] text-slate-500 flex items-center gap-1.5">
-                <HardDriveUpload className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                <span>
-                  Untuk memulihkan data dari Google Drive suatu hari nanti: unduh file <span className="font-mono">.db.gz</span>, ekstrak menjadi <span className="font-mono">.db</span>, lalu unggah di tab <strong>Backup &amp; Otomatisasi All Database → Upload &amp; Restore .db</strong>.
-                </span>
-              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Jika suatu saat perlu memulihkan data: unduh file <span className="font-mono">.db.gz</span> dari grup Telegram, lalu unggah langsung lewat tombol <strong>Upload &amp; Restore .db / .gz</strong> di Tab 1 (tidak perlu ekstrak manual).
+              </p>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl p-4 space-y-1.5 bg-slate-50/70">
+              <h4 className="text-xs font-semibold text-slate-900">
+                Catatan Keamanan GitHub (Source Code Saja)
+              </h4>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Gunakan GitHub hanya untuk menyinkronkan kode aplikasi (<span className="font-mono">git push / pull</span>). Jangan pernah mengunggah file <span className="font-mono">.db</span>, folder <span className="font-mono">data/</span>, atau <span className="font-mono">.env</span> ke GitHub agar data keuangan dan token bot tetap aman.
+              </p>
             </div>
           </div>
         </div>

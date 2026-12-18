@@ -1,9 +1,11 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { promisify } from 'util';
+import zlib from 'zlib';
 import type Database from 'better-sqlite3';
 import { logAudit } from '../auth.ts';
-import { createDatabaseBackup, getDb, pruneExpiredAutoBackups } from '../db.ts';
+import { createDatabaseBackup, getBackupFilePath, getDb, pruneExpiredAutoBackups } from '../db.ts';
 import { getJakartaTodayYmd } from './accounting.ts';
 import { getAiConfig, saveAiConfig } from './ai.ts';
 import {
@@ -11,8 +13,15 @@ import {
   sanitizeAppearanceConfig,
   type AppearanceConfigServer,
 } from './appearanceConfig.ts';
-import { getTelegramConfig, restartTelegramBotPolling, saveTelegramConfig } from './telegramBot.ts';
+import {
+  getTelegramConfig,
+  restartTelegramBotPolling,
+  saveTelegramConfig,
+  sendTelegramBackupDocument,
+} from './telegramBot.ts';
 import { getTripayConfig, rescheduleTripayPolling, saveTripayConfig } from './tripay.ts';
+
+const gzipAsync = promisify(zlib.gzip);
 
 let automationTimer: ReturnType<typeof setInterval> | null = null;
 let automationBootTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -47,6 +56,14 @@ export interface AutomationOverdueConfig {
   lastUpdatedCount: number;
 }
 
+export interface TelegramBackupConfig {
+  enabled: boolean;
+  chatId: string;
+  topicId: string;
+  lastSentAt: string;
+  lastError: string;
+}
+
 export interface SettingsBackupBundle {
   format: typeof SETTINGS_BACKUP_FORMAT;
   exported_at: string;
@@ -76,6 +93,9 @@ export interface SettingsBackupBundle {
       telegram_income_topic_id: string;
       telegram_expense_topic_id: string;
       telegram_topic_strict: boolean;
+      telegram_backup_enabled?: boolean;
+      telegram_backup_chat_id?: string;
+      telegram_backup_topic_id?: string;
     };
     accounting_opening_cutoff_date: string;
   };
@@ -177,10 +197,121 @@ export function readOverdueSyncConfig(db: Database.Database = getDb()): Automati
   };
 }
 
+export function readTelegramBackupConfig(db: Database.Database = getDb()): TelegramBackupConfig {
+  return {
+    enabled: getPlainSetting(db, 'telegram_backup_enabled') === 'true',
+    chatId: getPlainSetting(db, 'telegram_backup_chat_id'),
+    topicId: getPlainSetting(db, 'telegram_backup_topic_id'),
+    lastSentAt: getPlainSetting(db, 'telegram_backup_last_sent_at'),
+    lastError: getPlainSetting(db, 'telegram_backup_last_error'),
+  };
+}
+
+function escapeHtmlBasic(str: string): string {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+export async function compressAndSendBackupToTelegram(params: {
+  filename: string;
+  sizeBytes: number;
+  backupType: 'AUTO' | 'MANUAL';
+  chatIdOverride?: string;
+  threadIdOverride?: string;
+}) {
+  const db = getDb();
+  const filePath = getBackupFilePath(params.filename);
+  if (!filePath) {
+    const errMsg = `File snapshot ${params.filename} tidak ditemukan di server.`;
+    upsertPlainSetting(db, 'telegram_backup_last_error', errMsg, null);
+    throw new Error(errMsg);
+  }
+
+  try {
+    const rawBuf = await fs.promises.readFile(filePath);
+    const gzBuffer = (await gzipAsync(rawBuf, { level: 9 })) as Buffer;
+    const gzFilename = `${params.filename}.gz`;
+    const rawKb = Math.max(1, Math.round(params.sizeBytes / 1024));
+    const gzKb = Math.max(1, Math.round(gzBuffer.length / 1024));
+    const wibTime = new Intl.DateTimeFormat('id-ID', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(new Date());
+
+    const caption = [
+      `<b>Backup All Database Joyonet Ledger</b>`,
+      `• Tipe: <b>${params.backupType === 'AUTO' ? 'Otomatis Terjadwal' : 'Manual'}</b>`,
+      `• File: <code>${escapeHtmlBasic(gzFilename)}</code>`,
+      `• Ukuran: <b>${gzKb.toLocaleString('id-ID')} KB</b> (asli ${rawKb.toLocaleString('id-ID')} KB)`,
+      `• Waktu: ${escapeHtmlBasic(wibTime)} WIB`,
+    ].join('\n');
+
+    const sent = await sendTelegramBackupDocument({
+      filename: gzFilename,
+      gzBuffer,
+      caption,
+      chatIdOverride: params.chatIdOverride,
+      threadIdOverride: params.threadIdOverride,
+    });
+
+    const sentAt = new Date().toISOString();
+    upsertPlainSetting(db, 'telegram_backup_last_sent_at', sentAt, null);
+    upsertPlainSetting(db, 'telegram_backup_last_error', '', null);
+
+    return {
+      filename: gzFilename,
+      rawBytes: params.sizeBytes,
+      compressedBytes: sent.compressedBytes,
+      chatId: sent.chatId,
+      topicId: sent.threadId,
+      lastSentAt: sentAt,
+    };
+  } catch (err: any) {
+    const msg = String(err?.message || 'Gagal mengirim backup ke Telegram').slice(0, 500);
+    upsertPlainSetting(db, 'telegram_backup_last_error', msg, null);
+    throw err;
+  }
+}
+
+export async function sendBackupNowToTelegram(
+  actorId: number,
+  actorUsername: string,
+  overrides?: { chatId?: string; topicId?: string },
+) {
+  const db = getDb();
+  const created = createDatabaseBackup('MANUAL', actorId);
+  const result = await compressAndSendBackupToTelegram({
+    filename: created.filename,
+    sizeBytes: created.size_bytes,
+    backupType: 'MANUAL',
+    chatIdOverride: overrides?.chatId !== undefined ? String(overrides.chatId).trim() : undefined,
+    threadIdOverride: overrides?.topicId !== undefined ? String(overrides.topicId).trim() : undefined,
+  });
+
+  logAudit(db, {
+    userId: actorId,
+    username: actorUsername,
+    action: 'SEND_TELEGRAM_BACKUP',
+    entityType: 'backups',
+    entityId: created.filename,
+    summary: `Mengirim backup terkompresi ${result.filename} (${Math.max(1, Math.round(result.compressedBytes / 1024))} KB) ke Telegram chat ${result.chatId}`,
+  });
+
+  return { ok: true, ...result };
+}
+
 export function runAutoBackupCycleIfDue(force = false): {
   ran: boolean;
   backupFilename?: string;
   prunedCount: number;
+  telegramQueued?: boolean;
 } {
   const db = getDb();
   const cfg = readBackupAutomationConfig(db);
@@ -197,10 +328,23 @@ export function runAutoBackupCycleIfDue(force = false): {
   const created = createDatabaseBackup('AUTO', null);
   upsertPlainSetting(db, 'auto_backup_last_run_at', new Date().toISOString(), null);
   const pruned = pruneExpiredAutoBackups(cfg.retentionDays, cfg.keepMinCount);
+
+  const tgBackup = readTelegramBackupConfig(db);
+  if (tgBackup.enabled) {
+    void compressAndSendBackupToTelegram({
+      filename: created.filename,
+      sizeBytes: created.size_bytes,
+      backupType: 'AUTO',
+    }).catch((err) => {
+      console.error('Auto-backup Telegram upload failed:', err?.message || err);
+    });
+  }
+
   return {
     ran: true,
     backupFilename: created.filename,
     prunedCount: pruned.deletedCount,
+    telegramQueued: tgBackup.enabled,
   };
 }
 
@@ -372,6 +516,7 @@ export function getAutomationOverview() {
       lastPollSuccessAt: telegram.lastPollSuccessAt,
       lastPollError: telegram.lastPollError,
     },
+    telegramBackup: readTelegramBackupConfig(db),
     aiAssistant: {
       enabled: ai.enabled,
       provider: ai.provider,
@@ -395,6 +540,9 @@ export function updateAutomationSettings(
     tripayPollingEnabled?: boolean;
     tripayPollingMinutes?: number;
     telegramEnabled?: boolean;
+    telegramBackupEnabled?: boolean;
+    telegramBackupChatId?: string;
+    telegramBackupTopicId?: string;
     aiEnabled?: boolean;
     sessionTimeoutMinutes?: number;
     pruneNow?: boolean;
@@ -440,6 +588,18 @@ export function updateAutomationSettings(
       throw new Error('Timeout sesi otomatis harus antara 0 (nonaktif) hingga 1440 menit.');
     }
   }
+  if (input.telegramBackupChatId !== undefined) {
+    const cleanChat = String(input.telegramBackupChatId || '').trim();
+    if (cleanChat && !/^-?\d+$/.test(cleanChat)) {
+      throw new Error('Chat ID tujuan backup Telegram harus berupa angka (misal: 123456789 atau -1001234567890).');
+    }
+  }
+  if (input.telegramBackupTopicId !== undefined) {
+    const cleanTopic = String(input.telegramBackupTopicId || '').trim();
+    if (cleanTopic && !/^\d+$/.test(cleanTopic)) {
+      throw new Error('Topic Thread ID backup Telegram harus berupa angka positif.');
+    }
+  }
 
   db.transaction(() => {
     if (typeof input.autoBackupEnabled === 'boolean') {
@@ -464,6 +624,15 @@ export function updateAutomationSettings(
         String(Math.round(Number(input.autoOverdueSyncIntervalMinutes))),
         actorId,
       );
+    }
+    if (typeof input.telegramBackupEnabled === 'boolean') {
+      upsertPlainSetting(db, 'telegram_backup_enabled', input.telegramBackupEnabled ? 'true' : 'false', actorId);
+    }
+    if (input.telegramBackupChatId !== undefined) {
+      upsertPlainSetting(db, 'telegram_backup_chat_id', String(input.telegramBackupChatId || '').trim(), actorId);
+    }
+    if (input.telegramBackupTopicId !== undefined) {
+      upsertPlainSetting(db, 'telegram_backup_topic_id', String(input.telegramBackupTopicId || '').trim(), actorId);
     }
     if (input.sessionTimeoutMinutes !== undefined) {
       const currentAppearance = getAppearanceConfig(db);
@@ -529,6 +698,7 @@ export function buildSettingsBackupBundle(actorUsername = 'system'): SettingsBac
   const overdueCfg = readOverdueSyncConfig(db);
   const tripay = getTripayConfig();
   const telegram = getTelegramConfig();
+  const telegramBackup = readTelegramBackupConfig(db);
   const ai = getAiConfig();
   const cutoffDate = getPlainSetting(db, 'accounting_opening_cutoff_date');
 
@@ -562,6 +732,9 @@ export function buildSettingsBackupBundle(actorUsername = 'system'): SettingsBac
         telegram_income_topic_id: telegram.incomeTopicId,
         telegram_expense_topic_id: telegram.expenseTopicId,
         telegram_topic_strict: telegram.topicStrict,
+        telegram_backup_enabled: telegramBackup.enabled,
+        telegram_backup_chat_id: telegramBackup.chatId,
+        telegram_backup_topic_id: telegramBackup.topicId,
       },
       accounting_opening_cutoff_date: cutoffDate,
     },
@@ -812,6 +985,21 @@ export function restoreSettingsBackupBundle(
       }
       if (typeof autoSrc.telegram_topic_strict === 'boolean') {
         upsertPlainSetting(db, 'telegram_topic_strict', String(autoSrc.telegram_topic_strict), actorId);
+      }
+      if (typeof autoSrc.telegram_backup_enabled === 'boolean') {
+        upsertPlainSetting(db, 'telegram_backup_enabled', autoSrc.telegram_backup_enabled ? 'true' : 'false', actorId);
+      }
+      if (
+        typeof autoSrc.telegram_backup_chat_id === 'string' &&
+        (!autoSrc.telegram_backup_chat_id.trim() || /^-?\d+$/.test(autoSrc.telegram_backup_chat_id.trim()))
+      ) {
+        upsertPlainSetting(db, 'telegram_backup_chat_id', autoSrc.telegram_backup_chat_id.trim(), actorId);
+      }
+      if (
+        typeof autoSrc.telegram_backup_topic_id === 'string' &&
+        (!autoSrc.telegram_backup_topic_id.trim() || /^\d+$/.test(autoSrc.telegram_backup_topic_id.trim()))
+      ) {
+        upsertPlainSetting(db, 'telegram_backup_topic_id', autoSrc.telegram_backup_topic_id.trim(), actorId);
       }
       restoredSections.push('Otomatisasi & Konfigurasi Non-Rahasia (Tripay, AI, Telegram)');
     }
