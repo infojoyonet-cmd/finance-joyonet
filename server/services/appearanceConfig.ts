@@ -16,6 +16,8 @@ export const DEFAULT_APPEARANCE_CONFIG = {
   accent_color: 'blue',
   header_theme: 'sky',
   main_bg_theme: 'slate',
+  color_mode: 'light' as 'light' | 'dark',
+  card_surface_style: 'soft' as 'standard' | 'soft' | 'gradient',
   card_radius: 'rounded',
   card_shadow: 'flat',
   table_density: 'comfortable',
@@ -104,6 +106,8 @@ export function sanitizeAppearanceConfig(rawInput: unknown, current: AppearanceC
   const allowedAccents = ['blue', 'emerald', 'indigo', 'teal', 'rose'];
   const allowedHeaders = ['sky', 'indigo', 'emerald', 'teal', 'amber', 'rose', 'slate', 'white'];
   const allowedMainBg = ['slate', 'white', 'warm', 'cool'];
+  const allowedColorMode = ['light', 'dark'];
+  const allowedCardSurfaceStyle = ['standard', 'soft', 'gradient'];
   const allowedRadius = ['sharp', 'medium', 'rounded'];
   const allowedShadow = ['flat', 'soft'];
   const allowedDensities = ['comfortable', 'compact'];
@@ -183,6 +187,10 @@ export function sanitizeAppearanceConfig(rawInput: unknown, current: AppearanceC
     accent_color: allowedAccents.includes(b.accent_color) ? b.accent_color : current.accent_color,
     header_theme: allowedHeaders.includes(b.header_theme) ? b.header_theme : current.header_theme,
     main_bg_theme: allowedMainBg.includes(b.main_bg_theme) ? b.main_bg_theme : current.main_bg_theme,
+    color_mode: allowedColorMode.includes(b.color_mode) ? b.color_mode : current.color_mode,
+    card_surface_style: allowedCardSurfaceStyle.includes(b.card_surface_style)
+      ? b.card_surface_style
+      : current.card_surface_style,
     card_radius: allowedRadius.includes(b.card_radius) ? b.card_radius : current.card_radius,
     card_shadow: allowedShadow.includes(b.card_shadow) ? b.card_shadow : current.card_shadow,
     table_density: allowedDensities.includes(b.table_density) ? b.table_density : current.table_density,

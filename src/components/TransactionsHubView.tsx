@@ -21,6 +21,7 @@ import {
   exportToExcel,
   fileToDataUrl,
   formatBillingPeriodID,
+  formatBillingPeriodShortID,
   formatDateID,
   formatDateTimeID,
   formatRp,
@@ -1084,16 +1085,16 @@ export default function TransactionsHubView({
                   <select
                     value={invPeriodMode}
                     onChange={(e) => setInvPeriodMode(e.target.value as any)}
-                    className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-800"
+                    className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-800 w-auto max-w-[165px]"
                     title="Filter bulan tagihan"
                   >
-                    <option value="CURRENT">{formatBillingPeriodID(currentYm)} (Bulan Ini · Default)</option>
+                    <option value="CURRENT">{formatBillingPeriodID(currentYm)}</option>
+                    <option value="NEXT">{formatBillingPeriodShortID(nextYm)}</option>
                     <option value="CURRENT_AND_NEXT">
-                      {formatBillingPeriodID(currentYm)} &amp; {formatBillingPeriodID(nextYm)}
+                      {formatBillingPeriodShortID(currentYm)}–{formatBillingPeriodShortID(nextYm)}
                     </option>
-                    <option value="NEXT">{formatBillingPeriodID(nextYm)} (Bulan Depan)</option>
-                    <option value="CUSTOM">Pilih Bulan Tertentu...</option>
-                    <option value="ALL">Semua Bulan</option>
+                    <option value="CUSTOM">Pilih Bulan...</option>
+                    <option value="ALL">Semua</option>
                   </select>
                   {invPeriodMode === 'CUSTOM' && (
                     <input

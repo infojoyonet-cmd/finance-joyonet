@@ -75,6 +75,8 @@ export interface AppearanceConfig {
   accent_color: 'blue' | 'emerald' | 'indigo' | 'teal' | 'rose';
   header_theme: 'sky' | 'indigo' | 'emerald' | 'teal' | 'amber' | 'rose' | 'slate' | 'white';
   main_bg_theme: 'slate' | 'white' | 'warm' | 'cool';
+  color_mode?: 'light' | 'dark';
+  card_surface_style?: 'standard' | 'soft' | 'gradient';
   card_radius: 'sharp' | 'medium' | 'rounded';
   card_shadow: 'flat' | 'soft';
   table_density: 'comfortable' | 'compact';
@@ -122,6 +124,8 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   accent_color: 'blue',
   header_theme: 'sky',
   main_bg_theme: 'slate',
+  color_mode: 'light',
+  card_surface_style: 'soft',
   card_radius: 'rounded',
   card_shadow: 'flat',
   table_density: 'comfortable',
@@ -268,6 +272,16 @@ export function formatBillingPeriodID(period: string | null | undefined): string
   const monthIdx = Number(m[2]) - 1;
   if (monthIdx < 0 || monthIdx > 11) return String(period);
   return `${INDONESIAN_MONTHS[monthIdx]} ${year}`;
+}
+
+export function formatBillingPeriodShortID(period: string | null | undefined): string {
+  if (!period) return '-';
+  const m = String(period).trim().match(/^(\d{4})-(\d{2})$/);
+  if (!m) return String(period);
+  const year = m[1];
+  const monthIdx = Number(m[2]) - 1;
+  if (monthIdx < 0 || monthIdx > 11) return String(period);
+  return `${INDONESIAN_MONTHS[monthIdx].slice(0, 3)} ${year}`;
 }
 
 export function getBillingMonthOptions(

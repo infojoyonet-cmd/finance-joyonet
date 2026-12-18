@@ -9,10 +9,13 @@ import {
   ImagePlus,
   LayoutGrid,
   ListChecks,
+  Moon,
   Palette,
   RotateCcw,
   Save,
   SlidersHorizontal,
+  Sparkles,
+  Sun,
   Trash2,
 } from 'lucide-react';
 import { AppearanceConfig, DEFAULT_APPEARANCE_CONFIG, apiFetch, getJakartaTodayYmd } from '../lib/api.ts';
@@ -510,12 +513,106 @@ export default function AppearanceSettingsView({
                     <span className="text-[9px] opacity-75">Keluar</span>
                   </div>
                   <div className="flex-1 p-2.5 flex flex-wrap items-center gap-3 text-[10px] text-slate-600">
+                    <span>Mode: {(form.color_mode || 'light') === 'dark' ? 'Gelap' : 'Terang'}</span>
+                    <span>·</span>
+                    <span>
+                      Kotak:{' '}
+                      {form.card_surface_style === 'gradient'
+                        ? 'Gradasi'
+                        : form.card_surface_style === 'standard'
+                        ? 'Polos Standar'
+                        : 'Warna Soft'}
+                    </span>
+                    <span>·</span>
                     <span>Tabel: {form.table_density === 'compact' ? 'Padat' : 'Lega'} ({form.table_zebra ? 'Zebra' : 'Polos'})</span>
                     <span>·</span>
                     <span>Teks: {form.font_scale === 'compact' ? 'Ringkas' : form.font_scale === 'large' ? 'Nyaman' : 'Standar'}</span>
-                    <span>·</span>
-                    <span>Sudut: {form.card_radius === 'sharp' ? 'Tegas' : form.card_radius === 'medium' ? 'Sedang' : 'Bulat'}</span>
                   </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 p-4 rounded-xl border border-slate-200 bg-slate-50/70">
+              <div>
+                <label className="block text-xs font-semibold text-slate-800 mb-1">Mode Tampilan Website</label>
+                <p className="text-[11px] text-slate-500 mb-2">
+                  Berlaku untuk seluruh halaman, tabel, modal, dan form di aplikasi. Bisa juga diubah cepat lewat ikon di header atas.
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, color_mode: 'light' })}
+                    className={`px-3 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 transition-all ${
+                      (form.color_mode || 'light') === 'light'
+                        ? 'border-slate-900 bg-slate-900 text-white shadow-sm'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Sun className="w-4 h-4 text-amber-400" />
+                    Mode Terang
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, color_mode: 'dark' })}
+                    className={`px-3 py-2.5 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 transition-all ${
+                      form.color_mode === 'dark'
+                        ? 'border-blue-600 bg-blue-600 text-white shadow-sm'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Moon className="w-4 h-4" />
+                    Mode Gelap
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-800 mb-1 flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-sky-600" />
+                  Gaya Warna Kotak Kontainer
+                </label>
+                <p className="text-[11px] text-slate-500 mb-2">
+                  Beri nuansa warna soft atau gradasi lembut di semua container box, atau kembalikan ke polos tanpa warna kapan saja.
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    {
+                      value: 'standard' as const,
+                      label: 'Polos Standar',
+                      desc: 'Tanpa warna',
+                      swatch: 'bg-white border-slate-300',
+                    },
+                    {
+                      value: 'soft' as const,
+                      label: 'Warna Soft',
+                      desc: 'Pastel lembut',
+                      swatch: 'bg-sky-50 border-sky-300',
+                    },
+                    {
+                      value: 'gradient' as const,
+                      label: 'Gradasi Lembut',
+                      desc: 'Gradasi ramah mata',
+                      swatch: 'bg-gradient-to-br from-white via-sky-50 to-emerald-50 border-indigo-300',
+                    },
+                  ].map((opt) => {
+                    const active = (form.card_surface_style || 'soft') === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setForm({ ...form, card_surface_style: opt.value })}
+                        className={`p-2 rounded-xl border text-left transition-all ${
+                          active
+                            ? 'border-slate-900 ring-2 ring-slate-900/20 bg-white'
+                            : 'border-slate-200 bg-white/80 hover:border-slate-300'
+                        }`}
+                      >
+                        <div className={`h-5 rounded-md border mb-1.5 ${opt.swatch}`} />
+                        <div className="text-[11px] font-semibold text-slate-900 leading-tight">{opt.label}</div>
+                        <div className="text-[10px] text-slate-500 leading-tight">{opt.desc}</div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </div>

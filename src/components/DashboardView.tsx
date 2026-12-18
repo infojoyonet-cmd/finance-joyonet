@@ -64,6 +64,7 @@ interface DashboardViewProps {
     },
   ) => void;
   appearance?: AppearanceConfig;
+  isDarkMode?: boolean;
 }
 
 const AR_COLORS = ['#0EA5E9', '#F59E0B', '#EA580C', '#DC2626'];
@@ -76,7 +77,11 @@ const CASH_CARD_STYLES = [
   'bg-gradient-to-br from-sky-50 to-sky-100/80 border-2 border-sky-400 border-l-4 border-l-sky-600 text-sky-950',
 ];
 
-export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARANCE_CONFIG }: DashboardViewProps) {
+export default function DashboardView({
+  onNavigate,
+  appearance = DEFAULT_APPEARANCE_CONFIG,
+  isDarkMode = false,
+}: DashboardViewProps) {
   const currentMonth = getJakartaCurrentMonthYm();
   const [month, setMonth] = useState(currentMonth);
   const [data, setData] = useState<any>(null);
@@ -166,6 +171,11 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
   const formattedMonthLabel = formatBillingPeriodID(month);
   const sec = appearance.dashboard_sections || DEFAULT_APPEARANCE_CONFIG.dashboard_sections;
   const chartGridClass = appearance.chart_columns === 1 ? 'grid grid-cols-1 gap-6' : 'grid grid-cols-1 lg:grid-cols-2 gap-6';
+  const chartGridColor = isDarkMode ? '#334155' : '#E2E8F0';
+  const chartTickColor = isDarkMode ? '#cbd5e1' : '#475569';
+  const chartTooltipStyle = isDarkMode
+    ? { backgroundColor: '#0f172a', borderColor: '#334155', color: '#f8fafc', borderRadius: '0.5rem', fontSize: '12px' }
+    : { backgroundColor: '#ffffff', borderColor: '#e2e8f0', color: '#0f172a', borderRadius: '0.5rem', fontSize: '12px' };
   const showSeksi1 = sec.kpi_cards || sec.cash_breakdown;
   const showSeksi2 =
     sec.chart_daily_revenue ||
@@ -631,11 +641,11 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
               {charts.dailyRevenue?.length ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={charts.dailyRevenue}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                    <XAxis dataKey="date" tick={{ fontSize: 11 }} tickFormatter={(v) => formatDateID(v).slice(0, 5)} />
-                    <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `${Math.round(v / 1000)}rb`} />
-                    <Tooltip formatter={(v: any) => formatRp(v)} labelFormatter={(l) => formatDateID(String(l ?? ''))} />
-                    <Area type="monotone" dataKey="total" name="Penerimaan Bersih" stroke="#0D9488" strokeWidth={2} fill="#CCFBF1" />
+                    <CartesianGrid strokeDasharray="3 3" stroke={chartGridColor} />
+                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: chartTickColor }} tickFormatter={(v) => formatDateID(v).slice(0, 5)} />
+                    <YAxis tick={{ fontSize: 11, fill: chartTickColor }} tickFormatter={(v) => `${Math.round(v / 1000)}rb`} />
+                    <Tooltip contentStyle={chartTooltipStyle} formatter={(v: any) => formatRp(v)} labelFormatter={(l) => formatDateID(String(l ?? ''))} />
+                    <Area type="monotone" dataKey="total" name="Penerimaan Bersih" stroke="#0D9488" strokeWidth={2} fill={isDarkMode ? 'rgba(20,184,166,0.22)' : '#CCFBF1'} />
                   </AreaChart>
                 </ResponsiveContainer>
               ) : (
@@ -657,11 +667,11 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
               {charts.monthlySeries?.length ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={charts.monthlySeries}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                    <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                    <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => `${Math.round(v / 1000000)}jt`} />
-                    <Tooltip formatter={(v: any) => formatRp(v)} />
-                    <Legend wrapperStyle={{ fontSize: 12 }} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={chartGridColor} />
+                    <XAxis dataKey="month" tick={{ fontSize: 11, fill: chartTickColor }} />
+                    <YAxis tick={{ fontSize: 11, fill: chartTickColor }} tickFormatter={(v) => `${Math.round(v / 1000000)}jt`} />
+                    <Tooltip contentStyle={chartTooltipStyle} formatter={(v: any) => formatRp(v)} />
+                    <Legend wrapperStyle={{ fontSize: 12, color: chartTickColor }} />
                     <Bar dataKey="revenue" name="Pendapatan" fill="#2563EB" radius={[4, 4, 0, 0]} />
                     <Bar dataKey="expense" name="Pengeluaran" fill="#E11D48" radius={[4, 4, 0, 0]} />
                     <Bar dataKey="profit" name="Laba/Rugi" fill="#059669" radius={[4, 4, 0, 0]} />
@@ -686,10 +696,10 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
               {charts.paymentMethodComparison?.length ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={charts.paymentMethodComparison} layout="vertical">
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                    <XAxis type="number" tick={{ fontSize: 11 }} tickFormatter={(v) => `${Math.round(v / 1000)}rb`} />
-                    <YAxis type="category" dataKey="method_name" width={110} tick={{ fontSize: 11 }} />
-                    <Tooltip formatter={(v: any) => formatRp(v)} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={chartGridColor} />
+                    <XAxis type="number" tick={{ fontSize: 11, fill: chartTickColor }} tickFormatter={(v) => `${Math.round(v / 1000)}rb`} />
+                    <YAxis type="category" dataKey="method_name" width={110} tick={{ fontSize: 11, fill: chartTickColor }} />
+                    <Tooltip contentStyle={chartTooltipStyle} formatter={(v: any) => formatRp(v)} />
                     <Bar dataKey="net" name="Dana Bersih" radius={[0, 4, 4, 0]}>
                       {charts.paymentMethodComparison.map((_: any, idx: number) => (
                         <Cell key={idx} fill={METHOD_COLORS[idx % METHOD_COLORS.length]} />
@@ -728,8 +738,8 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
                       <Cell fill="#10B981" />
                       <Cell fill="#FB7185" />
                     </Pie>
-                    <Tooltip formatter={(v: any) => formatRp(v)} />
-                    <Legend wrapperStyle={{ fontSize: 11 }} />
+                    <Tooltip contentStyle={chartTooltipStyle} formatter={(v: any) => formatRp(v)} />
+                    <Legend wrapperStyle={{ fontSize: 11, color: chartTickColor }} />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
@@ -743,10 +753,10 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
               <div className="p-5 h-64">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={arChartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                    <XAxis dataKey="name" tick={{ fontSize: 9 }} />
-                    <YAxis tick={{ fontSize: 10 }} tickFormatter={(v) => `${Math.round(v / 1000)}rb`} />
-                    <Tooltip formatter={(v: any) => formatRp(v)} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={chartGridColor} />
+                    <XAxis dataKey="name" tick={{ fontSize: 9, fill: chartTickColor }} />
+                    <YAxis tick={{ fontSize: 10, fill: chartTickColor }} tickFormatter={(v) => `${Math.round(v / 1000)}rb`} />
+                    <Tooltip contentStyle={chartTooltipStyle} formatter={(v: any) => formatRp(v)} />
                     <Bar dataKey="value" name="Piutang" radius={[4, 4, 0, 0]}>
                       {arChartData.map((_, idx) => (
                         <Cell key={idx} fill={AR_COLORS[idx % AR_COLORS.length]} />
@@ -769,10 +779,10 @@ export default function DashboardView({ onNavigate, appearance = DEFAULT_APPEARA
             <div className="p-5 h-56">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={charts.customerGrowth}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                  <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} allowDecimals={false} />
-                  <Tooltip />
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartGridColor} />
+                  <XAxis dataKey="month" tick={{ fontSize: 11, fill: chartTickColor }} />
+                  <YAxis tick={{ fontSize: 11, fill: chartTickColor }} allowDecimals={false} />
+                  <Tooltip contentStyle={chartTooltipStyle} />
                   <Line type="monotone" dataKey="new_customers" name="Pelanggan Baru" stroke="#4F46E5" strokeWidth={2.5} />
                 </LineChart>
               </ResponsiveContainer>

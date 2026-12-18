@@ -18,10 +18,12 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Moon,
   PanelLeftClose,
   Receipt,
   Search,
   SlidersHorizontal,
+  Sun,
   Users,
   X,
 } from 'lucide-react';
@@ -214,6 +216,14 @@ export default function App() {
     }
   });
   const [appearance, setAppearance] = useState<AppearanceConfig>(DEFAULT_APPEARANCE_CONFIG);
+  const [localColorModeOverride, setLocalColorModeOverride] = useState<'light' | 'dark' | null>(() => {
+    try {
+      const saved = localStorage.getItem('perwira_color_mode');
+      return saved === 'dark' || saved === 'light' ? saved : null;
+    } catch {
+      return null;
+    }
+  });
 
   // Global search
   const [searchQuery, setSearchQuery] = useState('');
@@ -300,6 +310,15 @@ export default function App() {
     document.title = `${appTitle} — ${companyTitle}`;
   }, [appearance.app_name, appearance.company_name]);
 
+  const effectiveColorMode: 'light' | 'dark' =
+    localColorModeOverride ?? (appearance.color_mode === 'dark' ? 'dark' : 'light');
+  const isDarkMode = effectiveColorMode === 'dark';
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', isDarkMode);
+  }, [isDarkMode]);
+
   useEffect(() => {
     const root = document.documentElement;
     root.classList.remove('font-scale-compact', 'font-scale-large');
@@ -312,6 +331,24 @@ export default function App() {
       root.classList.remove('font-scale-compact', 'font-scale-large');
     };
   }, [appearance.font_scale]);
+
+  const toggleColorMode = () => {
+    const nextMode: 'light' | 'dark' = isDarkMode ? 'light' : 'dark';
+    setLocalColorModeOverride(nextMode);
+    try {
+      localStorage.setItem('perwira_color_mode', nextMode);
+    } catch {
+      // ignore storage errors
+    }
+    if (user && (user.role === 'SUPERADMIN' || user.permissions?.manage_appearance)) {
+      const nextCfg: AppearanceConfig = { ...appearance, color_mode: nextMode };
+      setAppearance(nextCfg);
+      apiFetch('/api/branding', {
+        method: 'POST',
+        body: JSON.stringify(nextCfg),
+      }).catch(() => {});
+    }
+  };
 
   const navigateTo = (tab: NavKey | string, ctx?: Omit<NavContext, 'nonce'>) => {
     setActiveNav(tab as NavKey);
@@ -413,6 +450,12 @@ export default function App() {
           ? detail
           : await apiFetch<AppearanceConfig>('/api/branding').catch(() => null);
       if (!cfg) return;
+      setLocalColorModeOverride(null);
+      try {
+        localStorage.removeItem('perwira_color_mode');
+      } catch {
+        // ignore
+      }
       setAppearance({
         ...DEFAULT_APPEARANCE_CONFIG,
         ...cfg,
@@ -652,7 +695,7 @@ export default function App() {
 
   if (bootLoading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm text-slate-500">
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
         Memuat {appearance.app_name || 'Joyonet Ledger'}...
       </div>
     );
@@ -791,9 +834,15 @@ export default function App() {
       ? 'card-radius-medium'
       : '';
   const shadowClass = appearance.card_shadow === 'soft' ? 'card-shadow-soft' : '';
+  const cardSurfaceClass =
+    appearance.card_surface_style === 'gradient'
+      ? 'card-style-gradient'
+      : appearance.card_surface_style === 'standard'
+      ? 'card-style-standard'
+      : 'card-style-soft';
 
   return (
-    <div className={`min-h-screen flex ${mainBgClass} ${radiusClass} ${shadowClass}`}>
+    <div className={`min-h-screen flex app-shell-bg ${mainBgClass} ${radiusClass} ${shadowClass} ${cardSurfaceClass}`}>
       {/* Sidebar Desktop */}
       <aside
         className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r transition-all duration-200 z-20 ${themeStyle.aside} ${
@@ -1112,6 +1161,16 @@ export default function App() {
               <Search className="w-4 h-4" />
             </button>
 
+            <button
+              type="button"
+              onClick={toggleColorMode}
+              className={`p-2 rounded-lg ${headerStyle.icon}`}
+              title={isDarkMode ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'}
+              aria-label={isDarkMode ? 'Mode Terang' : 'Mode Gelap'}
+            >
+              {isDarkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
+            </button>
+
             <div className="relative">
               <button
                 onClick={() => {
@@ -1302,7 +1361,11 @@ export default function App() {
           } ${appearance.table_zebra === false ? 'no-zebra' : ''}`}
         >
           {activeNav === 'dashboard' && (
-            <DashboardView onNavigate={(tab, ctx) => navigateTo(tab, ctx)} appearance={appearance} />
+            <DashboardView
+              onNavigate={(tab, ctx) => navigateTo(tab, ctx)}
+              appearance={appearance}
+              isDarkMode={isDarkMode}
+            />
           )}
 
           {activeNav === 'customers' && (
@@ -1416,7 +1479,15 @@ export default function App() {
           {activeNav === 'appearance' && (
             <AppearanceSettingsView
               appearance={appearance}
-              onUpdated={(updated) => setAppearance(updated)}
+              onUpdated={(updated) => {
+                setLocalColorModeOverride(null);
+                try {
+                  localStorage.removeItem('perwira_color_mode');
+                } catch {
+                  // ignore
+                }
+                setAppearance(updated);
+              }}
               canManageBackups={Boolean(user.role === 'SUPERADMIN' || perms.manage_backups)}
               onOpenBackupCenter={() => navigateTo('backups')}
             />

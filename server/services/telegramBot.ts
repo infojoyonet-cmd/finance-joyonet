@@ -20,6 +20,40 @@ let cachedBotUsername = '';
 let lastPollError = '';
 let lastPollSuccessAt = '';
 
+const MAX_DEDUP_CACHE = 500;
+const processedUpdateIds = new Set<number>();
+const processedMessageKeys = new Set<string>();
+const processedCallbackIds = new Set<string>();
+const inFlightDraftTokens = new Set<string>();
+const inFlightAiKeys = new Set<string>();
+const chatQueueTail = new Map<string, Promise<void>>();
+
+function rememberBounded<T>(set: Set<T>, value: T): boolean {
+  if (set.has(value)) return false;
+  set.add(value);
+  if (set.size > MAX_DEDUP_CACHE) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
+  return true;
+}
+
+function enqueueChatWork(chatId: string, fn: () => Promise<void>) {
+  const prev = chatQueueTail.get(chatId) || Promise.resolve();
+  const next = prev
+    .catch(() => {})
+    .then(fn)
+    .catch((err) => {
+      console.error(`Telegram chat queue error (${chatId}):`, err);
+    })
+    .finally(() => {
+      if (chatQueueTail.get(chatId) === next) {
+        chatQueueTail.delete(chatId);
+      }
+    });
+  chatQueueTail.set(chatId, next);
+}
+
 function getSettingRow(key: string): { plain: string; secret: string } {
   const db = getDb();
   const row = db
@@ -543,6 +577,7 @@ function buildSummaryMessage(): string {
 
 async function handleIncomingMessage(token: string, message: any) {
   const chatId = String(message?.chat?.id ?? '');
+  const messageId = Number(message?.message_id || 0);
   const chatType = String(message?.chat?.type || 'private');
   const isGroup = chatType === 'group' || chatType === 'supergroup';
   const threadIdNum = Number(message?.message_thread_id || 0);
@@ -560,6 +595,9 @@ async function handleIncomingMessage(token: string, message: any) {
   ).trim();
 
   if (!chatId) return;
+  if (messageId > 0 && !rememberBounded(processedMessageKeys, `${chatId}:${messageId}`)) {
+    return;
+  }
 
   const allowed = new Set(parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain));
   const isAuthorized = allowed.has(chatId) || allowed.has(fromId);
@@ -833,7 +871,69 @@ async function handleIncomingMessage(token: string, message: any) {
     return;
   }
 
+  const aiDedupeKey =
+    photos.length === 0 && rawText
+      ? `${chatId}:${threadId}:${fromId}:${rawText.toLowerCase().replace(/\s+/g, ' ')}`
+      : '';
+
+  if (aiDedupeKey) {
+    if (inFlightAiKeys.has(aiDedupeKey)) {
+      await callTelegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        ...threadProps,
+        text: '⏳ Pesan transaksi yang sama masih sedang dianalisis AI, mohon tunggu sebentar...',
+        reply_to_message_id: message.message_id,
+      }).catch(() => {});
+      return;
+    }
+
+    const dbCheck = getDb();
+    const recentPending = dbCheck
+      .prepare(
+        `SELECT id FROM telegram_pending_drafts
+         WHERE chat_id = ? AND telegram_user_id = ? AND raw_text = ? AND status = 'PENDING'
+           AND datetime(created_at) >= datetime('now', '-45 seconds')
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(chatId, fromId, rawText) as { id: number } | undefined;
+    if (recentPending) {
+      await callTelegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        ...threadProps,
+        text: 'ℹ️ Pratinjau untuk pesan transaksi ini sudah dikirim di atas. Silakan tekan <b>✅ Simpan &amp; Jurnal</b> atau <b>❌ Batal</b> pada pesan pratinjau tersebut.',
+        parse_mode: 'HTML',
+        reply_to_message_id: message.message_id,
+      }).catch(() => {});
+      return;
+    }
+  }
+
+  if (aiDedupeKey) {
+    inFlightAiKeys.add(aiDedupeKey);
+  }
+
   await callTelegramApi(token, 'sendChatAction', { chat_id: chatId, ...threadProps, action: 'typing' }).catch(() => {});
+
+  // Send immediate acknowledgement so slow AI never causes impatient double-sends
+  let statusMsgId = 0;
+  try {
+    const waitMsg = await callTelegramApi(
+      token,
+      'sendMessage',
+      {
+        chat_id: chatId,
+        ...threadProps,
+        text: '⏳ <i>Sedang menganalisis transaksi dengan AI, mohon tunggu...</i>',
+        parse_mode: 'HTML',
+        reply_to_message_id: message.message_id,
+      },
+      undefined,
+      8000,
+    ).catch(() => null);
+    statusMsgId = Number(waitMsg?.message_id || 0);
+  } catch {
+    statusMsgId = 0;
+  }
 
   try {
     let imageBase64: string | undefined;
@@ -861,22 +961,37 @@ async function handleIncomingMessage(token: string, message: any) {
     ).run(draftToken, chatId, threadId, topicLabel, fromId, username, rawText || '[Foto]', JSON.stringify(parsed.items));
 
     const previewText = buildPreviewMessage(parsed.items, parsed.provider, parsed.model, topicLabel);
-
-    await callTelegramApi(token, 'sendMessage', {
-      chat_id: chatId,
-      ...threadProps,
-      text: previewText,
-      parse_mode: 'HTML',
-      reply_to_message_id: message.message_id,
-      reply_markup: {
-        inline_keyboard: [
-          [
-            { text: '✅ Simpan & Jurnal', callback_data: `confirm:${draftToken}` },
-            { text: '❌ Batal', callback_data: `cancel:${draftToken}` },
-          ],
+    const previewMarkup = {
+      inline_keyboard: [
+        [
+          { text: '✅ Simpan & Jurnal', callback_data: `confirm:${draftToken}` },
+          { text: '❌ Batal', callback_data: `cancel:${draftToken}` },
         ],
-      },
-    });
+      ],
+    };
+
+    let sentPreview = false;
+    if (statusMsgId > 0) {
+      const edited = await callTelegramApi(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: statusMsgId,
+        text: previewText,
+        parse_mode: 'HTML',
+        reply_markup: previewMarkup,
+      }).catch(() => null);
+      if (edited) sentPreview = true;
+    }
+
+    if (!sentPreview) {
+      await callTelegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        ...threadProps,
+        text: previewText,
+        parse_mode: 'HTML',
+        reply_to_message_id: message.message_id,
+        reply_markup: previewMarkup,
+      });
+    }
 
     logTelegramActivity({
       chatId,
@@ -891,13 +1006,26 @@ async function handleIncomingMessage(token: string, message: any) {
     });
   } catch (err: any) {
     const errMsg = err?.message || 'Gagal menganalisis pesan transaksi.';
-    await callTelegramApi(token, 'sendMessage', {
-      chat_id: chatId,
-      ...threadProps,
-      text: `⚠️ <b>Gagal Memproses:</b> ${escapeHtml(errMsg)}`,
-      parse_mode: 'HTML',
-      reply_to_message_id: message.message_id,
-    }).catch(() => {});
+    const errHtml = `⚠️ <b>Gagal Memproses:</b> ${escapeHtml(errMsg)}`;
+    let updatedErr = false;
+    if (statusMsgId > 0) {
+      const edited = await callTelegramApi(token, 'editMessageText', {
+        chat_id: chatId,
+        message_id: statusMsgId,
+        text: errHtml,
+        parse_mode: 'HTML',
+      }).catch(() => null);
+      if (edited) updatedErr = true;
+    }
+    if (!updatedErr) {
+      await callTelegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        ...threadProps,
+        text: errHtml,
+        parse_mode: 'HTML',
+        reply_to_message_id: message.message_id,
+      }).catch(() => {});
+    }
     logTelegramActivity({
       chatId,
       topicThreadId: threadId,
@@ -909,6 +1037,10 @@ async function handleIncomingMessage(token: string, message: any) {
       status: 'ERROR',
       detail: errMsg,
     });
+  } finally {
+    if (aiDedupeKey) {
+      inFlightAiKeys.delete(aiDedupeKey);
+    }
   }
 }
 
@@ -919,6 +1051,10 @@ async function handleCallbackQuery(token: string, cb: any) {
   const msgId = Number(cb?.message?.message_id || 0);
   const fromId = String(cb?.from?.id ?? chatId);
   const username = String(cb?.from?.username || cb?.from?.first_name || '');
+
+  if (cbId && !rememberBounded(processedCallbackIds, cbId)) {
+    return;
+  }
 
   const allowed = new Set(parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain));
   if (!allowed.has(chatId) && !allowed.has(fromId)) {
@@ -935,6 +1071,16 @@ async function handleCallbackQuery(token: string, cb: any) {
     await callTelegramApi(token, 'answerCallbackQuery', { callback_query_id: cbId }).catch(() => {});
     return;
   }
+
+  if (inFlightDraftTokens.has(draftToken)) {
+    await callTelegramApi(token, 'answerCallbackQuery', {
+      callback_query_id: cbId,
+      text: '⏳ Transaksi ini sedang diproses, mohon tunggu sebentar...',
+    }).catch(() => {});
+    return;
+  }
+  inFlightDraftTokens.add(draftToken);
+  try {
 
   const db = getDb();
   const draft = db
@@ -1015,6 +1161,7 @@ async function handleCallbackQuery(token: string, cb: any) {
   }
 
   // Confirm & Commit atomically
+  let callbackAnswered = false;
   try {
     const items = JSON.parse(draft.parsed_json) as ParsedTransactionDraft[];
     const actor = resolveTelegramActor();
@@ -1031,6 +1178,21 @@ async function handleCallbackQuery(token: string, cb: any) {
         text: 'Draft sedang diproses atau sudah disimpan.',
       }).catch(() => {});
       return;
+    }
+
+    // Immediately acknowledge callback & strip inline buttons so user cannot tap twice
+    await callTelegramApi(token, 'answerCallbackQuery', {
+      callback_query_id: cbId,
+      text: '⏳ Menyimpan transaksi ke pembukuan...',
+    }).catch(() => {});
+    callbackAnswered = true;
+
+    if (msgId > 0) {
+      await callTelegramApi(token, 'editMessageReplyMarkup', {
+        chat_id: chatId,
+        message_id: msgId,
+        reply_markup: { inline_keyboard: [] },
+      }).catch(() => {});
     }
 
     let committed;
@@ -1050,6 +1212,20 @@ async function handleCallbackQuery(token: string, cb: any) {
       });
     } catch (commitErr) {
       db.prepare(`UPDATE telegram_pending_drafts SET status = 'PENDING', resolved_at = NULL WHERE id = ?`).run(draft.id);
+      if (msgId > 0) {
+        await callTelegramApi(token, 'editMessageReplyMarkup', {
+          chat_id: chatId,
+          message_id: msgId,
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: '✅ Simpan & Jurnal', callback_data: `confirm:${draftToken}` },
+                { text: '❌ Batal', callback_data: `cancel:${draftToken}` },
+              ],
+            ],
+          },
+        }).catch(() => {});
+      }
       throw commitErr;
     }
 
@@ -1072,11 +1248,6 @@ async function handleCallbackQuery(token: string, cb: any) {
       }).catch(() => {});
     }
 
-    await callTelegramApi(token, 'answerCallbackQuery', {
-      callback_query_id: cbId,
-      text: `${committed.length} transaksi tersimpan!`,
-    }).catch(() => {});
-
     const firstWithJournal = committed.find((c) => c.journal_id || c.journal_number);
     logTelegramActivity({
       chatId,
@@ -1095,11 +1266,20 @@ async function handleCallbackQuery(token: string, cb: any) {
     });
   } catch (err: any) {
     const errMsg = err?.message || 'Gagal menyimpan transaksi.';
-    await callTelegramApi(token, 'answerCallbackQuery', {
-      callback_query_id: cbId,
-      text: errMsg.slice(0, 180),
-      show_alert: true,
-    }).catch(() => {});
+    if (!callbackAnswered) {
+      await callTelegramApi(token, 'answerCallbackQuery', {
+        callback_query_id: cbId,
+        text: errMsg.slice(0, 180),
+        show_alert: true,
+      }).catch(() => {});
+    } else {
+      await callTelegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        text: `⚠️ <b>Gagal Menyimpan Transaksi:</b> ${escapeHtml(errMsg)}`,
+        parse_mode: 'HTML',
+        ...(msgId > 0 ? { reply_to_message_id: msgId } : {}),
+      }).catch(() => {});
+    }
     logTelegramActivity({
       chatId,
       userId: fromId,
@@ -1110,10 +1290,13 @@ async function handleCallbackQuery(token: string, cb: any) {
       detail: errMsg,
     });
   }
+  } finally {
+    inFlightDraftTokens.delete(draftToken);
+  }
 }
 
 async function runTelegramPollingLoop(runId: number, token: string, signal: AbortSignal) {
-  let offset = 0;
+  let offset = Math.max(0, Number(getSettingRow('telegram_last_update_id').plain || 0));
   let retryDelayMs = 2000;
 
   try {
@@ -1147,15 +1330,30 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
       retryDelayMs = 2000;
 
       if (Array.isArray(updates) && updates.length > 0) {
+        let highestOffset = offset;
+        for (const u of updates) {
+          if (typeof u.update_id === 'number' && u.update_id >= highestOffset) {
+            highestOffset = u.update_id + 1;
+          }
+        }
+        if (highestOffset > offset) {
+          offset = highestOffset;
+          upsertPlainSetting('telegram_last_update_id', String(offset));
+        }
+
         for (const u of updates) {
           if (runId !== activeRunId || signal.aborted) break;
-          if (typeof u.update_id === 'number' && u.update_id >= offset) {
-            offset = u.update_id + 1;
+          if (typeof u.update_id === 'number' && !rememberBounded(processedUpdateIds, u.update_id)) {
+            continue;
           }
-          if (u.message) {
-            await handleIncomingMessage(token, u.message);
-          } else if (u.callback_query) {
-            await handleCallbackQuery(token, u.callback_query);
+          if (u.callback_query) {
+            // Execute confirm/cancel immediately so slow AI messages never delay or block button taps
+            void handleCallbackQuery(token, u.callback_query).catch((err) => {
+              console.error('Telegram callback error:', err);
+            });
+          } else if (u.message) {
+            const msgChatId = String(u.message?.chat?.id ?? 'default');
+            enqueueChatWork(msgChatId, () => handleIncomingMessage(token, u.message));
           }
         }
       }
