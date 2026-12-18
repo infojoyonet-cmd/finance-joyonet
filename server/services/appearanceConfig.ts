@@ -41,9 +41,14 @@ export const DEFAULT_APPEARANCE_CONFIG = {
   },
   card_radius: 'rounded',
   card_shadow: 'soft',
+  card_border_style: 'solid' as 'solid' | 'dashed' | 'none',
+  card_border_width: 'thin' as 'thin' | 'medium' | 'thick',
+  card_border_color: 'auto',
   table_density: 'comfortable',
   table_zebra: true,
   font_scale: 'normal',
+  font_family: 'dm-sans' as 'dm-sans' | 'jakarta' | 'inter' | 'poppins' | 'ibm-plex' | 'system',
+  font_size_px: 15,
   sidebar_default_collapsed: false,
   chart_columns: 2,
   nav_visibility: {
@@ -156,8 +161,11 @@ export function sanitizeAppearanceConfig(rawInput: unknown, current: AppearanceC
   const allowedCardSurfaceStyle = ['standard', 'soft', 'gradient', 'custom'];
   const allowedRadius = ['sharp', 'medium', 'rounded'];
   const allowedShadow = ['flat', 'soft'];
+  const allowedBorderStyle = ['solid', 'dashed', 'none'];
+  const allowedBorderWidth = ['thin', 'medium', 'thick'];
   const allowedDensities = ['comfortable', 'compact'];
   const allowedFontScale = ['compact', 'normal', 'large'];
+  const allowedFontFamily = ['dm-sans', 'jakarta', 'inter', 'poppins', 'ibm-plex', 'system'];
   const allowedPageSizes = [10, 25, 50, 100];
 
   let nextLogo = current.company_logo_data_url || '';
@@ -275,9 +283,25 @@ export function sanitizeAppearanceConfig(rawInput: unknown, current: AppearanceC
     custom_gradient: nextCustomGradient,
     card_radius: allowedRadius.includes(b.card_radius) ? b.card_radius : current.card_radius,
     card_shadow: allowedShadow.includes(b.card_shadow) ? b.card_shadow : current.card_shadow,
+    card_border_style: allowedBorderStyle.includes(b.card_border_style)
+      ? b.card_border_style
+      : current.card_border_style,
+    card_border_width: allowedBorderWidth.includes(b.card_border_width)
+      ? b.card_border_width
+      : current.card_border_width,
+    card_border_color:
+      b.card_border_color === 'auto'
+        ? 'auto'
+        : typeof b.card_border_color === 'string'
+        ? sanitizeHexColor(b.card_border_color, current.card_border_color || 'auto')
+        : current.card_border_color || 'auto',
     table_density: allowedDensities.includes(b.table_density) ? b.table_density : current.table_density,
     table_zebra: typeof b.table_zebra === 'boolean' ? b.table_zebra : current.table_zebra,
     font_scale: allowedFontScale.includes(b.font_scale) ? b.font_scale : current.font_scale,
+    font_family: allowedFontFamily.includes(b.font_family) ? b.font_family : current.font_family,
+    font_size_px: Number.isFinite(Number(b.font_size_px))
+      ? Math.min(20, Math.max(12, Math.round(Number(b.font_size_px))))
+      : current.font_size_px,
     sidebar_default_collapsed:
       typeof b.sidebar_default_collapsed === 'boolean'
         ? b.sidebar_default_collapsed

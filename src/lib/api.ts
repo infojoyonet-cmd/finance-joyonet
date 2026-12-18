@@ -100,9 +100,14 @@ export interface AppearanceConfig {
   };
   card_radius: 'sharp' | 'medium' | 'rounded';
   card_shadow: 'flat' | 'soft';
+  card_border_style?: 'solid' | 'dashed' | 'none';
+  card_border_width?: 'thin' | 'medium' | 'thick';
+  card_border_color?: string;
   table_density: 'comfortable' | 'compact';
   table_zebra: boolean;
   font_scale: 'compact' | 'normal' | 'large';
+  font_family?: 'dm-sans' | 'jakarta' | 'inter' | 'poppins' | 'ibm-plex' | 'system';
+  font_size_px?: number;
   sidebar_default_collapsed: boolean;
   chart_columns: 1 | 2;
   nav_visibility: Record<string, boolean>;
@@ -170,9 +175,14 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   },
   card_radius: 'rounded',
   card_shadow: 'soft',
+  card_border_style: 'solid',
+  card_border_width: 'thin',
+  card_border_color: 'auto',
   table_density: 'comfortable',
   table_zebra: true,
   font_scale: 'normal',
+  font_family: 'dm-sans',
+  font_size_px: 15,
   sidebar_default_collapsed: false,
   chart_columns: 2,
   nav_visibility: {

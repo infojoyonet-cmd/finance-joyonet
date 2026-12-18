@@ -9,7 +9,7 @@
 
 @layer base {
   html {
-    font-family: var(--font-sans);
+    font-family: var(--app-font-sans, var(--font-sans));
     overflow-x: clip;
   }
   html.dark {
@@ -21,7 +21,7 @@
     overflow-x: clip;
   }
   h1, h2, h3, h4, .font-display {
-    font-family: var(--font-display);
+    font-family: var(--app-font-display, var(--font-display));
   }
 }
 
@@ -96,15 +96,25 @@ html.font-scale-large {
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px -1px rgba(15, 23, 42, 0.03);
 }
 
-/* Garis border halus & ramah mata (single-elevation hairline) */
+/* Garis tepi container global (dapat dikustomisasi ketebalan, gaya, & warna oleh admin) */
 main .rounded-xl[class*="border-"]:not([class*="bg-slate-9"]):not([class*="bg-sky-9"]):not([class*="bg-emerald-9"]):not([class*="bg-amber-9"]):not([class*="bg-indigo-9"]):not([class*="bg-teal-9"]):not([class*="bg-rose-9"]) {
-  border-width: 1px;
+  border-style: var(--app-card-border-style, solid);
+  border-width: var(--app-card-border-width, 1px);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 
 html:not(.dark) main .rounded-xl.border-slate-200:not([class*="bg-slate-9"]),
 html:not(.dark) main .rounded-xl.border-slate-300:not([class*="bg-slate-9"]) {
-  border-color: #e2e8f0;
+  border-color: var(--app-card-border-color, #e2e8f0);
+}
+
+html:not(.dark) .has-custom-card-border main .rounded-xl[class*="border-"]:not([class*="bg-slate-9"]):not([class*="bg-sky-9"]):not([class*="bg-emerald-9"]):not([class*="bg-amber-9"]):not([class*="bg-indigo-9"]):not([class*="bg-teal-9"]):not([class*="bg-rose-9"]) {
+  border-color: var(--app-card-border-color, #e2e8f0);
+}
+
+.card-border-none main .rounded-xl[class*="border-"]:not([class*="bg-slate-9"]) {
+  border-width: 0px;
+  border-style: none;
 }
 
 /* ============================================================================

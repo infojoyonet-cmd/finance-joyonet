@@ -39,12 +39,14 @@ import TransactionsHubView from './components/TransactionsHubView.tsx';
 import TripayAndReconciliationView from './components/TripayAndReconciliationView.tsx';
 import { AppearanceConfig, DEFAULT_APPEARANCE_CONFIG, apiFetch, formatRp, setSessionToken } from './lib/api.ts';
 import {
+  FONT_FAMILY_OPTIONS,
   buildCustomGradientCss,
   getContrastTextHex,
   isLightGradient,
   isLightHex,
   mergeAppearanceConfig,
   normalizeHex,
+  resolveFontSizePx,
 } from './lib/theme.ts';
 
 type NavKey =
@@ -329,16 +331,21 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement;
+    const fontPx = resolveFontSizePx(appearance);
+    root.style.fontSize = `${fontPx}px`;
+    const fontOpt =
+      FONT_FAMILY_OPTIONS.find((f) => f.value === (appearance.font_family || 'dm-sans')) ||
+      FONT_FAMILY_OPTIONS[0];
+    root.style.setProperty('--app-font-sans', fontOpt.css);
+    root.style.setProperty('--app-font-display', fontOpt.displayCss);
     root.classList.remove('font-scale-compact', 'font-scale-large');
-    if (appearance.font_scale === 'compact') {
-      root.classList.add('font-scale-compact');
-    } else if (appearance.font_scale === 'large') {
-      root.classList.add('font-scale-large');
-    }
     return () => {
+      root.style.fontSize = '';
+      root.style.removeProperty('--app-font-sans');
+      root.style.removeProperty('--app-font-display');
       root.classList.remove('font-scale-compact', 'font-scale-large');
     };
-  }, [appearance.font_scale]);
+  }, [appearance.font_scale, appearance.font_size_px, appearance.font_family]);
 
   const toggleColorMode = () => {
     const nextMode: 'light' | 'dark' = isDarkMode ? 'light' : 'dark';
@@ -878,9 +885,28 @@ export default function App() {
     ? { backgroundColor: accentHex, color: getContrastTextHex(accentHex) }
     : undefined;
 
+  const borderStyle = appearance.card_border_style || 'solid';
+  const borderWidthCss =
+    borderStyle === 'none'
+      ? '0px'
+      : appearance.card_border_width === 'thick'
+      ? '2px'
+      : appearance.card_border_width === 'medium'
+      ? '1.5px'
+      : '1px';
+  const rawBorderColor = appearance.card_border_color || 'auto';
+  const hasCustomBorderColor = !isDarkMode && borderStyle !== 'none' && rawBorderColor !== 'auto';
+  const resolvedBorderColor = hasCustomBorderColor ? normalizeHex(rawBorderColor, '#e2e8f0') : '#e2e8f0';
+  const borderClass = `${borderStyle === 'none' ? 'card-border-none' : ''} ${
+    hasCustomBorderColor ? 'has-custom-card-border' : ''
+  }`.trim();
+
   const shellStyle: Record<string, string> = {
     '--app-card-bg': normalizeHex(customColors.card_bg, '#ffffff'),
     '--app-card-gradient': customGradientCss || 'linear-gradient(155deg, #ffffff 0%, #f8fafc 100%)',
+    '--app-card-border-style': borderStyle,
+    '--app-card-border-width': borderWidthCss,
+    '--app-card-border-color': resolvedBorderColor,
     '--app-accent': accentHex,
     '--app-accent-fg': getContrastTextHex(accentHex),
     ...(useCustomMainBgGrad
@@ -893,7 +919,7 @@ export default function App() {
   return (
     <div
       style={shellStyle}
-      className={`min-h-screen flex app-shell-bg ${mainBgClass} ${radiusClass} ${shadowClass} ${cardSurfaceClass}`}
+      className={`min-h-screen flex app-shell-bg ${mainBgClass} ${radiusClass} ${shadowClass} ${cardSurfaceClass} ${borderClass}`}
     >
       {/* Sidebar Desktop */}
       <aside
