@@ -63,6 +63,22 @@ export interface TailwindThemePack {
   patch: Partial<AppearanceConfig>;
 }
 
+export interface TableThemePreset {
+  id: string;
+  label: string;
+  odd: string;
+  even: string;
+  divider: string;
+}
+
+export const TABLE_THEME_PRESETS: TableThemePreset[] = [
+  { id: 'slate', label: 'Slate Kontras', odd: '#ffffff', even: '#f1f5f9', divider: '#cbd5e1' },
+  { id: 'sky', label: 'Sky Lembut', odd: '#ffffff', even: '#f0f9ff', divider: '#bae6fd' },
+  { id: 'emerald', label: 'Emerald', odd: '#ffffff', even: '#ecfdf5', divider: '#a7f3d0' },
+  { id: 'indigo', label: 'Indigo Halus', odd: '#ffffff', even: '#eef2ff', divider: '#c7d2fe' },
+  { id: 'stone', label: 'Stone Hangat', odd: '#ffffff', even: '#f5f5f4', divider: '#d6d3d1' },
+];
+
 export const TAILWIND_THEME_PACKS: TailwindThemePack[] = [
   {
     id: 'tw-slate',
@@ -79,6 +95,9 @@ export const TAILWIND_THEME_PACKS: TailwindThemePack[] = [
       card_border_style: 'solid',
       card_border_width: 'thin',
       card_border_color: '#e2e8f0',
+      table_row_odd_bg: '#ffffff',
+      table_row_even_bg: '#f1f5f9',
+      table_divider_color: '#cbd5e1',
       custom_gradient: { ...DEFAULT_APPEARANCE_CONFIG.custom_gradient!, enabled: false },
     },
   },
@@ -97,6 +116,9 @@ export const TAILWIND_THEME_PACKS: TailwindThemePack[] = [
       card_border_style: 'solid',
       card_border_width: 'thin',
       card_border_color: '#bae6fd',
+      table_row_odd_bg: '#ffffff',
+      table_row_even_bg: '#f0f9ff',
+      table_divider_color: '#bae6fd',
       custom_gradient: {
         enabled: true,
         angle: 135,
@@ -123,6 +145,9 @@ export const TAILWIND_THEME_PACKS: TailwindThemePack[] = [
       card_border_style: 'solid',
       card_border_width: 'thin',
       card_border_color: '#a7f3d0',
+      table_row_odd_bg: '#ffffff',
+      table_row_even_bg: '#ecfdf5',
+      table_divider_color: '#a7f3d0',
       custom_colors: {
         ...DEFAULT_APPEARANCE_CONFIG.custom_colors!,
         main_bg: '#f0fdf4',
@@ -145,6 +170,9 @@ export const TAILWIND_THEME_PACKS: TailwindThemePack[] = [
       card_border_style: 'solid',
       card_border_width: 'thin',
       card_border_color: '#e4e4e7',
+      table_row_odd_bg: '#ffffff',
+      table_row_even_bg: '#f4f4f5',
+      table_divider_color: '#d4d4d8',
       custom_colors: {
         ...DEFAULT_APPEARANCE_CONFIG.custom_colors!,
         accent_color: '#18181b',
@@ -168,6 +196,9 @@ export const TAILWIND_THEME_PACKS: TailwindThemePack[] = [
       card_border_style: 'solid',
       card_border_width: 'thin',
       card_border_color: '#e7e5e4',
+      table_row_odd_bg: '#ffffff',
+      table_row_even_bg: '#f5f5f4',
+      table_divider_color: '#d6d3d1',
       custom_gradient: { ...DEFAULT_APPEARANCE_CONFIG.custom_gradient!, enabled: false },
     },
   },

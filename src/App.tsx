@@ -907,6 +907,9 @@ export default function App() {
     '--app-card-border-style': borderStyle,
     '--app-card-border-width': borderWidthCss,
     '--app-card-border-color': resolvedBorderColor,
+    '--app-table-row-odd': normalizeHex(appearance.table_row_odd_bg, '#ffffff'),
+    '--app-table-row-even': normalizeHex(appearance.table_row_even_bg, '#f1f5f9'),
+    '--app-table-divider': normalizeHex(appearance.table_divider_color, '#cbd5e1'),
     '--app-accent': accentHex,
     '--app-accent-fg': getContrastTextHex(accentHex),
     ...(useCustomMainBgGrad
@@ -919,7 +922,9 @@ export default function App() {
   return (
     <div
       style={shellStyle}
-      className={`min-h-screen flex app-shell-bg ${mainBgClass} ${radiusClass} ${shadowClass} ${cardSurfaceClass} ${borderClass}`}
+      className={`min-h-screen flex app-shell-bg ${mainBgClass} ${radiusClass} ${shadowClass} ${cardSurfaceClass} ${borderClass} ${
+        appearance.table_zebra === false ? 'no-zebra' : ''
+      }`}
     >
       {/* Sidebar Desktop */}
       <aside

@@ -23,6 +23,7 @@ import {
 import { AppearanceConfig, DEFAULT_APPEARANCE_CONFIG, apiFetch, getJakartaTodayYmd } from '../lib/api.ts';
 import {
   FONT_FAMILY_OPTIONS,
+  TABLE_THEME_PRESETS,
   TAILWIND_THEME_PACKS,
   TailwindThemePack,
   buildCustomGradientCss,
@@ -418,6 +419,15 @@ export default function AppearanceSettingsView({
       : (form.card_border_color || 'auto') === 'auto'
       ? '#e2e8f0'
       : normalizeHex(form.card_border_color, '#e2e8f0');
+  const previewRowOdd = previewIsDark ? '#0f172a' : normalizeHex(form.table_row_odd_bg, '#ffffff');
+  const previewRowEven = previewIsDark
+    ? form.table_zebra === false
+      ? '#0f172a'
+      : '#141e31'
+    : form.table_zebra === false
+    ? previewRowOdd
+    : normalizeHex(form.table_row_even_bg, '#f1f5f9');
+  const previewDividerColor = previewIsDark ? '#283548' : normalizeHex(form.table_divider_color, '#cbd5e1');
 
   const previewCardStyle: React.CSSProperties = {
     ...(previewIsDark
@@ -622,7 +632,7 @@ export default function AppearanceSettingsView({
                       <div className="flex-1 p-2 flex items-center">
                         <div
                           style={previewCardStyle}
-                          className={`w-full px-2.5 py-1.5 text-[10px] flex flex-wrap items-center justify-between gap-1.5 ${
+                          className={`w-full overflow-hidden text-[10px] ${
                             form.card_radius === 'sharp'
                               ? 'rounded'
                               : form.card_radius === 'medium'
@@ -630,10 +640,33 @@ export default function AppearanceSettingsView({
                               : 'rounded-xl'
                           }`}
                         >
-                          <span className="font-semibold">Kotak Container</span>
-                          <span className="text-[9px] opacity-75">
-                            Border: {previewBorderStyle === 'none' ? 'Tanpa' : `${previewBorderWidth} ${previewBorderStyle}`}
-                          </span>
+                          <div className="px-2.5 py-1 flex items-center justify-between gap-1.5 border-b border-black/10">
+                            <span className="font-semibold">Kotak Container</span>
+                            <span className="text-[9px] opacity-75">
+                              {previewBorderStyle === 'none' ? 'No Border' : `${previewBorderWidth} ${previewBorderStyle}`}
+                            </span>
+                          </div>
+                          <div
+                            style={{
+                              backgroundColor: previewRowOdd,
+                              color: previewIsDark ? '#e2e8f0' : getContrastTextHex(previewRowOdd),
+                              borderBottom: `1px solid ${previewDividerColor}`,
+                            }}
+                            className="px-2.5 py-0.5 flex items-center justify-between text-[9px]"
+                          >
+                            <span>Baris 1 (Ganjil)</span>
+                            <span className="font-mono">Rp 150.000</span>
+                          </div>
+                          <div
+                            style={{
+                              backgroundColor: previewRowEven,
+                              color: previewIsDark ? '#e2e8f0' : getContrastTextHex(previewRowEven),
+                            }}
+                            className="px-2.5 py-0.5 flex items-center justify-between text-[9px]"
+                          >
+                            <span>Baris 2 (Genap)</span>
+                            <span className="font-mono">Rp 250.000</span>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -1259,6 +1292,94 @@ export default function AppearanceSettingsView({
                       >
                         {form.table_zebra ? 'Zebra' : 'Polos'}
                       </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Warna Baris 1, Baris 2 & Pemisah Baris (Global Semua Fitur) */}
+                <div className="mt-4 pt-3.5 border-t border-slate-200 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-semibold text-slate-900">
+                        Warna Baris 1, Baris 2 &amp; Garis Pemisah (Semua Fitur)
+                      </span>
+                      <span className="text-[11px] text-slate-500 ml-2">
+                        Berlaku di seluruh tabel &amp; daftar modul (Mode Terang)
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {TABLE_THEME_PRESETS.map((preset) => {
+                        const active =
+                          normalizeHex(form.table_row_odd_bg, '#ffffff') === preset.odd &&
+                          normalizeHex(form.table_row_even_bg, '#f1f5f9') === preset.even &&
+                          normalizeHex(form.table_divider_color, '#cbd5e1') === preset.divider;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() =>
+                              setForm({
+                                ...form,
+                                table_row_odd_bg: preset.odd,
+                                table_row_even_bg: preset.even,
+                                table_divider_color: preset.divider,
+                              })
+                            }
+                            className={`px-2 py-1 rounded-lg border text-[11px] inline-flex items-center gap-1.5 transition-all ${
+                              active
+                                ? 'border-slate-900 bg-slate-900 text-white font-medium'
+                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-white'
+                            }`}
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-sm border"
+                              style={{ backgroundColor: preset.even, borderColor: preset.divider }}
+                            />
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-medium text-slate-700">Baris 1 (Ganjil)</span>
+                        <span className="text-[10px] text-slate-400">Baris 1, 3, 5…</span>
+                      </div>
+                      <CompactColorPicker
+                        label="Warna Baris 1 (Ganjil)"
+                        value={form.table_row_odd_bg || '#ffffff'}
+                        fallback="#ffffff"
+                        onChange={(hex) => setForm({ ...form, table_row_odd_bg: hex })}
+                      />
+                    </div>
+
+                    <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-medium text-slate-700">Baris 2 (Genap)</span>
+                        <span className="text-[10px] text-slate-400">Baris 2, 4, 6…</span>
+                      </div>
+                      <CompactColorPicker
+                        label="Warna Baris 2 (Genap)"
+                        value={form.table_row_even_bg || '#f1f5f9'}
+                        fallback="#f1f5f9"
+                        onChange={(hex) => setForm({ ...form, table_row_even_bg: hex })}
+                      />
+                    </div>
+
+                    <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="font-medium text-slate-700">Garis Pemisah Baris</span>
+                        <span className="text-[10px] text-slate-400">Divider antar baris</span>
+                      </div>
+                      <CompactColorPicker
+                        label="Warna Garis Pemisah Baris"
+                        value={form.table_divider_color || '#cbd5e1'}
+                        fallback="#cbd5e1"
+                        onChange={(hex) => setForm({ ...form, table_divider_color: hex })}
+                      />
                     </div>
                   </div>
                 </div>

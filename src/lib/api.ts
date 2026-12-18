@@ -105,6 +105,9 @@ export interface AppearanceConfig {
   card_border_color?: string;
   table_density: 'comfortable' | 'compact';
   table_zebra: boolean;
+  table_row_odd_bg?: string;
+  table_row_even_bg?: string;
+  table_divider_color?: string;
   font_scale: 'compact' | 'normal' | 'large';
   font_family?: 'dm-sans' | 'jakarta' | 'inter' | 'poppins' | 'ibm-plex' | 'system';
   font_size_px?: number;
@@ -180,6 +183,9 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   card_border_color: 'auto',
   table_density: 'comfortable',
   table_zebra: true,
+  table_row_odd_bg: '#ffffff',
+  table_row_even_bg: '#f1f5f9',
+  table_divider_color: '#cbd5e1',
   font_scale: 'normal',
   font_family: 'dm-sans',
   font_size_px: 15,

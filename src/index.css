@@ -35,36 +35,64 @@
   padding-bottom: 0.375rem;
 }
 
-/* Perbedaan warna baris bergantian (zebra) yang lembut & nyaman dibaca di setiap menu */
-main:not(.no-zebra) table:not([data-no-zebra]) thead tr:not([class*="bg-"]) {
-  background-color: #f8fafc;
+/* Warna baris 1 (ganjil), baris 2 (genap), dan garis pemisah baris global di seluruh modul & modal */
+html:not(.dark) main table:not([data-no-zebra]) thead tr:not([class*="bg-"]),
+html:not(.dark) .fixed table:not([data-no-zebra]) thead tr:not([class*="bg-"]) {
+  background-color: var(--app-table-row-even, #f1f5f9);
 }
 
-main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(odd) {
-  background-color: #ffffff;
+html:not(.dark) main table:not([data-no-zebra]) thead > tr:not([class*="bg-slate-9"]) > th,
+html:not(.dark) .fixed table:not([data-no-zebra]) thead > tr:not([class*="bg-slate-9"]) > th {
+  border-bottom: 1.5px solid var(--app-table-divider, #cbd5e1);
 }
 
-main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(even) {
-  background-color: #f8fafc;
+html:not(.dark) main table:not([data-no-zebra]) tbody > tr:not(:last-child) > td,
+html:not(.dark) main table:not([data-no-zebra]) tbody > tr:not(:last-child) > th,
+html:not(.dark) .fixed table:not([data-no-zebra]) tbody > tr:not(:last-child) > td,
+html:not(.dark) .fixed table:not([data-no-zebra]) tbody > tr:not(:last-child) > th {
+  border-bottom: 1px solid var(--app-table-divider, #cbd5e1);
 }
 
-main table:not([data-no-zebra]) tbody tr:not([class*="bg-slate-9"]):hover {
-  background-color: #f1f5f9;
+html:not(.dark) main .divide-y > :not(:last-child),
+html:not(.dark) .fixed .divide-y > :not(:last-child) {
+  border-color: var(--app-table-divider, #cbd5e1);
 }
 
-html.dark main:not(.no-zebra) table:not([data-no-zebra]) thead tr:not([class*="bg-"]) {
+html:not(.dark) .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(odd) {
+  background-color: var(--app-table-row-odd, #ffffff);
+}
+
+html:not(.dark) .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(even) {
+  background-color: var(--app-table-row-even, #f1f5f9);
+}
+
+html:not(.dark) .app-shell-bg table:not([data-no-zebra]) tbody tr:not([class*="bg-slate-9"]):hover {
+  background-color: #e2e8f0;
+  background-color: color-mix(in srgb, var(--app-accent, #2563eb) 8%, var(--app-table-row-even, #f1f5f9));
+}
+
+html.dark .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) thead tr:not([class*="bg-"]) {
   background-color: #1e293b;
 }
 
-html.dark main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(odd) {
+html.dark .app-shell-bg table:not([data-no-zebra]) thead > tr:not([class*="bg-slate-9"]) > th {
+  border-bottom: 1.5px solid #334155;
+}
+
+html.dark .app-shell-bg table:not([data-no-zebra]) tbody > tr:not(:last-child) > td,
+html.dark .app-shell-bg table:not([data-no-zebra]) tbody > tr:not(:last-child) > th {
+  border-bottom: 1px solid #283548;
+}
+
+html.dark .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(odd) {
   background-color: #0f172a;
 }
 
-html.dark main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(even) {
+html.dark .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(even) {
   background-color: #141e31;
 }
 
-html.dark main table:not([data-no-zebra]) tbody tr:not([class*="bg-slate-9"]):hover {
+html.dark .app-shell-bg table:not([data-no-zebra]) tbody tr:not([class*="bg-slate-9"]):hover {
   background-color: #1e293b;
 }
 
