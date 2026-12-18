@@ -27,7 +27,11 @@ import {
   createOtherIncome,
   parseTransactionsWithAi,
 } from '../services/aiTransactionEntry.ts';
-import { autoReconcileTripayTransaction, postTripaySettlementJournal } from '../services/reconciliation.ts';
+import {
+  autoReconcileTripayTransaction,
+  postTripaySettlementJournal,
+  reconcilePendingPaidTripayTransactions,
+} from '../services/reconciliation.ts';
 import {
   allowTelegramChatId,
   getTelegramConfig,
@@ -630,6 +634,7 @@ financeRouter.post('/tripay/import', requireAuth, requirePermission('reconcile_p
   let skipped = 0;
   const importDates: string[] = [];
 
+  let autoReconciledCount = 0;
   db.transaction(() => {
     for (const r of rows) {
       const rawCreated = String(r.created_time || r['Waktu Transaksi'] || '').trim() || getJakartaTodayYmd();
@@ -667,6 +672,9 @@ financeRouter.post('/tripay/import', requireAuth, requirePermission('reconcile_p
       else skipped++;
     }
 
+    const sweep = reconcilePendingPaidTripayTransactions(db, req.user!.id, req.user!.username);
+    autoReconciledCount = sweep.matchedCount;
+
     importDates.sort();
     const minImportDate = importDates[0] || getJakartaTodayYmd();
     const maxImportDate = importDates[importDates.length - 1] || minImportDate;
@@ -683,11 +691,11 @@ financeRouter.post('/tripay/import', requireAuth, requirePermission('reconcile_p
       action: 'IMPORT_TRIPAY_CSV',
       entityType: 'tripay_sync_logs',
       entityId: logId,
-      summary: `Import manual transaksi Tripay (${minImportDate} s/d ${maxImportDate}): ${inserted} baru, ${updated} diperbarui, ${skipped} duplikat dilewati`,
+      summary: `Import manual transaksi Tripay (${minImportDate} s/d ${maxImportDate}): ${inserted} baru, ${updated} diperbarui, ${skipped} duplikat dilewati, ${autoReconciledCount} otomatis cocok`,
     });
   })();
 
-  res.json({ logId, inserted, updated, skipped });
+  res.json({ logId, inserted, updated, skipped, autoReconciledCount });
 });
 
 financeRouter.get('/tripay/transactions', requireAuth, (req, res) => {
@@ -1013,42 +1021,21 @@ financeRouter.post(
   (req: AuthenticatedRequest, res) => {
     try {
       const db = getDb();
-      const candidates = db
-        .prepare(
-          `SELECT id FROM tripay_transactions
-           WHERE status = 'PAID' AND journal_id IS NULL
-           ORDER BY id ASC`,
-        )
-        .all() as Array<{ id: number }>;
-
-      let matchedCount = 0;
-      let stillPendingCount = 0;
-
-      db.transaction(() => {
-        for (const row of candidates) {
-          const outcome = autoReconcileTripayTransaction(db, row.id, req.user!.id, req.user!.username);
-          if (outcome.journalId) {
-            matchedCount++;
-          } else {
-            stillPendingCount++;
-          }
-        }
-        if (candidates.length > 0) {
+      const summary = db.transaction(() => {
+        const result = reconcilePendingPaidTripayTransactions(db, req.user!.id, req.user!.username);
+        if (result.processedCount > 0) {
           logAudit(db, {
             userId: req.user!.id,
             username: req.user!.username,
             action: 'RE_RUN_AUTO_RECONCILE',
             entityType: 'tripay_transactions',
-            summary: `Pencocokan ulang otomatis ${candidates.length} transaksi Tripay PAID: ${matchedCount} cocok & terjurnal, ${stillPendingCount} masih butuh konfirmasi manual`,
+            summary: `Pencocokan ulang otomatis ${result.processedCount} transaksi Tripay PAID: ${result.matchedCount} cocok & terjurnal, ${result.stillPendingCount} masih butuh konfirmasi manual`,
           });
         }
+        return result;
       })();
 
-      res.json({
-        processedCount: candidates.length,
-        matchedCount,
-        stillPendingCount,
-      });
+      res.json(summary);
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Gagal menjalankan pencocokan ulang otomatis.' });
     }

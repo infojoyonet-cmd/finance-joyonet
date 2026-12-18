@@ -50,6 +50,7 @@ import {
   updateAutomationSettings,
 } from '../services/automationAndSettingsBackup.ts';
 import { runMandatoryAccountingQaSuite } from '../services/qaRunner.ts';
+import { reconcilePendingPaidTripayTransactions } from '../services/reconciliation.ts';
 import { getDetectedTelegramChatsForBackup } from '../services/telegramBot.ts';
 
 export { syncOverdueInvoices };
@@ -1245,34 +1246,40 @@ coreRouter.post('/customers', requireAuth, requirePermission('manage_customers')
       rawCode || `AUTO-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
     const db = getDb();
-    const info = db
-      .prepare(
-        `INSERT INTO customers (customer_code, name, phone, address, region, internet_package, package_price, subscription_date, status, notes, group_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        customerCode,
-        name,
-        String(b.phone || ''),
-        String(b.address || ''),
-        String(b.region || ''),
-        String(b.internet_package || ''),
-        Number(b.package_price || 0),
-        String(b.subscription_date || getJakartaTodayYmd()),
-        b.status || 'Aktif',
-        String(b.notes || ''),
-        b.group_id ? Number(b.group_id) : null,
-      );
-    logAudit(db, {
-      userId: req.user!.id,
-      username: req.user!.username,
-      action: 'CREATE_CUSTOMER',
-      entityType: 'customers',
-      entityId: Number(info.lastInsertRowid),
-      summary: `Menambahkan pelanggan ${name}${rawCode ? ` (${rawCode})` : ''}`,
-      afterData: b,
-    });
-    res.status(201).json({ id: Number(info.lastInsertRowid), customer_code: customerCode });
+    let autoReconciledTripayCount = 0;
+    const customerId = db.transaction(() => {
+      const info = db
+        .prepare(
+          `INSERT INTO customers (customer_code, name, phone, address, region, internet_package, package_price, subscription_date, status, notes, group_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          customerCode,
+          name,
+          String(b.phone || ''),
+          String(b.address || ''),
+          String(b.region || ''),
+          String(b.internet_package || ''),
+          Number(b.package_price || 0),
+          String(b.subscription_date || getJakartaTodayYmd()),
+          b.status || 'Aktif',
+          String(b.notes || ''),
+          b.group_id ? Number(b.group_id) : null,
+        );
+      const id = Number(info.lastInsertRowid);
+      logAudit(db, {
+        userId: req.user!.id,
+        username: req.user!.username,
+        action: 'CREATE_CUSTOMER',
+        entityType: 'customers',
+        entityId: id,
+        summary: `Menambahkan pelanggan ${name}${rawCode ? ` (${rawCode})` : ''}`,
+        afterData: b,
+      });
+      autoReconciledTripayCount = reconcilePendingPaidTripayTransactions(db, req.user!.id, req.user!.username).matchedCount;
+      return id;
+    })();
+    res.status(201).json({ id: customerId, customer_code: customerCode, autoReconciledTripayCount });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Gagal menambah pelanggan.' });
   }
@@ -1295,49 +1302,52 @@ coreRouter.patch('/customers/:id', requireAuth, requirePermission('manage_custom
           : `AUTO-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`)
       : before.customer_code;
 
-  db.prepare(
-    `UPDATE customers SET
-      customer_code = ?,
-      name = COALESCE(?, name),
-      phone = COALESCE(?, phone),
-      address = COALESCE(?, address),
-      region = COALESCE(?, region),
-      internet_package = COALESCE(?, internet_package),
-      package_price = COALESCE(?, package_price),
-      subscription_date = COALESCE(?, subscription_date),
-      status = COALESCE(?, status),
-      notes = COALESCE(?, notes),
-      group_id = ?,
-      is_active = COALESCE(?, is_active),
-      updated_at = datetime('now')
-     WHERE id = ?`,
-  ).run(
-    nextCode,
-    b.name ?? null,
-    b.phone ?? null,
-    b.address ?? null,
-    b.region ?? null,
-    b.internet_package ?? null,
-    b.package_price !== undefined ? Number(b.package_price) : null,
-    b.subscription_date ?? null,
-    b.status ?? null,
-    b.notes ?? null,
-    b.group_id === undefined ? before.group_id : b.group_id ? Number(b.group_id) : null,
-    typeof b.is_active === 'boolean' ? (b.is_active ? 1 : 0) : null,
-    id,
-  );
+  const autoReconciledTripayCount = db.transaction(() => {
+    db.prepare(
+      `UPDATE customers SET
+        customer_code = ?,
+        name = COALESCE(?, name),
+        phone = COALESCE(?, phone),
+        address = COALESCE(?, address),
+        region = COALESCE(?, region),
+        internet_package = COALESCE(?, internet_package),
+        package_price = COALESCE(?, package_price),
+        subscription_date = COALESCE(?, subscription_date),
+        status = COALESCE(?, status),
+        notes = COALESCE(?, notes),
+        group_id = ?,
+        is_active = COALESCE(?, is_active),
+        updated_at = datetime('now')
+       WHERE id = ?`,
+    ).run(
+      nextCode,
+      b.name ?? null,
+      b.phone ?? null,
+      b.address ?? null,
+      b.region ?? null,
+      b.internet_package ?? null,
+      b.package_price !== undefined ? Number(b.package_price) : null,
+      b.subscription_date ?? null,
+      b.status ?? null,
+      b.notes ?? null,
+      b.group_id === undefined ? before.group_id : b.group_id ? Number(b.group_id) : null,
+      typeof b.is_active === 'boolean' ? (b.is_active ? 1 : 0) : null,
+      id,
+    );
 
-  logAudit(db, {
-    userId: req.user!.id,
-    username: req.user!.username,
-    action: 'UPDATE_CUSTOMER',
-    entityType: 'customers',
-    entityId: id,
-    summary: `Memperbarui data pelanggan ${before.customer_code} - ${before.name}`,
-    beforeData: before,
-    afterData: b,
-  });
-  res.json({ ok: true });
+    logAudit(db, {
+      userId: req.user!.id,
+      username: req.user!.username,
+      action: 'UPDATE_CUSTOMER',
+      entityType: 'customers',
+      entityId: id,
+      summary: `Memperbarui data pelanggan ${before.customer_code} - ${before.name}`,
+      beforeData: before,
+      afterData: b,
+    });
+    return reconcilePendingPaidTripayTransactions(db, req.user!.id, req.user!.username).matchedCount;
+  })();
+  res.json({ ok: true, autoReconciledTripayCount });
 });
 
 coreRouter.post('/customers/:id/deactivate', requireAuth, requirePermission('manage_customers'), (req: AuthenticatedRequest, res) => {
@@ -1760,12 +1770,13 @@ coreRouter.post('/customers/import', requireAuth, requirePermission('manage_cust
         inserted++;
       }
     }
+    const sweep = reconcilePendingPaidTripayTransactions(db, req.user!.id, req.user!.username);
     logAudit(db, {
       userId: req.user!.id,
       username: req.user!.username,
       action: 'IMPORT_CUSTOMERS',
       entityType: 'customers',
-      summary: `Import data pelanggan: ${inserted} baru, ${updated} diperbarui, ${errors.length} gagal`,
+      summary: `Import data pelanggan: ${inserted} baru, ${updated} diperbarui, ${errors.length} gagal${sweep.matchedCount > 0 ? ` · ${sweep.matchedCount} Tripay otomatis cocok` : ''}`,
     });
   })();
 
@@ -1969,6 +1980,7 @@ coreRouter.post('/invoices', requireAuth, requirePermission('manage_invoices'), 
     const dueDate = String(b.due_date || issueDate);
     const period = String(b.billing_period || issueDate.slice(0, 7));
 
+    let autoReconciledTripayCount = 0;
     const invoiceId = db.transaction(() => {
       const piutangId = getCoaByCode(db, '1110').id;
       const deferredRevId = getCoaByCode(db, '2104').id;
@@ -2018,10 +2030,11 @@ coreRouter.post('/invoices', requireAuth, requirePermission('manage_invoices'), 
         entityId: id,
         summary: `Mencatat tagihan ${b.invoice_number} sebesar Rp${amount.toLocaleString('id-ID')}`,
       });
+      autoReconciledTripayCount = reconcilePendingPaidTripayTransactions(db, req.user!.id, req.user!.username).matchedCount;
       return id;
     })();
 
-    res.status(201).json({ id: invoiceId });
+    res.status(201).json({ id: invoiceId, autoReconciledTripayCount });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Gagal mencatat invoice.' });
   }
@@ -2123,6 +2136,7 @@ coreRouter.post('/invoices/import/commit', requireAuth, requirePermission('manag
   const db = getDb();
   let inserted = 0;
   let needsVerificationCount = 0;
+  let autoReconciledTripayCount = 0;
 
   db.transaction(() => {
     const piutangId = getCoaByCode(db, '1110').id;
@@ -2239,16 +2253,19 @@ coreRouter.post('/invoices/import/commit', requireAuth, requirePermission('manag
       inserted++;
     }
 
+    const sweep = reconcilePendingPaidTripayTransactions(db, req.user!.id, req.user!.username);
+    autoReconciledTripayCount = sweep.matchedCount;
+
     logAudit(db, {
       userId: req.user!.id,
       username: req.user!.username,
       action: 'IMPORT_INVOICES',
       entityType: 'invoices',
-      summary: `Import tagihan BayarInternet: ${inserted} invoice disimpan${needsVerificationCount > 0 ? ` (${needsVerificationCount} perlu verifikasi pelanggan)` : ''}`,
+      summary: `Import tagihan BayarInternet: ${inserted} invoice disimpan${needsVerificationCount > 0 ? ` (${needsVerificationCount} perlu verifikasi pelanggan)` : ''}${autoReconciledTripayCount > 0 ? ` · ${autoReconciledTripayCount} transaksi Tripay otomatis tercocokkan` : ''}`,
     });
   })();
 
-  res.json({ inserted, needsVerificationCount });
+  res.json({ inserted, needsVerificationCount, autoReconciledTripayCount });
 });
 
 coreRouter.post('/invoices/:id/verify-customer', requireAuth, requirePermission('manage_invoices'), (req: AuthenticatedRequest, res) => {
@@ -2305,7 +2322,8 @@ coreRouter.post('/invoices/:id/verify-customer', requireAuth, requirePermission(
           summary: `Verifikasi pelanggan tagihan ${inv.invoice_number}: ditautkan ke ${targetCust.name} (${targetCust.customer_code})`,
         });
 
-        return { customer_id: targetCust.id, customer_name: targetCust.name, mode: 'link' };
+        const autoReconciledTripayCount = reconcilePendingPaidTripayTransactions(db, req.user!.id, req.user!.username).matchedCount;
+        return { customer_id: targetCust.id, customer_name: targetCust.name, mode: 'link', autoReconciledTripayCount };
       }
 
       // mode === 'confirm_new'
@@ -2358,7 +2376,8 @@ coreRouter.post('/invoices/:id/verify-customer', requireAuth, requirePermission(
         summary: `Verifikasi pelanggan tagihan ${inv.invoice_number}: mengaktifkan pelanggan baru "${cleanName}" (${nextCode})`,
       });
 
-      return { customer_id: inv.customer_id, customer_name: cleanName, customer_code: nextCode, mode: 'confirm_new' };
+      const autoReconciledTripayCount = reconcilePendingPaidTripayTransactions(db, req.user!.id, req.user!.username).matchedCount;
+      return { customer_id: inv.customer_id, customer_name: cleanName, customer_code: nextCode, mode: 'confirm_new', autoReconciledTripayCount };
     })();
 
     res.json({ ok: true, ...outcome });
@@ -2489,23 +2508,26 @@ coreRouter.post('/invoices/generate-monthly', requireAuth, requirePermission('ma
         count++;
       }
 
+      const autoReconciledTripayCount = reconcilePendingPaidTripayTransactions(db, req.user!.id, req.user!.username).matchedCount;
+
       logAudit(db, {
         userId: req.user!.id,
         username: req.user!.username,
         action: 'GENERATE_MONTHLY_INVOICES',
         entityType: 'invoices',
         entityId: billingPeriod,
-        summary: `Generate otomatis ${count} tagihan periode ${billingPeriod} total Rp${totalAmount.toLocaleString('id-ID')}`,
+        summary: `Generate otomatis ${count} tagihan periode ${billingPeriod} total Rp${totalAmount.toLocaleString('id-ID')}${autoReconciledTripayCount > 0 ? ` · ${autoReconciledTripayCount} Tripay otomatis cocok` : ''}`,
       });
 
-      return count;
+      return { count, autoReconciledTripayCount };
     })();
 
     res.status(201).json({
-      createdCount,
+      createdCount: createdCount.count,
       skippedCount,
       totalAmount,
       billingPeriod,
+      autoReconciledTripayCount: createdCount.autoReconciledTripayCount,
     });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || 'Gagal membuat tagihan bulanan otomatis.' });

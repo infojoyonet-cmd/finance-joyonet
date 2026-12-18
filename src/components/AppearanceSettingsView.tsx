@@ -57,10 +57,10 @@ const HEADER_THEMES: Array<{ value: AppearanceConfig['header_theme']; label: str
 ];
 
 const MAIN_BG_THEMES: Array<{ value: AppearanceConfig['main_bg_theme']; label: string; swatch: string }> = [
-  { value: 'slate', label: 'Abu Halus (Standar)', swatch: 'bg-slate-50 border-slate-200' },
+  { value: 'slate', label: 'Abu Slate Lembut (Rekomendasi)', swatch: 'bg-[#f2f4f7] border-slate-300' },
+  { value: 'warm', label: 'Krem Hangat (Anti-Silau)', swatch: 'bg-[#f6f4ef] border-stone-300' },
+  { value: 'cool', label: 'Biru Kabut Sejuk', swatch: 'bg-[#eef3f8] border-sky-200' },
   { value: 'white', label: 'Putih Bersih', swatch: 'bg-white border-slate-200' },
-  { value: 'warm', label: 'Krem Hangat', swatch: 'bg-stone-50 border-stone-200' },
-  { value: 'cool', label: 'Biru Sejuk', swatch: 'bg-sky-50/50 border-sky-200' },
 ];
 
 const DASHBOARD_SECTION_LABELS: Array<{ key: keyof AppearanceConfig['dashboard_sections']; label: string; desc: string }> = [

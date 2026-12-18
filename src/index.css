@@ -35,9 +35,9 @@
   padding-bottom: 0.375rem;
 }
 
-/* Perbedaan warna baris bergantian (zebra) untuk semua list/tabel di setiap menu */
+/* Perbedaan warna baris bergantian (zebra) yang lembut & nyaman dibaca di setiap menu */
 main:not(.no-zebra) table:not([data-no-zebra]) thead tr:not([class*="bg-"]) {
-  background-color: #f1f5f9;
+  background-color: #f8fafc;
 }
 
 main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(odd) {
@@ -45,11 +45,11 @@ main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):n
 }
 
 main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(even) {
-  background-color: #eef2f7;
+  background-color: #f8fafc;
 }
 
 main table:not([data-no-zebra]) tbody tr:not([class*="bg-slate-9"]):hover {
-  background-color: #e0f2fe;
+  background-color: #f1f5f9;
 }
 
 html.dark main:not(.no-zebra) table:not([data-no-zebra]) thead tr:not([class*="bg-"]) {
@@ -57,15 +57,15 @@ html.dark main:not(.no-zebra) table:not([data-no-zebra]) thead tr:not([class*="b
 }
 
 html.dark main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(odd) {
-  background-color: #111827;
+  background-color: #0f172a;
 }
 
 html.dark main:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(even) {
-  background-color: #172136;
+  background-color: #141e31;
 }
 
 html.dark main table:not([data-no-zebra]) tbody tr:not([class*="bg-slate-9"]):hover {
-  background-color: #1e3a5f;
+  background-color: #1e293b;
 }
 
 html.font-scale-compact {
@@ -93,145 +93,88 @@ html.font-scale-large {
 }
 
 .card-shadow-soft .border.rounded-xl {
-  box-shadow: 0 2px 10px -2px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05), 0 1px 2px -1px rgba(15, 23, 42, 0.03);
 }
 
-/* Garis box & kartu lebih berwarna dan menonjol di semua halaman */
+/* Garis border halus & ramah mata (single-elevation hairline) */
 main .rounded-xl[class*="border-"]:not([class*="bg-slate-9"]):not([class*="bg-sky-9"]):not([class*="bg-emerald-9"]):not([class*="bg-amber-9"]):not([class*="bg-indigo-9"]):not([class*="bg-teal-9"]):not([class*="bg-rose-9"]) {
-  border-width: 1.5px;
-  box-shadow: 0 3px 12px -4px rgba(30, 58, 138, 0.12), 0 1px 3px rgba(15, 23, 42, 0.04);
+  border-width: 1px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 
-main .rounded-xl.border-slate-200:not([class*="bg-slate-9"]),
-main .rounded-xl.border-slate-300:not([class*="bg-slate-9"]) {
-  border-color: #60a5fa;
-  box-shadow: 0 4px 14px -4px rgba(37, 99, 235, 0.14), 0 1px 3px rgba(15, 23, 42, 0.05);
-}
-
-main .rounded-xl.border-sky-200,
-main .rounded-xl.border-sky-300 {
-  border-color: #0ea5e9;
-  box-shadow: 0 4px 14px -4px rgba(14, 165, 233, 0.18);
-}
-
-main .rounded-xl.border-blue-200,
-main .rounded-xl.border-blue-300 {
-  border-color: #3b82f6;
-  box-shadow: 0 4px 14px -4px rgba(59, 130, 246, 0.18);
-}
-
-main .rounded-xl.border-indigo-200,
-main .rounded-xl.border-indigo-300 {
-  border-color: #6366f1;
-  box-shadow: 0 4px 14px -4px rgba(99, 102, 241, 0.18);
-}
-
-main .rounded-xl.border-violet-200,
-main .rounded-xl.border-violet-300 {
-  border-color: #8b5cf6;
-  box-shadow: 0 4px 14px -4px rgba(139, 92, 246, 0.18);
-}
-
-main .rounded-xl.border-emerald-200,
-main .rounded-xl.border-emerald-300 {
-  border-color: #10b981;
-  box-shadow: 0 4px 14px -4px rgba(16, 185, 129, 0.18);
-}
-
-main .rounded-xl.border-teal-200,
-main .rounded-xl.border-teal-300 {
-  border-color: #14b8a6;
-  box-shadow: 0 4px 14px -4px rgba(20, 184, 166, 0.18);
-}
-
-main .rounded-xl.border-cyan-200,
-main .rounded-xl.border-cyan-300 {
-  border-color: #06b6d4;
-  box-shadow: 0 4px 14px -4px rgba(6, 182, 212, 0.18);
-}
-
-main .rounded-xl.border-rose-200,
-main .rounded-xl.border-rose-300,
-main .rounded-xl.border-red-200,
-main .rounded-xl.border-red-300 {
-  border-color: #f43f5e;
-  box-shadow: 0 4px 14px -4px rgba(244, 63, 94, 0.18);
-}
-
-main .rounded-xl.border-amber-200,
-main .rounded-xl.border-amber-300 {
-  border-color: #f59e0b;
-  box-shadow: 0 4px 14px -4px rgba(245, 158, 11, 0.18);
+html:not(.dark) main .rounded-xl.border-slate-200:not([class*="bg-slate-9"]),
+html:not(.dark) main .rounded-xl.border-slate-300:not([class*="bg-slate-9"]) {
+  border-color: #e2e8f0;
 }
 
 /* ============================================================================
-   GAYA WARNA KOTAK KONTAINER: WARNA SOFT (dapat dikembalikan ke 'standard')
+   GAYA WARNA KOTAK KONTAINER: WARNA SOFT (halus & tidak menyilaukan)
    ============================================================================ */
 html:not(.dark) .card-style-soft main .rounded-xl.bg-white[class*="border-slate"] {
-  background-color: #f7faff;
+  background-color: #fcfcfd;
 }
 html:not(.dark) .card-style-soft main .rounded-xl.bg-white[class*="border-sky"] {
-  background-color: #f0f9ff;
+  background-color: #f7fbff;
 }
 html:not(.dark) .card-style-soft main .rounded-xl.bg-white[class*="border-blue"] {
-  background-color: #eff6ff;
+  background-color: #f6f9ff;
 }
 html:not(.dark) .card-style-soft main .rounded-xl.bg-white[class*="border-indigo"] {
-  background-color: #eef2ff;
+  background-color: #f7f8ff;
 }
 html:not(.dark) .card-style-soft main .rounded-xl.bg-white[class*="border-violet"] {
-  background-color: #f5f3ff;
+  background-color: #faf8ff;
 }
 html:not(.dark) .card-style-soft main .rounded-xl.bg-white[class*="border-emerald"] {
-  background-color: #ecfdf5;
+  background-color: #f5fbf8;
 }
 html:not(.dark) .card-style-soft main .rounded-xl.bg-white[class*="border-teal"] {
-  background-color: #f0fdfa;
+  background-color: #f5fbfa;
 }
 html:not(.dark) .card-style-soft main .rounded-xl.bg-white[class*="border-cyan"] {
-  background-color: #ecfeff;
+  background-color: #f5fbfc;
 }
 html:not(.dark) .card-style-soft main .rounded-xl.bg-white[class*="border-amber"] {
-  background-color: #fffbeb;
+  background-color: #fffdf5;
 }
 html:not(.dark) .card-style-soft main .rounded-xl.bg-white[class*="border-rose"],
 html:not(.dark) .card-style-soft main .rounded-xl.bg-white[class*="border-red"] {
-  background-color: #fff1f2;
+  background-color: #fff8f9;
 }
 
 /* ============================================================================
    GAYA WARNA KOTAK KONTAINER: GRADASI LEMBUT (dapat dikembalikan ke 'standard')
    ============================================================================ */
 html:not(.dark) .card-style-gradient main .rounded-xl.bg-white[class*="border-slate"] {
-  background-image: linear-gradient(135deg, #ffffff 0%, #f0f7ff 58%, #f2fbf7 100%);
+  background-image: linear-gradient(155deg, #ffffff 0%, #f8fafc 100%);
 }
 html:not(.dark) .card-style-gradient main .rounded-xl.bg-white[class*="border-sky"] {
-  background-image: linear-gradient(135deg, #ffffff 0%, #e0f2fe 100%);
+  background-image: linear-gradient(155deg, #ffffff 0%, #f0f9ff 100%);
 }
 html:not(.dark) .card-style-gradient main .rounded-xl.bg-white[class*="border-blue"] {
-  background-image: linear-gradient(135deg, #ffffff 0%, #dbeafe 100%);
+  background-image: linear-gradient(155deg, #ffffff 0%, #eff6ff 100%);
 }
 html:not(.dark) .card-style-gradient main .rounded-xl.bg-white[class*="border-indigo"] {
-  background-image: linear-gradient(135deg, #ffffff 0%, #e0e7ff 100%);
+  background-image: linear-gradient(155deg, #ffffff 0%, #eef2ff 100%);
 }
 html:not(.dark) .card-style-gradient main .rounded-xl.bg-white[class*="border-violet"] {
-  background-image: linear-gradient(135deg, #ffffff 0%, #ede9fe 100%);
+  background-image: linear-gradient(155deg, #ffffff 0%, #f5f3ff 100%);
 }
 html:not(.dark) .card-style-gradient main .rounded-xl.bg-white[class*="border-emerald"] {
-  background-image: linear-gradient(135deg, #ffffff 0%, #d1fae5 100%);
+  background-image: linear-gradient(155deg, #ffffff 0%, #ecfdf5 100%);
 }
 html:not(.dark) .card-style-gradient main .rounded-xl.bg-white[class*="border-teal"] {
-  background-image: linear-gradient(135deg, #ffffff 0%, #ccfbf1 100%);
+  background-image: linear-gradient(155deg, #ffffff 0%, #f0fdfa 100%);
 }
 html:not(.dark) .card-style-gradient main .rounded-xl.bg-white[class*="border-cyan"] {
-  background-image: linear-gradient(135deg, #ffffff 0%, #cffafe 100%);
+  background-image: linear-gradient(155deg, #ffffff 0%, #ecfeff 100%);
 }
 html:not(.dark) .card-style-gradient main .rounded-xl.bg-white[class*="border-amber"] {
-  background-image: linear-gradient(135deg, #ffffff 0%, #fef3c7 100%);
+  background-image: linear-gradient(155deg, #ffffff 0%, #fffbeb 100%);
 }
 html:not(.dark) .card-style-gradient main .rounded-xl.bg-white[class*="border-rose"],
 html:not(.dark) .card-style-gradient main .rounded-xl.bg-white[class*="border-red"] {
-  background-image: linear-gradient(135deg, #ffffff 0%, #ffe4e6 100%);
+  background-image: linear-gradient(155deg, #ffffff 0%, #fff1f2 100%);
 }
 
 /* Pastikan mode standar meniadakan gradasi ekstra pada kotak netral */

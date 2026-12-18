@@ -2,7 +2,7 @@ import { logAudit } from '../auth.ts';
 import { getDb } from '../db.ts';
 import { decryptSecret, encryptSecret, maskSecret } from '../security.ts';
 import { getCoaByCode, roundMoney } from './accounting.ts';
-import { autoReconcileTripayTransaction } from './reconciliation.ts';
+import { autoReconcileTripayTransaction, reconcilePendingPaidTripayTransactions } from './reconciliation.ts';
 
 function isValidYmd(v: unknown): v is string {
   return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
@@ -563,6 +563,10 @@ export async function syncTripayTransactions(options: {
       page++;
     }
 
+    const reconSweep = db.transaction(() =>
+      reconcilePendingPaidTripayTransactions(db, options.actorId ?? null, options.triggeredBy || 'SYSTEM'),
+    )();
+
     db.prepare(
       `UPDATE tripay_sync_logs
        SET status = 'SUCCESS', period_start = ?, period_end = ?, total_fetched = ?,
@@ -579,6 +583,7 @@ export async function syncTripayTransactions(options: {
       updatedCount,
       skippedDuplicates,
       skippedOutOfRange,
+      autoReconciledCount: reconSweep.matchedCount,
     };
   } catch (err: any) {
     db.prepare(

@@ -823,10 +823,10 @@ export default function App() {
     appearance.main_bg_theme === 'white'
       ? 'bg-white'
       : appearance.main_bg_theme === 'warm'
-      ? 'bg-stone-50'
+      ? 'bg-[#f6f4ef]'
       : appearance.main_bg_theme === 'cool'
-      ? 'bg-sky-50/40'
-      : 'bg-slate-50';
+      ? 'bg-[#eef3f8]'
+      : 'bg-[#f2f4f7]';
   const radiusClass =
     appearance.card_radius === 'sharp'
       ? 'card-radius-sharp'

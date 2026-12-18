@@ -2,10 +2,64 @@ import type Database from 'better-sqlite3';
 import { logAudit } from '../auth.ts';
 import { createJournal, getCoaByCode, roundMoney } from './accounting.ts';
 
-function normalizePhone(phone: string): string {
-  const digits = (phone || '').replace(/\D/g, '');
-  if (digits.startsWith('62')) return '0' + digits.slice(2);
-  return digits;
+function extractPhoneTokens(phone: string): string[] {
+  const parts = String(phone || '')
+    .split(/[/,;|\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const tokens: string[] = [];
+  for (const part of parts) {
+    let digits = part.replace(/\D/g, '');
+    if (!digits) continue;
+    // Strip leading 62 country code if present (or 620 typo)
+    if (digits.startsWith('62') && digits.length >= 10) {
+      digits = digits.slice(2);
+    }
+    // Strip leading 0 so 0812..., 62812..., and 812... (Excel-stripped zero) all match identically
+    digits = digits.replace(/^0+/, '');
+    if (digits.length >= 8) {
+      tokens.push(digits);
+    }
+  }
+  return Array.from(new Set(tokens));
+}
+
+function normalizeCustomerName(name: string): string {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/[.,/#!$%^&*;:{}=\-_`~()'"]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeRefToken(value: string): string {
+  return String(value || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+function extractCandidateRefsFromTx(tx: any): string[] {
+  const refs: string[] = [];
+  if (tx.merchant_ref && String(tx.merchant_ref).trim()) {
+    refs.push(String(tx.merchant_ref).trim());
+  }
+  if (tx.raw_json) {
+    try {
+      const parsed = typeof tx.raw_json === 'string' ? JSON.parse(tx.raw_json) : tx.raw_json;
+      if (parsed?.merchant_ref && String(parsed.merchant_ref).trim()) {
+        refs.push(String(parsed.merchant_ref).trim());
+      }
+      if (Array.isArray(parsed?.order_items)) {
+        for (const item of parsed.order_items) {
+          if (item?.sku && String(item.sku).trim()) refs.push(String(item.sku).trim());
+          if (item?.invoice_number && String(item.invoice_number).trim()) refs.push(String(item.invoice_number).trim());
+        }
+      }
+    } catch {
+      // ignore malformed raw_json
+    }
+  }
+  return Array.from(new Set(refs));
 }
 
 export function postTripaySettlementJournal(
@@ -294,56 +348,131 @@ export function autoReconcileTripayTransaction(
   }
 
   const billPortion = roundMoney(tx.amount - (tx.fee_customer || 0));
+  const candidateRefs = extractCandidateRefsFromTx(tx);
 
-  // Priority 1: Exact merchant_ref match against invoice_number
-  if (tx.merchant_ref) {
-    const inv = db
-      .prepare(`SELECT * FROM invoices WHERE UPPER(invoice_number) = UPPER(?) LIMIT 1`)
-      .get(tx.merchant_ref.trim()) as any;
-    if (inv) {
-      // Check if invoice is cancelled
-      if (inv.status === 'Dibatalkan') {
+  // Priority 1: Match merchant_ref / order_items SKU against invoice_number
+  if (candidateRefs.length > 0) {
+    let matchedInv: any = null;
+
+    // 1A: Exact case-insensitive invoice_number match
+    for (const ref of candidateRefs) {
+      const exactInv = db
+        .prepare(`SELECT * FROM invoices WHERE UPPER(TRIM(invoice_number)) = UPPER(?) LIMIT 1`)
+        .get(ref) as any;
+      if (exactInv) {
+        matchedInv = exactInv;
+        break;
+      }
+    }
+
+    // 1B: Normalized alphanumeric invoice_number match or embedded invoice_number inside merchant_ref
+    if (!matchedInv) {
+      const allActiveInvoices = db
+        .prepare(`SELECT * FROM invoices WHERE status != 'Dibatalkan'`)
+        .all() as any[];
+
+      for (const ref of candidateRefs) {
+        const refNorm = normalizeRefToken(ref);
+        if (refNorm.length < 5) continue;
+        const normMatches = allActiveInvoices.filter((inv) => {
+          const invNorm = normalizeRefToken(inv.invoice_number);
+          return invNorm.length >= 5 && (invNorm === refNorm || (invNorm.length >= 7 && refNorm.includes(invNorm)));
+        });
+        if (normMatches.length === 1) {
+          matchedInv = normMatches[0];
+          break;
+        }
+      }
+    }
+
+    if (matchedInv) {
+      if (matchedInv.status === 'Dibatalkan') {
         db.prepare(
           `UPDATE tripay_transactions SET reconciliation_status = 'NEEDS_VERIFICATION', matched_invoice_id = ?, matched_customer_id = ?, reconciliation_notes = ?, updated_at = datetime('now') WHERE id = ?`,
-        ).run(inv.id, inv.customer_id, `Invoice ${inv.invoice_number} berstatus Dibatalkan`, tx.id);
+        ).run(matchedInv.id, matchedInv.customer_id, `Invoice ${matchedInv.invoice_number} berstatus Dibatalkan`, tx.id);
         return { status: 'NEEDS_VERIFICATION', journalId: null };
       }
       return postTripaySettlementJournal(db, {
         tx,
-        invoice: inv,
-        customerId: inv.customer_id,
+        invoice: matchedInv,
+        customerId: matchedInv.customer_id,
         matchMode: 'AUTO_MATCHED',
         actorId,
         actorUsername,
-        notes: `Cocok otomatis via merchant_ref (${inv.invoice_number})`,
+        notes: `Cocok otomatis via merchant_ref (${matchedInv.invoice_number})`,
       });
     }
   }
 
-  // Priority 2: Phone match or unambiguous Customer Name match
-  const normPhone = normalizePhone(tx.customer_phone || '');
+  // Priority 2: Identify Customer via merchant_ref customer_code, canonical phone, or normalized name
+  const allCustomers = db.prepare(`SELECT * FROM customers`).all() as any[];
   let matchedCustomer: any = null;
   let customerAmbiguous = false;
+  let matchReason = '';
 
-  if (normPhone.length >= 9) {
-    const phoneCandidates = (db.prepare(`SELECT * FROM customers`).all() as any[]).filter(
-      (c) => normalizePhone(c.phone) === normPhone,
-    );
-    if (phoneCandidates.length === 1) {
-      matchedCustomer = phoneCandidates[0];
-    } else if (phoneCandidates.length > 1) {
-      customerAmbiguous = true;
+  // 2A: customer_code in merchant_ref / order_items (ignoring AUTO- generated codes)
+  if (candidateRefs.length > 0) {
+    for (const ref of candidateRefs) {
+      const refUpper = ref.toUpperCase();
+      const codeMatches = allCustomers.filter((c) => {
+        const code = String(c.customer_code || '').trim().toUpperCase();
+        return code && !code.startsWith('AUTO-') && (code === refUpper || (code.length >= 4 && refUpper.includes(code)));
+      });
+      if (codeMatches.length === 1) {
+        matchedCustomer = codeMatches[0];
+        matchReason = `kode pelanggan ${matchedCustomer.customer_code}`;
+        break;
+      }
     }
   }
 
-  if (!matchedCustomer && !customerAmbiguous && tx.customer_name) {
-    const nameMatches = db
-      .prepare(`SELECT * FROM customers WHERE LOWER(TRIM(name)) = LOWER(TRIM(?))`)
-      .all(tx.customer_name) as any[];
+  // 2B: Canonical Indonesian phone match (handles 62..., 0..., and missing leading 0 from Excel)
+  const txPhoneTokens = extractPhoneTokens(tx.customer_phone || '');
+  if (!matchedCustomer && txPhoneTokens.length > 0) {
+    const phoneCandidates = allCustomers.filter((c) => {
+      const cTokens = extractPhoneTokens(c.phone || '');
+      return cTokens.some((ct) => txPhoneTokens.includes(ct));
+    });
+    if (phoneCandidates.length === 1) {
+      matchedCustomer = phoneCandidates[0];
+      matchReason = 'nomor HP pelanggan';
+    } else if (phoneCandidates.length > 1) {
+      // If a real customer and an AUTO-UNVER placeholder share the phone, prefer the verified real customer
+      const realMatches = phoneCandidates.filter((c) => !String(c.customer_code || '').startsWith('AUTO-UNVER-'));
+      if (realMatches.length === 1) {
+        matchedCustomer = realMatches[0];
+        matchReason = 'nomor HP pelanggan';
+      } else {
+        customerAmbiguous = true;
+      }
+    }
+  }
+
+  // 2C: Normalized customer name match
+  const txNormName = normalizeCustomerName(tx.customer_name || '');
+  if (!matchedCustomer && !customerAmbiguous && txNormName.length >= 2) {
+    const nameMatches = allCustomers.filter((c) => normalizeCustomerName(c.name || '') === txNormName);
     if (nameMatches.length === 1) {
       matchedCustomer = nameMatches[0];
+      matchReason = 'nama pelanggan';
     } else if (nameMatches.length > 1) {
-      customerAmbiguous = true;
+      // Disambiguate if only 1 candidate has an open invoice matching the exact bill amount
+      const exactNominalCandidates = nameMatches.filter((c) => {
+        const invs = db
+          .prepare(
+            `SELECT remaining_amount FROM invoices
+             WHERE customer_id = ? AND status IN ('Belum dibayar', 'Menunggu pembayaran', 'Dibayar sebagian', 'Terlambat')
+               AND remaining_amount > 0.01`,
+          )
+          .all(c.id) as Array<{ remaining_amount: number }>;
+        return invs.some((inv) => Math.abs(roundMoney(inv.remaining_amount) - billPortion) <= 1);
+      });
+      if (exactNominalCandidates.length === 1) {
+        matchedCustomer = exactNominalCandidates[0];
+        matchReason = 'nama pelanggan & nominal tagihan';
+      } else {
+        customerAmbiguous = true;
+      }
     }
   }
 
@@ -354,10 +483,36 @@ export function autoReconcileTripayTransaction(
     return { status: 'NEEDS_VERIFICATION', journalId: null };
   }
 
+  // Fallback 2D: Check if an open invoice snapshot/pending phone uniquely identifies customer
+  if (!matchedCustomer && txPhoneTokens.length > 0) {
+    const openPending = db
+      .prepare(
+        `SELECT DISTINCT customer_id, pending_customer_phone FROM invoices
+         WHERE status IN ('Belum dibayar', 'Menunggu pembayaran', 'Dibayar sebagian', 'Terlambat')
+           AND pending_customer_phone != ''`,
+      )
+      .all() as Array<{ customer_id: number; pending_customer_phone: string }>;
+    const matchedCustIds = Array.from(
+      new Set(
+        openPending
+          .filter((row) => extractPhoneTokens(row.pending_customer_phone).some((pt) => txPhoneTokens.includes(pt)))
+          .map((r) => r.customer_id),
+      ),
+    );
+    if (matchedCustIds.length === 1) {
+      matchedCustomer = allCustomers.find((c) => c.id === matchedCustIds[0]) || null;
+      if (matchedCustomer) matchReason = 'nomor HP pada tagihan pending';
+    }
+  }
+
   if (matchedCustomer) {
     const openInvoices = db
       .prepare(
-        `SELECT * FROM invoices WHERE customer_id = ? AND status IN ('Belum dibayar', 'Menunggu pembayaran', 'Dibayar sebagian', 'Terlambat') ORDER BY due_date ASC`,
+        `SELECT * FROM invoices
+         WHERE customer_id = ?
+           AND status IN ('Belum dibayar', 'Menunggu pembayaran', 'Dibayar sebagian', 'Terlambat')
+           AND remaining_amount > 0.01
+         ORDER BY due_date ASC, billing_period ASC, id ASC`,
       )
       .all(matchedCustomer.id) as any[];
 
@@ -365,7 +520,8 @@ export function autoReconcileTripayTransaction(
       (inv) => Math.abs(roundMoney(inv.remaining_amount) - billPortion) <= 1,
     );
 
-    if (exactAmountMatches.length === 1 && openInvoices.length === 1) {
+    // 3A: Exact single match (even when customer has other unpaid months!)
+    if (exactAmountMatches.length === 1) {
       const inv = exactAmountMatches[0];
       return postTripaySettlementJournal(db, {
         tx,
@@ -374,26 +530,103 @@ export function autoReconcileTripayTransaction(
         matchMode: 'AUTO_MATCHED',
         actorId,
         actorUsername,
-        notes: `Cocok otomatis via identitas pelanggan & nominal tagihan (${inv.invoice_number})`,
+        notes: `Cocok otomatis via ${matchReason} & nominal tepat (${inv.invoice_number})`,
       });
     }
 
-    // Customer identified, but invoice or nominal is ambiguous/mismatch -> Manual verification queue
+    // 3B: Customer has >1 unpaid invoices with identical nominal (e.g. arrears + current month)
+    if (exactAmountMatches.length > 1) {
+      // Check if merchant_ref mentions a specific billing period (YYYY-MM or YYYYMM)
+      const normRefStr = candidateRefs.join(' ').toUpperCase();
+      const periodHintMatch = exactAmountMatches.find((inv) => {
+        const bp = String(inv.billing_period || '').toUpperCase();
+        const bpCompact = bp.replace('-', '');
+        return (bp && normRefStr.includes(bp)) || (bpCompact.length === 6 && normRefStr.includes(bpCompact));
+      });
+      const chosenInv = periodHintMatch || exactAmountMatches[0]; // FIFO oldest due invoice
+      return postTripaySettlementJournal(db, {
+        tx,
+        invoice: chosenInv,
+        customerId: matchedCustomer.id,
+        matchMode: 'AUTO_MATCHED',
+        actorId,
+        actorUsername,
+        notes: periodHintMatch
+          ? `Cocok otomatis via ${matchReason} & periode (${chosenInv.invoice_number})`
+          : `Cocok otomatis FIFO ke tagihan tertua via ${matchReason} (${chosenInv.invoice_number})`,
+      });
+    }
+
+    // 3C: Combined payment covering multiple consecutive oldest open invoices (e.g. 2 months at once)
+    if (openInvoices.length > 1) {
+      let runningSum = 0;
+      const prefixInvoices: any[] = [];
+      for (const inv of openInvoices) {
+        runningSum = roundMoney(runningSum + roundMoney(inv.remaining_amount));
+        prefixInvoices.push(inv);
+        if (prefixInvoices.length >= 2 && Math.abs(runningSum - billPortion) <= 1) {
+          return postTripaySettlementJournal(db, {
+            tx,
+            invoice: prefixInvoices[0],
+            invoices: prefixInvoices,
+            customerId: matchedCustomer.id,
+            matchMode: 'AUTO_MATCHED',
+            actorId,
+            actorUsername,
+            notes: `Cocok otomatis gabungan ${prefixInvoices.length} tagihan via ${matchReason} (${prefixInvoices.map((i) => i.invoice_number).join(', ')})`,
+          });
+        }
+        if (runningSum > billPortion + 1) break;
+      }
+    }
+
+    // Customer identified, but invoice or nominal differs / no open invoice -> Manual verification queue
     db.prepare(
       `UPDATE tripay_transactions SET reconciliation_status = 'NEEDS_VERIFICATION', matched_customer_id = ?, reconciliation_notes = ?, updated_at = datetime('now') WHERE id = ?`,
     ).run(
       matchedCustomer.id,
       openInvoices.length === 0
-        ? `Pelanggan ${matchedCustomer.name} ditemukan tetapi tidak ada tagihan aktif yang cocok.`
-        : `Pelanggan ${matchedCustomer.name} ditemukan, namun nominal/nomor invoice perlu konfirmasi manual.`,
+        ? `Pelanggan ${matchedCustomer.name} ditemukan tetapi belum ada tagihan aktif (upload/buat tagihan agar otomatis cocok).`
+        : `Pelanggan ${matchedCustomer.name} ditemukan (${openInvoices.length} tagihan aktif), nominal bayar Rp${billPortion.toLocaleString('id-ID')} berbeda dengan tagihan Rp${openInvoices.map((i) => Number(i.remaining_amount).toLocaleString('id-ID')).join(' / ')}.`,
       tx.id,
     );
     return { status: 'NEEDS_VERIFICATION', journalId: null };
   }
 
-  // Priority 3: Check if nominal matches a unique open invoice? No—without customer identity, mark UNIDENTIFIED!
   db.prepare(
     `UPDATE tripay_transactions SET reconciliation_status = 'UNIDENTIFIED', reconciliation_notes = ?, updated_at = datetime('now') WHERE id = ?`,
   ).run('Pelanggan dan invoice tidak ditemukan di database.', tx.id);
   return { status: 'UNIDENTIFIED', journalId: null };
+}
+
+export function reconcilePendingPaidTripayTransactions(
+  db: Database.Database,
+  actorId: number | null = null,
+  actorUsername = 'SYSTEM',
+) {
+  const candidates = db
+    .prepare(
+      `SELECT id FROM tripay_transactions
+       WHERE status = 'PAID' AND journal_id IS NULL
+       ORDER BY id ASC`,
+    )
+    .all() as Array<{ id: number }>;
+
+  let matchedCount = 0;
+  let stillPendingCount = 0;
+
+  for (const row of candidates) {
+    const outcome = autoReconcileTripayTransaction(db, row.id, actorId, actorUsername);
+    if (outcome.journalId) {
+      matchedCount++;
+    } else {
+      stillPendingCount++;
+    }
+  }
+
+  return {
+    processedCount: candidates.length,
+    matchedCount,
+    stillPendingCount,
+  };
 }

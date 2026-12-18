@@ -290,13 +290,19 @@ export default function InvoicesUploadView({
       setImportPreview(null);
       setPreviewOnlyErrors(false);
       const needsVerif = Number(res.needsVerificationCount || 0);
+      const autoMatched = Number(res.autoReconciledTripayCount || 0);
+      const autoMatchMsg =
+        autoMatched > 0 ? ` ${autoMatched} transaksi Tripay PAID langsung tercocokkan otomatis!` : '';
       setFeedback({
         type: needsVerif > 0 ? 'warn' : 'ok',
         text:
           needsVerif > 0
-            ? `${res.inserted} tagihan berhasil diupload. Perhatian: ${needsVerif} tagihan belum ada di daftar pelanggan dan ditandai "Perlu Verifikasi Pelanggan".`
-            : `${res.inserted} tagihan BayarInternet berhasil diupload dan dicatat sebagai piutang.`,
+            ? `${res.inserted} tagihan berhasil diupload. Perhatian: ${needsVerif} tagihan belum ada di daftar pelanggan dan ditandai "Perlu Verifikasi Pelanggan".${autoMatchMsg}`
+            : `${res.inserted} tagihan BayarInternet berhasil diupload dan dicatat sebagai piutang.${autoMatchMsg}`,
       });
+      if (autoMatched > 0) {
+        window.dispatchEvent(new CustomEvent('perwira:refresh-alerts'));
+      }
       loadData();
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
