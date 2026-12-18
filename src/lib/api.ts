@@ -71,12 +71,33 @@ export interface AppearanceConfig {
   default_due_days: number;
   dashboard_title: string;
   dashboard_subtitle: string;
-  sidebar_theme: 'slate' | 'navy' | 'emerald' | 'light';
-  accent_color: 'blue' | 'emerald' | 'indigo' | 'teal' | 'rose';
-  header_theme: 'sky' | 'indigo' | 'emerald' | 'teal' | 'amber' | 'rose' | 'slate' | 'white';
-  main_bg_theme: 'slate' | 'white' | 'warm' | 'cool';
+  sidebar_theme: 'slate' | 'navy' | 'emerald' | 'light' | 'custom';
+  accent_color: 'blue' | 'emerald' | 'indigo' | 'teal' | 'rose' | 'custom';
+  header_theme: 'sky' | 'indigo' | 'emerald' | 'teal' | 'amber' | 'rose' | 'slate' | 'white' | 'custom';
+  main_bg_theme: 'slate' | 'white' | 'warm' | 'cool' | 'custom';
   color_mode?: 'light' | 'dark';
-  card_surface_style?: 'standard' | 'soft' | 'gradient';
+  card_surface_style?: 'standard' | 'soft' | 'gradient' | 'custom';
+  custom_colors?: {
+    sidebar_bg: string;
+    header_bg: string;
+    accent_color: string;
+    main_bg: string;
+    card_bg: string;
+  };
+  custom_gradient?: {
+    enabled: boolean;
+    angle: number;
+    use_via: boolean;
+    from_color: string;
+    via_color: string;
+    to_color: string;
+    targets: {
+      main_bg: boolean;
+      header: boolean;
+      sidebar: boolean;
+      cards: boolean;
+    };
+  };
   card_radius: 'sharp' | 'medium' | 'rounded';
   card_shadow: 'flat' | 'soft';
   table_density: 'comfortable' | 'compact';
@@ -126,6 +147,27 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   main_bg_theme: 'slate',
   color_mode: 'light',
   card_surface_style: 'standard',
+  custom_colors: {
+    sidebar_bg: '#0f172a',
+    header_bg: '#f0f9ff',
+    accent_color: '#2563eb',
+    main_bg: '#f2f4f7',
+    card_bg: '#ffffff',
+  },
+  custom_gradient: {
+    enabled: false,
+    angle: 135,
+    use_via: true,
+    from_color: '#eff6ff',
+    via_color: '#f8fafc',
+    to_color: '#ecfdf5',
+    targets: {
+      main_bg: true,
+      header: false,
+      sidebar: false,
+      cards: false,
+    },
+  },
   card_radius: 'rounded',
   card_shadow: 'soft',
   table_density: 'comfortable',

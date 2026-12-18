@@ -183,6 +183,24 @@ html:not(.dark) .card-style-standard main .rounded-xl.bg-white {
   background-color: #ffffff;
 }
 
+/* Warna & Gradasi Custom Admin untuk Kotak Kontainer (Mode Terang) */
+html:not(.dark) .card-style-custom main .rounded-xl.bg-white {
+  background-image: none;
+  background-color: var(--app-card-bg, #ffffff);
+}
+
+html:not(.dark) .card-style-custom-gradient main .rounded-xl.bg-white {
+  background-image: var(--app-card-gradient, linear-gradient(135deg, #ffffff 0%, #f8fafc 100%));
+}
+
+.custom-sidebar-idle {
+  color: var(--sidebar-muted, #cbd5e1);
+}
+.custom-sidebar-idle:hover {
+  background-color: var(--sidebar-hover-bg, rgba(255, 255, 255, 0.1));
+  color: var(--sidebar-fg, #ffffff);
+}
+
 /* ============================================================================
    GLOBAL DARK MODE (SELURUH HALAMAN, MODAL, HEADER, KARTU, INPUT, TABEL)
    ============================================================================ */

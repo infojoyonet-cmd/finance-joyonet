@@ -17,8 +17,16 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { AppearanceConfig, DEFAULT_APPEARANCE_CONFIG, apiFetch, getJakartaTodayYmd } from '../lib/api.ts';
+import {
+  buildCustomGradientCss,
+  getContrastTextHex,
+  isLightGradient,
+  mergeAppearanceConfig,
+  normalizeHex,
+} from '../lib/theme.ts';
 import BackupAutomationPanel from './BackupAutomationPanel.tsx';
 
 interface AppearanceSettingsViewProps {
@@ -63,6 +71,71 @@ const MAIN_BG_THEMES: Array<{ value: AppearanceConfig['main_bg_theme']; label: s
   { value: 'white', label: 'Putih Bersih', swatch: 'bg-white border-slate-200' },
 ];
 
+const GRADIENT_PRESETS: Array<{
+  name: string;
+  angle: number;
+  use_via: boolean;
+  from: string;
+  via: string;
+  to: string;
+}> = [
+  { name: 'Langit Sejuk', angle: 135, use_via: true, from: '#eff6ff', via: '#f8fafc', to: '#ecfdf5' },
+  { name: 'Biru & Indigo Halus', angle: 135, use_via: true, from: '#e0f2fe', via: '#eef2ff', to: '#f8fafc' },
+  { name: 'Krem Hangat', angle: 135, use_via: false, from: '#fefce8', via: '#fafaf9', to: '#fff7ed' },
+  { name: 'Navy Eksekutif (Gelap)', angle: 135, use_via: true, from: '#0f172a', via: '#1e293b', to: '#1e1b4b' },
+  { name: 'Zamrud Dalam (Gelap)', angle: 150, use_via: false, from: '#064e3b', via: '#0f766e', to: '#0f172a' },
+];
+
+function ColorHexField({
+  value,
+  fallback,
+  onChange,
+  label,
+}: {
+  value: string;
+  fallback: string;
+  onChange: (hex: string) => void;
+  label?: string;
+}) {
+  const safeHex = normalizeHex(value, fallback);
+  const [draft, setDraft] = useState(safeHex.toUpperCase());
+
+  useEffect(() => {
+    setDraft(safeHex.toUpperCase());
+  }, [safeHex]);
+
+  return (
+    <div className="flex items-center gap-2">
+      <input
+        type="color"
+        aria-label={label || 'Pilih Warna'}
+        value={safeHex}
+        onChange={(e) => {
+          const next = normalizeHex(e.target.value, fallback);
+          setDraft(next.toUpperCase());
+          onChange(next);
+        }}
+        className="w-8 h-8 p-0.5 rounded-lg border border-slate-300 bg-white cursor-pointer shrink-0"
+      />
+      <input
+        type="text"
+        value={draft}
+        maxLength={7}
+        placeholder={fallback.toUpperCase()}
+        onChange={(e) => {
+          const raw = e.target.value.trim();
+          setDraft(raw.toUpperCase());
+          if (/^#[0-9a-fA-F]{6}$/.test(raw)) {
+            onChange(raw.toLowerCase());
+          }
+        }}
+        onBlur={() => setDraft(safeHex.toUpperCase())}
+        className="w-24 px-2 py-1.5 text-xs font-mono border border-slate-200 rounded-lg bg-white text-slate-800"
+      />
+    </div>
+  );
+}
+
 const DASHBOARD_SECTION_LABELS: Array<{ key: keyof AppearanceConfig['dashboard_sections']; label: string; desc: string }> = [
   { key: 'kpi_cards', label: '4 Kartu KPI Utama', desc: 'Pelanggan, Tagihan Bulan Ini, Arus Masuk/Keluar, Laba/Rugi & Kas' },
   { key: 'cash_breakdown', label: 'Strip Rincian Status & Kas/Bank', desc: 'Pelanggan aktif/isolir/berhenti, rasio lunas, saldo per akun kas' },
@@ -105,14 +178,14 @@ export default function AppearanceSettingsView({
   onOpenBackupCenter,
 }: AppearanceSettingsViewProps) {
   const [activeTab, setActiveTab] = useState<EditorTab>('theme');
-  const [form, setForm] = useState<AppearanceConfig>(appearance);
+  const [form, setForm] = useState<AppearanceConfig>(() => mergeAppearanceConfig(appearance));
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [notice, setNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    setForm(appearance);
+    setForm(mergeAppearanceConfig(appearance));
   }, [appearance]);
 
   const handleSave = async (e: React.FormEvent) => {
@@ -124,7 +197,7 @@ export default function AppearanceSettingsView({
         method: 'POST',
         body: JSON.stringify(form),
       });
-      const updated = (res.config || res) as AppearanceConfig;
+      const updated = mergeAppearanceConfig((res.config || res) as AppearanceConfig);
       setForm(updated);
       onUpdated(updated);
       setNotice({ type: 'success', text: 'Seluruh pengaturan tampilan, tema, menu & preferensi fitur berhasil disimpan.' });
@@ -142,7 +215,7 @@ export default function AppearanceSettingsView({
       const res = await apiFetch<{ ok?: boolean; config?: AppearanceConfig } & Partial<AppearanceConfig>>('/api/branding/reset', {
         method: 'POST',
       });
-      const resetCfg = (res.config || DEFAULT_APPEARANCE_CONFIG) as AppearanceConfig;
+      const resetCfg = mergeAppearanceConfig((res.config || DEFAULT_APPEARANCE_CONFIG) as AppearanceConfig);
       setForm(resetCfg);
       onUpdated(resetCfg);
       setConfirmReset(false);
@@ -214,12 +287,102 @@ export default function AppearanceSettingsView({
     }
   };
 
+  const customColors = form.custom_colors || DEFAULT_APPEARANCE_CONFIG.custom_colors!;
+  const customGradient = form.custom_gradient || DEFAULT_APPEARANCE_CONFIG.custom_gradient!;
+  const gradientCss = customGradient.enabled ? buildCustomGradientCss(customGradient) : '';
+
+  const updateCustomColor = (key: keyof NonNullable<AppearanceConfig['custom_colors']>, hex: string) => {
+    setForm((prev) => ({
+      ...prev,
+      custom_colors: {
+        ...(prev.custom_colors || DEFAULT_APPEARANCE_CONFIG.custom_colors!),
+        [key]: hex,
+      },
+      ...(key === 'sidebar_bg' ? { sidebar_theme: 'custom' } : {}),
+      ...(key === 'header_bg' ? { header_theme: 'custom' } : {}),
+      ...(key === 'accent_color' ? { accent_color: 'custom' } : {}),
+      ...(key === 'main_bg' ? { main_bg_theme: 'custom' } : {}),
+      ...(key === 'card_bg' ? { card_surface_style: 'custom' } : {}),
+    }));
+  };
+
+  const updateGradient = (patch: Partial<NonNullable<AppearanceConfig['custom_gradient']>>) => {
+    setForm((prev) => ({
+      ...prev,
+      custom_gradient: {
+        ...(prev.custom_gradient || DEFAULT_APPEARANCE_CONFIG.custom_gradient!),
+        ...patch,
+      },
+    }));
+  };
+
+  const toggleGradientTarget = (target: keyof NonNullable<AppearanceConfig['custom_gradient']>['targets']) => {
+    setForm((prev) => {
+      const cur = prev.custom_gradient || DEFAULT_APPEARANCE_CONFIG.custom_gradient!;
+      return {
+        ...prev,
+        custom_gradient: {
+          ...cur,
+          targets: {
+            ...cur.targets,
+            [target]: !cur.targets[target],
+          },
+        },
+      };
+    });
+  };
+
   const previewSidebarBg =
     SIDEBAR_THEMES.find((t) => t.value === form.sidebar_theme)?.swatch || 'bg-slate-900 text-white';
   const previewHeaderBg =
     HEADER_THEMES.find((h) => h.value === (form.header_theme || 'sky'))?.swatch || 'bg-sky-50 border-sky-200 text-sky-900';
   const previewMainBg =
     MAIN_BG_THEMES.find((m) => m.value === (form.main_bg_theme || 'slate'))?.swatch || 'bg-slate-50';
+
+  const previewSidebarGrad = customGradient.enabled && customGradient.targets.sidebar;
+  const previewSidebarStyle: React.CSSProperties | undefined = previewSidebarGrad
+    ? { backgroundImage: gradientCss, color: isLightGradient(customGradient) ? '#0f172a' : '#ffffff' }
+    : form.sidebar_theme === 'custom'
+    ? { backgroundColor: customColors.sidebar_bg, color: getContrastTextHex(customColors.sidebar_bg) }
+    : undefined;
+
+  const previewHeaderGrad = customGradient.enabled && customGradient.targets.header;
+  const previewHeaderStyle: React.CSSProperties | undefined = previewHeaderGrad
+    ? { backgroundImage: gradientCss, color: isLightGradient(customGradient) ? '#0f172a' : '#ffffff' }
+    : form.header_theme === 'custom'
+    ? { backgroundColor: customColors.header_bg, color: getContrastTextHex(customColors.header_bg) }
+    : undefined;
+
+  const previewMainGrad = customGradient.enabled && customGradient.targets.main_bg;
+  const previewMainStyle: React.CSSProperties | undefined = previewMainGrad
+    ? { backgroundImage: gradientCss }
+    : form.main_bg_theme === 'custom'
+    ? { backgroundColor: customColors.main_bg }
+    : undefined;
+
+  const previewCardGrad = customGradient.enabled && customGradient.targets.cards;
+  const previewCardStyle: React.CSSProperties | undefined = previewCardGrad
+    ? { backgroundImage: gradientCss, color: isLightGradient(customGradient) ? '#0f172a' : '#ffffff' }
+    : form.card_surface_style === 'custom'
+    ? { backgroundColor: customColors.card_bg, color: getContrastTextHex(customColors.card_bg) }
+    : undefined;
+
+  const previewAccentStyle: React.CSSProperties =
+    form.accent_color === 'custom'
+      ? { backgroundColor: customColors.accent_color, color: getContrastTextHex(customColors.accent_color) }
+      : {
+          backgroundColor:
+            form.accent_color === 'emerald'
+              ? '#059669'
+              : form.accent_color === 'indigo'
+              ? '#4f46e5'
+              : form.accent_color === 'teal'
+              ? '#0d9488'
+              : form.accent_color === 'rose'
+              ? '#e11d48'
+              : '#2563eb',
+          color: '#ffffff',
+        };
 
   return (
     <div className="space-y-5">
@@ -493,8 +656,11 @@ export default function AppearanceSettingsView({
 
             {/* Live mini-preview */}
             <div className="rounded-xl border border-slate-200 overflow-hidden">
-              <div className="flex h-24">
-                <div className={`w-32 p-2.5 flex flex-col justify-between ${previewSidebarBg}`}>
+              <div className="flex min-h-[112px]">
+                <div
+                  style={previewSidebarStyle}
+                  className={`w-36 p-2.5 flex flex-col justify-between gap-2 ${previewSidebarStyle ? '' : previewSidebarBg}`}
+                >
                   <div className="flex items-center gap-1.5">
                     {form.company_logo_data_url ? (
                       <img src={form.company_logo_data_url} alt="Preview Logo" className="w-5 h-5 rounded object-contain bg-white" />
@@ -505,28 +671,45 @@ export default function AppearanceSettingsView({
                     )}
                     <span className="text-[10px] font-semibold truncate">{form.app_name || 'Joyonet Ledger'}</span>
                   </div>
+                  <div style={previewAccentStyle} className="px-2 py-1 rounded text-[9px] font-medium truncate">
+                    Menu Aktif (Aksen)
+                  </div>
                   <div className="text-[9px] opacity-75 truncate">{form.company_name || 'Perusahaan'}</div>
                 </div>
-                <div className={`flex-1 flex flex-col ${previewMainBg}`}>
-                  <div className={`h-8 border-b px-3 flex items-center justify-between text-[10px] font-semibold ${previewHeaderBg}`}>
+                <div
+                  style={previewMainStyle}
+                  className={`flex-1 flex flex-col ${previewMainStyle ? '' : previewMainBg}`}
+                >
+                  <div
+                    style={previewHeaderStyle}
+                    className={`h-8 border-b px-3 flex items-center justify-between text-[10px] font-semibold ${
+                      previewHeaderStyle ? 'border-black/10' : previewHeaderBg
+                    }`}
+                  >
                     <span>Pratinjau Header Atas</span>
                     <span className="text-[9px] opacity-75">Keluar</span>
                   </div>
-                  <div className="flex-1 p-2.5 flex flex-wrap items-center gap-3 text-[10px] text-slate-600">
-                    <span>Mode: {(form.color_mode || 'light') === 'dark' ? 'Gelap' : 'Terang'}</span>
-                    <span>·</span>
-                    <span>
-                      Kotak:{' '}
-                      {form.card_surface_style === 'gradient'
-                        ? 'Gradasi'
-                        : form.card_surface_style === 'standard'
-                        ? 'Polos Standar'
-                        : 'Warna Soft'}
-                    </span>
-                    <span>·</span>
-                    <span>Tabel: {form.table_density === 'compact' ? 'Padat' : 'Lega'} ({form.table_zebra ? 'Zebra' : 'Polos'})</span>
-                    <span>·</span>
-                    <span>Teks: {form.font_scale === 'compact' ? 'Ringkas' : form.font_scale === 'large' ? 'Nyaman' : 'Standar'}</span>
+                  <div className="flex-1 p-2.5 flex flex-col justify-center gap-2">
+                    <div
+                      style={previewCardStyle}
+                      className={`px-3 py-2 rounded-lg border border-slate-200/80 text-[10px] flex flex-wrap items-center gap-2 ${
+                        previewCardStyle
+                          ? ''
+                          : form.card_surface_style === 'gradient'
+                          ? 'bg-gradient-to-br from-white to-sky-50 text-slate-700'
+                          : form.card_surface_style === 'soft'
+                          ? 'bg-sky-50/70 text-slate-700'
+                          : 'bg-white text-slate-700'
+                      }`}
+                    >
+                      <span className="font-semibold">Kotak Kontainer</span>
+                      <span>·</span>
+                      <span>Mode: {(form.color_mode || 'light') === 'dark' ? 'Gelap' : 'Terang'}</span>
+                      <span>·</span>
+                      <span>
+                        Gradasi Custom: {customGradient.enabled ? `Aktif (${customGradient.angle}°)` : 'Nonaktif'}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -572,14 +755,14 @@ export default function AppearanceSettingsView({
                   Gaya Warna Kotak Kontainer
                 </label>
                 <p className="text-[11px] text-slate-500 mb-2">
-                  Beri nuansa warna soft atau gradasi lembut di semua container box, atau kembalikan ke polos tanpa warna kapan saja.
+                  Pilih gaya bawaan atau pilih warna kotak kontainer sendiri (bisa juga ditimpa oleh Gradasi Custom).
                 </p>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {[
                     {
                       value: 'standard' as const,
                       label: 'Polos Standar',
-                      desc: 'Tanpa warna',
+                      desc: 'Putih bersih',
                       swatch: 'bg-white border-slate-300',
                     },
                     {
@@ -590,12 +773,18 @@ export default function AppearanceSettingsView({
                     },
                     {
                       value: 'gradient' as const,
-                      label: 'Gradasi Lembut',
-                      desc: 'Gradasi ramah mata',
+                      label: 'Gradasi Preset',
+                      desc: 'Gradasi ringan',
                       swatch: 'bg-gradient-to-br from-white via-sky-50 to-emerald-50 border-indigo-300',
                     },
+                    {
+                      value: 'custom' as const,
+                      label: 'Pilih Sendiri',
+                      desc: 'Warna bebas',
+                      swatch: 'border-slate-300',
+                    },
                   ].map((opt) => {
-                    const active = (form.card_surface_style || 'soft') === opt.value;
+                    const active = (form.card_surface_style || 'standard') === opt.value;
                     return (
                       <button
                         key={opt.value}
@@ -607,20 +796,32 @@ export default function AppearanceSettingsView({
                             : 'border-slate-200 bg-white/80 hover:border-slate-300'
                         }`}
                       >
-                        <div className={`h-5 rounded-md border mb-1.5 ${opt.swatch}`} />
+                        <div
+                          style={opt.value === 'custom' ? { backgroundColor: customColors.card_bg } : undefined}
+                          className={`h-5 rounded-md border mb-1.5 ${opt.swatch}`}
+                        />
                         <div className="text-[11px] font-semibold text-slate-900 leading-tight">{opt.label}</div>
                         <div className="text-[10px] text-slate-500 leading-tight">{opt.desc}</div>
                       </button>
                     );
                   })}
                 </div>
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3 py-2">
+                  <span className="text-[11px] text-slate-600">Warna Kotak Kontainer Sendiri:</span>
+                  <ColorHexField
+                    label="Warna Kotak Kontainer"
+                    value={customColors.card_bg}
+                    fallback="#ffffff"
+                    onChange={(hex) => updateCustomColor('card_bg', hex)}
+                  />
+                </div>
               </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-2">Tema Warna Sidebar</label>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="space-y-2.5">
+                <label className="block text-xs font-medium text-slate-700">Tema Warna Sidebar</label>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                   {SIDEBAR_THEMES.map((theme) => (
                     <button
                       key={theme.value}
@@ -635,14 +836,43 @@ export default function AppearanceSettingsView({
                       <div className={`h-6 rounded-md mb-1.5 flex items-center px-2 text-[10px] font-medium ${theme.swatch}`}>
                         Menu
                       </div>
-                      <div className="text-[11px] font-medium text-slate-900">{theme.label}</div>
+                      <div className="text-[11px] font-medium text-slate-900 truncate">{theme.label}</div>
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, sidebar_theme: 'custom' })}
+                    className={`p-2 rounded-xl border text-left transition-all ${
+                      form.sidebar_theme === 'custom'
+                        ? 'border-slate-900 ring-2 ring-slate-900/20'
+                        : 'border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div
+                      style={{
+                        backgroundColor: customColors.sidebar_bg,
+                        color: getContrastTextHex(customColors.sidebar_bg),
+                      }}
+                      className="h-6 rounded-md mb-1.5 flex items-center px-2 text-[10px] font-medium border border-black/10"
+                    >
+                      Custom
+                    </div>
+                    <div className="text-[11px] font-medium text-slate-900 truncate">Pilih Sendiri</div>
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <span className="text-[11px] text-slate-600">Warna Sidebar Custom (teks otomatis kontras):</span>
+                  <ColorHexField
+                    label="Warna Sidebar Custom"
+                    value={customColors.sidebar_bg}
+                    fallback="#0f172a"
+                    onChange={(hex) => updateCustomColor('sidebar_bg', hex)}
+                  />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-2">Warna Aksen Navigasi Aktif</label>
+              <div className="space-y-2.5">
+                <label className="block text-xs font-medium text-slate-700">Warna Aksen Navigasi Aktif</label>
                 <div className="flex flex-wrap gap-2">
                   {ACCENT_COLORS.map((acc) => (
                     <button
@@ -659,13 +889,37 @@ export default function AppearanceSettingsView({
                       {acc.label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => setForm({ ...form, accent_color: 'custom' })}
+                    className={`px-3 py-2 rounded-lg border text-xs font-medium flex items-center gap-2 ${
+                      form.accent_color === 'custom'
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span
+                      style={{ backgroundColor: customColors.accent_color }}
+                      className="w-3 h-3 rounded-full border border-white/60"
+                    />
+                    Pilih Sendiri
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <span className="text-[11px] text-slate-600">Warna Aksen Custom:</span>
+                  <ColorHexField
+                    label="Warna Aksen Custom"
+                    value={customColors.accent_color}
+                    fallback="#2563eb"
+                    onChange={(hex) => updateCustomColor('accent_color', hex)}
+                  />
                 </div>
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-2">Warna Menu Bar Atas (Header)</label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+            <div className="space-y-2.5">
+              <label className="block text-xs font-medium text-slate-700">Warna Menu Bar Atas (Header)</label>
+              <div className="grid grid-cols-2 sm:grid-cols-5 lg:grid-cols-9 gap-2">
                 {HEADER_THEMES.map((hdr) => (
                   <button
                     key={hdr.value}
@@ -683,12 +937,41 @@ export default function AppearanceSettingsView({
                     <div className="text-[11px] font-medium text-slate-900 truncate">{hdr.label}</div>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, header_theme: 'custom' })}
+                  className={`p-2 rounded-xl border text-left transition-all ${
+                    form.header_theme === 'custom'
+                      ? 'border-slate-900 ring-2 ring-slate-900/20'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div
+                    style={{
+                      backgroundColor: customColors.header_bg,
+                      color: getContrastTextHex(customColors.header_bg),
+                    }}
+                    className="h-5 rounded-md border border-black/10 mb-1.5 flex items-center px-1.5 text-[9px] font-medium"
+                  >
+                    Custom
+                  </div>
+                  <div className="text-[11px] font-medium text-slate-900 truncate">Pilih Sendiri</div>
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 max-w-md">
+                <span className="text-[11px] text-slate-600">Warna Header Custom:</span>
+                <ColorHexField
+                  label="Warna Header Custom"
+                  value={customColors.header_bg}
+                  fallback="#f0f9ff"
+                  onChange={(hex) => updateCustomColor('header_bg', hex)}
+                />
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-2">Warna Latar Area Konten</label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="space-y-2.5">
+              <label className="block text-xs font-medium text-slate-700">Warna Latar Area Konten</label>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
                 {MAIN_BG_THEMES.map((bg) => (
                   <button
                     key={bg.value}
@@ -704,6 +987,236 @@ export default function AppearanceSettingsView({
                     <div className="text-xs font-medium text-slate-900">{bg.label}</div>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, main_bg_theme: 'custom' })}
+                  className={`p-2.5 rounded-xl border text-left transition-all ${
+                    form.main_bg_theme === 'custom'
+                      ? 'border-slate-900 ring-2 ring-slate-900/20'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div
+                    style={{ backgroundColor: customColors.main_bg }}
+                    className="h-6 rounded-md border border-slate-300 mb-1.5"
+                  />
+                  <div className="text-xs font-medium text-slate-900">Pilih Warna Sendiri</div>
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 max-w-md">
+                <span className="text-[11px] text-slate-600">Warna Latar Konten Custom:</span>
+                <ColorHexField
+                  label="Warna Latar Konten Custom"
+                  value={customColors.main_bg}
+                  fallback="#f2f4f7"
+                  onChange={(hex) => updateCustomColor('main_bg', hex)}
+                />
+              </div>
+            </div>
+
+            {/* PEMBUAT GRADASI CUSTOM ADMIN */}
+            <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200/80 pb-3">
+                <div>
+                  <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-indigo-600" />
+                    Pembuat Gradasi Custom (Sesuai Kebutuhan Admin)
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Racik gradasi 2 atau 3 warna dengan sudut kemiringan bebas, lalu pilih bagian aplikasi mana saja yang memakai gradasi ini (Mode Terang).
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(customGradient.enabled)}
+                    onChange={(e) => updateGradient({ enabled: e.target.checked })}
+                    className="rounded border-slate-300"
+                  />
+                  Aktifkan Gradasi Custom
+                </label>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-slate-600">Preset Gradasi Cepat:</div>
+                <div className="flex flex-wrap gap-2">
+                  {GRADIENT_PRESETS.map((p) => {
+                    const bgCss = p.use_via
+                      ? `linear-gradient(${p.angle}deg, ${p.from} 0%, ${p.via} 50%, ${p.to} 100%)`
+                      : `linear-gradient(${p.angle}deg, ${p.from} 0%, ${p.to} 100%)`;
+                    return (
+                      <button
+                        key={p.name}
+                        type="button"
+                        onClick={() =>
+                          updateGradient({
+                            enabled: true,
+                            angle: p.angle,
+                            use_via: p.use_via,
+                            from_color: p.from,
+                            via_color: p.via,
+                            to_color: p.to,
+                          })
+                        }
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-400 text-[11px] font-medium text-slate-800 flex items-center gap-2"
+                      >
+                        <span
+                          style={{ backgroundImage: bgCss }}
+                          className="w-5 h-4 rounded border border-black/15 shrink-0"
+                        />
+                        {p.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="space-y-3 bg-white border border-slate-200 rounded-xl p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-800">Komposisi Warna Gradasi</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateGradient({
+                          from_color: customGradient.to_color,
+                          to_color: customGradient.from_color,
+                        })
+                      }
+                      className="px-2 py-1 text-[11px] font-medium border border-slate-200 rounded-md text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1"
+                    >
+                      <ArrowLeftRight className="w-3 h-3" />
+                      Tukar Awal ↔ Akhir
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">Warna Awal (From)</label>
+                      <ColorHexField
+                        label="Warna Awal Gradasi"
+                        value={customGradient.from_color}
+                        fallback="#eff6ff"
+                        onChange={(hex) => updateGradient({ from_color: hex, enabled: true })}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 mb-1">Warna Akhir (To)</label>
+                      <ColorHexField
+                        label="Warna Akhir Gradasi"
+                        value={customGradient.to_color}
+                        fallback="#ecfdf5"
+                        onChange={(hex) => updateGradient({ to_color: hex, enabled: true })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(customGradient.use_via)}
+                        onChange={(e) => updateGradient({ use_via: e.target.checked, enabled: true })}
+                        className="rounded border-slate-300"
+                      />
+                      Tambah Warna Tengah (3 Warna)
+                    </label>
+                    {customGradient.use_via && (
+                      <ColorHexField
+                        label="Warna Tengah Gradasi"
+                        value={customGradient.via_color}
+                        fallback="#f8fafc"
+                        onChange={(hex) => updateGradient({ via_color: hex, enabled: true })}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-3 bg-white border border-slate-200 rounded-xl p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-800">Arah &amp; Sudut Gradasi</span>
+                    <span className="text-xs font-mono font-semibold text-slate-700">{customGradient.angle}°</span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { deg: 0, label: '0° ↑' },
+                      { deg: 45, label: '45° ↗' },
+                      { deg: 90, label: '90° →' },
+                      { deg: 135, label: '135° ↘' },
+                      { deg: 180, label: '180° ↓' },
+                      { deg: 225, label: '225° ↙' },
+                    ].map((dir) => (
+                      <button
+                        key={dir.deg}
+                        type="button"
+                        onClick={() => updateGradient({ angle: dir.deg, enabled: true })}
+                        className={`px-2.5 py-1 text-[11px] font-medium rounded-lg border ${
+                          customGradient.angle === dir.deg
+                            ? 'border-slate-900 bg-slate-900 text-white'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {dir.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <input
+                    type="range"
+                    min={0}
+                    max={360}
+                    step={5}
+                    value={customGradient.angle}
+                    onChange={(e) => updateGradient({ angle: Number(e.target.value), enabled: true })}
+                    className="w-full accent-slate-900 cursor-pointer"
+                  />
+
+                  <div
+                    style={{
+                      backgroundImage: buildCustomGradientCss(customGradient),
+                      color: isLightGradient(customGradient) ? '#0f172a' : '#ffffff',
+                    }}
+                    className="h-10 rounded-lg border border-black/10 px-3 flex items-center justify-between text-[11px] font-medium"
+                  >
+                    <span>Pratinjau Hasil Gradasi</span>
+                    <span className="opacity-80">
+                      Teks otomatis: {isLightGradient(customGradient) ? 'Gelap' : 'Putih'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-medium text-slate-700">Terapkan Gradasi ke Bagian Aplikasi:</div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    { key: 'main_bg' as const, label: 'Latar Belakang Utama' },
+                    { key: 'header' as const, label: 'Header Atas' },
+                    { key: 'sidebar' as const, label: 'Sidebar Menu' },
+                    { key: 'cards' as const, label: 'Kotak Kontainer / Kartu' },
+                  ].map((tgt) => {
+                    const checked = Boolean(customGradient.targets[tgt.key]);
+                    return (
+                      <label
+                        key={tgt.key}
+                        className={`px-3 py-2 rounded-lg border text-xs font-medium flex items-center gap-2 cursor-pointer transition-colors ${
+                          checked
+                            ? 'border-slate-900 bg-white text-slate-900'
+                            : 'border-slate-200 bg-white/70 text-slate-600'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleGradientTarget(tgt.key)}
+                          className="rounded border-slate-300"
+                        />
+                        {tgt.label}
+                      </label>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 

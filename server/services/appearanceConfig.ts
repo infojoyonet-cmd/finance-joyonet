@@ -12,12 +12,33 @@ export const DEFAULT_APPEARANCE_CONFIG = {
   default_due_days: 10,
   dashboard_title: 'Ringkasan Keuangan & Operasional ISP',
   dashboard_subtitle: 'Data terhubung langsung ke jurnal double-entry & transaksi terverifikasi',
-  sidebar_theme: 'slate',
-  accent_color: 'blue',
-  header_theme: 'sky',
-  main_bg_theme: 'slate',
+  sidebar_theme: 'slate' as 'slate' | 'navy' | 'emerald' | 'light' | 'custom',
+  accent_color: 'blue' as 'blue' | 'emerald' | 'indigo' | 'teal' | 'rose' | 'custom',
+  header_theme: 'sky' as 'sky' | 'indigo' | 'emerald' | 'teal' | 'amber' | 'rose' | 'slate' | 'white' | 'custom',
+  main_bg_theme: 'slate' as 'slate' | 'white' | 'warm' | 'cool' | 'custom',
   color_mode: 'light' as 'light' | 'dark',
-  card_surface_style: 'standard' as 'standard' | 'soft' | 'gradient',
+  card_surface_style: 'standard' as 'standard' | 'soft' | 'gradient' | 'custom',
+  custom_colors: {
+    sidebar_bg: '#0f172a',
+    header_bg: '#f0f9ff',
+    accent_color: '#2563eb',
+    main_bg: '#f2f4f7',
+    card_bg: '#ffffff',
+  },
+  custom_gradient: {
+    enabled: false,
+    angle: 135,
+    use_via: true,
+    from_color: '#eff6ff',
+    via_color: '#f8fafc',
+    to_color: '#ecfdf5',
+    targets: {
+      main_bg: true,
+      header: false,
+      sidebar: false,
+      cards: false,
+    },
+  },
   card_radius: 'rounded',
   card_shadow: 'soft',
   table_density: 'comfortable',
@@ -67,6 +88,19 @@ export const DEFAULT_APPEARANCE_CONFIG = {
 
 export type AppearanceConfigServer = typeof DEFAULT_APPEARANCE_CONFIG;
 
+function sanitizeHexColor(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  const shortMatch = trimmed.match(/^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/);
+  if (shortMatch) {
+    return `#${shortMatch[1]}${shortMatch[1]}${shortMatch[2]}${shortMatch[2]}${shortMatch[3]}${shortMatch[3]}`.toLowerCase();
+  }
+  return fallback;
+}
+
 export function getAppearanceConfig(db: Database.Database = getDb()): AppearanceConfigServer {
   const row = db.prepare(`SELECT value_plain FROM app_settings WHERE key = 'appearance_config'`).get() as
     | { value_plain: string }
@@ -77,6 +111,18 @@ export function getAppearanceConfig(db: Database.Database = getDb()): Appearance
     return {
       ...DEFAULT_APPEARANCE_CONFIG,
       ...parsed,
+      custom_colors: {
+        ...DEFAULT_APPEARANCE_CONFIG.custom_colors,
+        ...(parsed?.custom_colors || {}),
+      },
+      custom_gradient: {
+        ...DEFAULT_APPEARANCE_CONFIG.custom_gradient,
+        ...(parsed?.custom_gradient || {}),
+        targets: {
+          ...DEFAULT_APPEARANCE_CONFIG.custom_gradient.targets,
+          ...(parsed?.custom_gradient?.targets || {}),
+        },
+      },
       nav_visibility: {
         ...DEFAULT_APPEARANCE_CONFIG.nav_visibility,
         ...(parsed?.nav_visibility || {}),
@@ -102,12 +148,12 @@ export function getAppearanceConfig(db: Database.Database = getDb()): Appearance
 export function sanitizeAppearanceConfig(rawInput: unknown, current: AppearanceConfigServer): AppearanceConfigServer {
   const b = rawInput && typeof rawInput === 'object' ? (rawInput as Record<string, any>) : {};
 
-  const allowedThemes = ['slate', 'navy', 'emerald', 'light'];
-  const allowedAccents = ['blue', 'emerald', 'indigo', 'teal', 'rose'];
-  const allowedHeaders = ['sky', 'indigo', 'emerald', 'teal', 'amber', 'rose', 'slate', 'white'];
-  const allowedMainBg = ['slate', 'white', 'warm', 'cool'];
+  const allowedThemes = ['slate', 'navy', 'emerald', 'light', 'custom'];
+  const allowedAccents = ['blue', 'emerald', 'indigo', 'teal', 'rose', 'custom'];
+  const allowedHeaders = ['sky', 'indigo', 'emerald', 'teal', 'amber', 'rose', 'slate', 'white', 'custom'];
+  const allowedMainBg = ['slate', 'white', 'warm', 'cool', 'custom'];
   const allowedColorMode = ['light', 'dark'];
-  const allowedCardSurfaceStyle = ['standard', 'soft', 'gradient'];
+  const allowedCardSurfaceStyle = ['standard', 'soft', 'gradient', 'custom'];
   const allowedRadius = ['sharp', 'medium', 'rounded'];
   const allowedShadow = ['flat', 'soft'];
   const allowedDensities = ['comfortable', 'compact'];
@@ -167,6 +213,40 @@ export function sanitizeAppearanceConfig(rawInput: unknown, current: AppearanceC
     if (typeof rawSections[k] === 'boolean') nextSections[k] = rawSections[k];
   }
 
+  const curCustom = current.custom_colors || DEFAULT_APPEARANCE_CONFIG.custom_colors;
+  const rawCustom = b.custom_colors && typeof b.custom_colors === 'object' ? b.custom_colors : {};
+  const nextCustomColors = {
+    sidebar_bg: sanitizeHexColor(rawCustom.sidebar_bg, curCustom.sidebar_bg),
+    header_bg: sanitizeHexColor(rawCustom.header_bg, curCustom.header_bg),
+    accent_color: sanitizeHexColor(rawCustom.accent_color, curCustom.accent_color),
+    main_bg: sanitizeHexColor(rawCustom.main_bg, curCustom.main_bg),
+    card_bg: sanitizeHexColor(rawCustom.card_bg, curCustom.card_bg),
+  };
+
+  const curGrad = current.custom_gradient || DEFAULT_APPEARANCE_CONFIG.custom_gradient;
+  const curGradTargets = curGrad.targets || DEFAULT_APPEARANCE_CONFIG.custom_gradient.targets;
+  const rawGrad = b.custom_gradient && typeof b.custom_gradient === 'object' ? b.custom_gradient : {};
+  const rawGradTargets = rawGrad.targets && typeof rawGrad.targets === 'object' ? rawGrad.targets : {};
+  const parsedAngle = Number(rawGrad.angle);
+  const nextAngle = Number.isFinite(parsedAngle)
+    ? Math.min(360, Math.max(0, Math.round(parsedAngle)))
+    : curGrad.angle;
+
+  const nextCustomGradient = {
+    enabled: typeof rawGrad.enabled === 'boolean' ? rawGrad.enabled : curGrad.enabled,
+    angle: nextAngle,
+    use_via: typeof rawGrad.use_via === 'boolean' ? rawGrad.use_via : curGrad.use_via,
+    from_color: sanitizeHexColor(rawGrad.from_color, curGrad.from_color),
+    via_color: sanitizeHexColor(rawGrad.via_color, curGrad.via_color),
+    to_color: sanitizeHexColor(rawGrad.to_color, curGrad.to_color),
+    targets: {
+      main_bg: typeof rawGradTargets.main_bg === 'boolean' ? rawGradTargets.main_bg : curGradTargets.main_bg,
+      header: typeof rawGradTargets.header === 'boolean' ? rawGradTargets.header : curGradTargets.header,
+      sidebar: typeof rawGradTargets.sidebar === 'boolean' ? rawGradTargets.sidebar : curGradTargets.sidebar,
+      cards: typeof rawGradTargets.cards === 'boolean' ? rawGradTargets.cards : curGradTargets.cards,
+    },
+  };
+
   return {
     app_name: String(b.app_name ?? current.app_name).trim().slice(0, 80) || DEFAULT_APPEARANCE_CONFIG.app_name,
     company_name: String(b.company_name ?? current.company_name).trim().slice(0, 100) || DEFAULT_APPEARANCE_CONFIG.company_name,
@@ -191,6 +271,8 @@ export function sanitizeAppearanceConfig(rawInput: unknown, current: AppearanceC
     card_surface_style: allowedCardSurfaceStyle.includes(b.card_surface_style)
       ? b.card_surface_style
       : current.card_surface_style,
+    custom_colors: nextCustomColors,
+    custom_gradient: nextCustomGradient,
     card_radius: allowedRadius.includes(b.card_radius) ? b.card_radius : current.card_radius,
     card_shadow: allowedShadow.includes(b.card_shadow) ? b.card_shadow : current.card_shadow,
     table_density: allowedDensities.includes(b.table_density) ? b.table_density : current.table_density,

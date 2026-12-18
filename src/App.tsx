@@ -38,6 +38,14 @@ import ManualPaymentsAndExpensesView from './components/ManualPaymentsAndExpense
 import TransactionsHubView from './components/TransactionsHubView.tsx';
 import TripayAndReconciliationView from './components/TripayAndReconciliationView.tsx';
 import { AppearanceConfig, DEFAULT_APPEARANCE_CONFIG, apiFetch, formatRp, setSessionToken } from './lib/api.ts';
+import {
+  buildCustomGradientCss,
+  getContrastTextHex,
+  isLightGradient,
+  isLightHex,
+  mergeAppearanceConfig,
+  normalizeHex,
+} from './lib/theme.ts';
 
 type NavKey =
   | 'dashboard'
@@ -98,6 +106,15 @@ const SIDEBAR_THEME_CLASSES: Record<
     groupLabel: 'text-slate-400',
     idle: 'text-slate-600 hover:bg-slate-100 hover:text-slate-900',
   },
+  custom: {
+    aside: 'bg-slate-900 text-slate-200 border-slate-800',
+    border: 'border-slate-800',
+    logoBox: 'bg-white text-slate-900',
+    title: 'text-white',
+    subtitle: 'text-slate-400',
+    groupLabel: 'text-slate-400',
+    idle: 'text-slate-300 hover:bg-slate-800 hover:text-white',
+  },
 };
 
 const ACCENT_ACTIVE_CLASSES: Record<AppearanceConfig['accent_color'], string> = {
@@ -106,6 +123,7 @@ const ACCENT_ACTIVE_CLASSES: Record<AppearanceConfig['accent_color'], string> = 
   indigo: 'bg-indigo-600 text-white shadow-sm',
   teal: 'bg-teal-600 text-white shadow-sm',
   rose: 'bg-rose-600 text-white shadow-sm',
+  custom: 'shadow-sm',
 };
 
 const HEADER_THEME_CLASSES: Record<
@@ -182,6 +200,15 @@ const HEADER_THEME_CLASSES: Record<
     searchInput:
       'bg-slate-50 text-slate-800 placeholder:text-slate-400 border-slate-200 focus:bg-white focus:ring-2 focus:ring-slate-900/20',
     actionBtn: 'text-slate-700 border-slate-200 bg-white hover:bg-slate-50',
+    badge: 'bg-rose-600 text-white ring-2 ring-white',
+  },
+  custom: {
+    bar: 'bg-slate-100 border-slate-200 text-slate-900',
+    title: 'text-slate-900',
+    icon: 'text-slate-700 hover:bg-black/5',
+    searchInput:
+      'bg-white/90 text-slate-800 placeholder:text-slate-400 border-slate-200 focus:bg-white focus:ring-2 focus:ring-slate-400/40',
+    actionBtn: 'text-slate-700 border-slate-200 bg-white/85 hover:bg-white',
     badge: 'bg-rose-600 text-white ring-2 ring-white',
   },
 };
@@ -269,26 +296,7 @@ export default function App() {
           setInitialized(Boolean(statusRes.value?.initialized));
         }
         if (brandRes.status === 'fulfilled' && brandRes.value) {
-          setAppearance({
-            ...DEFAULT_APPEARANCE_CONFIG,
-            ...brandRes.value,
-            nav_visibility: {
-              ...DEFAULT_APPEARANCE_CONFIG.nav_visibility,
-              ...(brandRes.value.nav_visibility || {}),
-            },
-            nav_labels: {
-              ...DEFAULT_APPEARANCE_CONFIG.nav_labels,
-              ...(brandRes.value.nav_labels || {}),
-            },
-            feature_prefs: {
-              ...DEFAULT_APPEARANCE_CONFIG.feature_prefs,
-              ...(brandRes.value.feature_prefs || {}),
-            },
-            dashboard_sections: {
-              ...DEFAULT_APPEARANCE_CONFIG.dashboard_sections,
-              ...(brandRes.value.dashboard_sections || {}),
-            },
-          });
+          setAppearance(mergeAppearanceConfig(brandRes.value));
           try {
             if (localStorage.getItem('perwira_sidebar_collapsed') === null && brandRes.value.sidebar_default_collapsed) {
               setSidebarCollapsed(true);
@@ -456,26 +464,7 @@ export default function App() {
       } catch {
         // ignore
       }
-      setAppearance({
-        ...DEFAULT_APPEARANCE_CONFIG,
-        ...cfg,
-        nav_visibility: {
-          ...DEFAULT_APPEARANCE_CONFIG.nav_visibility,
-          ...(cfg.nav_visibility || {}),
-        },
-        nav_labels: {
-          ...DEFAULT_APPEARANCE_CONFIG.nav_labels,
-          ...(cfg.nav_labels || {}),
-        },
-        feature_prefs: {
-          ...DEFAULT_APPEARANCE_CONFIG.feature_prefs,
-          ...(cfg.feature_prefs || {}),
-        },
-        dashboard_sections: {
-          ...DEFAULT_APPEARANCE_CONFIG.dashboard_sections,
-          ...(cfg.dashboard_sections || {}),
-        },
-      });
+      setAppearance(mergeAppearanceConfig(cfg));
     };
     window.addEventListener('perwira:refresh-alerts', onRefreshAlerts);
     window.addEventListener('perwira:session-expired', onSessionExpired);
@@ -834,22 +823,91 @@ export default function App() {
       ? 'card-radius-medium'
       : '';
   const shadowClass = appearance.card_shadow === 'soft' ? 'card-shadow-soft' : '';
-  const cardSurfaceClass =
-    appearance.card_surface_style === 'gradient'
-      ? 'card-style-gradient'
-      : appearance.card_surface_style === 'standard'
-      ? 'card-style-standard'
-      : 'card-style-soft';
+
+  const customColors = appearance.custom_colors || DEFAULT_APPEARANCE_CONFIG.custom_colors!;
+  const customGradient = appearance.custom_gradient || DEFAULT_APPEARANCE_CONFIG.custom_gradient!;
+  const customGradientCss = customGradient.enabled ? buildCustomGradientCss(customGradient) : '';
+
+  const useCustomCardsGrad = !isDarkMode && customGradient.enabled && Boolean(customGradient.targets?.cards);
+  const useCustomCardsSolid = !isDarkMode && !useCustomCardsGrad && appearance.card_surface_style === 'custom';
+  const cardSurfaceClass = useCustomCardsGrad
+    ? 'card-style-custom-gradient'
+    : useCustomCardsSolid
+    ? 'card-style-custom'
+    : appearance.card_surface_style === 'gradient'
+    ? 'card-style-gradient'
+    : appearance.card_surface_style === 'standard'
+    ? 'card-style-standard'
+    : 'card-style-soft';
+
+  const useCustomMainBgGrad = !isDarkMode && customGradient.enabled && Boolean(customGradient.targets?.main_bg);
+  const useCustomMainBgSolid = !isDarkMode && !useCustomMainBgGrad && appearance.main_bg_theme === 'custom';
+
+  const useCustomSidebarGrad = !isDarkMode && customGradient.enabled && Boolean(customGradient.targets?.sidebar);
+  const useCustomSidebarSolid = !isDarkMode && !useCustomSidebarGrad && appearance.sidebar_theme === 'custom';
+  const customSidebarActive = useCustomSidebarGrad || useCustomSidebarSolid;
+  const sidebarBgHex = normalizeHex(customColors.sidebar_bg, '#0f172a');
+  const sidebarIsLight = useCustomSidebarGrad ? isLightGradient(customGradient) : isLightHex(sidebarBgHex);
+  const customSidebarStyle: Record<string, string> | undefined = customSidebarActive
+    ? {
+        ...(useCustomSidebarGrad ? { backgroundImage: customGradientCss } : { backgroundColor: sidebarBgHex }),
+        color: sidebarIsLight ? '#0f172a' : '#f8fafc',
+        borderColor: sidebarIsLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.12)',
+        '--sidebar-fg': sidebarIsLight ? '#0f172a' : '#ffffff',
+        '--sidebar-muted': sidebarIsLight ? '#475569' : '#cbd5e1',
+        '--sidebar-hover-bg': sidebarIsLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255, 255, 255, 0.10)',
+      }
+    : undefined;
+
+  const useCustomHeaderGrad = !isDarkMode && customGradient.enabled && Boolean(customGradient.targets?.header);
+  const useCustomHeaderSolid = !isDarkMode && !useCustomHeaderGrad && appearance.header_theme === 'custom';
+  const customHeaderActive = useCustomHeaderGrad || useCustomHeaderSolid;
+  const headerBgHex = normalizeHex(customColors.header_bg, '#f0f9ff');
+  const headerIsLight = useCustomHeaderGrad ? isLightGradient(customGradient) : isLightHex(headerBgHex);
+  const customHeaderStyle: Record<string, string> | undefined = customHeaderActive
+    ? {
+        ...(useCustomHeaderGrad ? { backgroundImage: customGradientCss } : { backgroundColor: headerBgHex }),
+        color: headerIsLight ? '#0f172a' : '#f8fafc',
+        borderColor: headerIsLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.16)',
+      }
+    : undefined;
+
+  const accentHex = normalizeHex(customColors.accent_color, '#2563eb');
+  const useCustomAccent = appearance.accent_color === 'custom';
+  const customActiveNavStyle = useCustomAccent
+    ? { backgroundColor: accentHex, color: getContrastTextHex(accentHex) }
+    : undefined;
+
+  const shellStyle: Record<string, string> = {
+    '--app-card-bg': normalizeHex(customColors.card_bg, '#ffffff'),
+    '--app-card-gradient': customGradientCss || 'linear-gradient(155deg, #ffffff 0%, #f8fafc 100%)',
+    '--app-accent': accentHex,
+    '--app-accent-fg': getContrastTextHex(accentHex),
+    ...(useCustomMainBgGrad
+      ? { backgroundImage: customGradientCss }
+      : useCustomMainBgSolid
+      ? { backgroundColor: normalizeHex(customColors.main_bg, '#f2f4f7') }
+      : {}),
+  };
 
   return (
-    <div className={`min-h-screen flex app-shell-bg ${mainBgClass} ${radiusClass} ${shadowClass} ${cardSurfaceClass}`}>
+    <div
+      style={shellStyle}
+      className={`min-h-screen flex app-shell-bg ${mainBgClass} ${radiusClass} ${shadowClass} ${cardSurfaceClass}`}
+    >
       {/* Sidebar Desktop */}
       <aside
-        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r transition-all duration-200 z-20 ${themeStyle.aside} ${
-          sidebarCollapsed ? 'lg:w-0 lg:overflow-hidden lg:border-r-0 lg:pointer-events-none' : 'lg:w-64'
-        }`}
+        style={customSidebarStyle}
+        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 border-r transition-all duration-200 z-20 ${
+          customSidebarActive ? '' : themeStyle.aside
+        } ${sidebarCollapsed ? 'lg:w-0 lg:overflow-hidden lg:border-r-0 lg:pointer-events-none' : 'lg:w-64'}`}
       >
-        <div className={`h-16 px-4 flex items-center justify-between gap-2 border-b ${themeStyle.border} shrink-0`}>
+        <div
+          style={customSidebarActive ? { borderColor: customSidebarStyle?.borderColor } : undefined}
+          className={`h-16 px-4 flex items-center justify-between gap-2 border-b ${
+            customSidebarActive ? '' : themeStyle.border
+          } shrink-0`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             {appearance.company_logo_data_url ? (
               <img
@@ -858,20 +916,40 @@ export default function App() {
                 className="w-8 h-8 rounded-lg object-contain bg-white p-0.5 shrink-0 border border-slate-200/40"
               />
             ) : (
-              <div className={`w-8 h-8 rounded-lg ${themeStyle.logoBox} flex items-center justify-center shrink-0`}>
+              <div
+                style={
+                  customSidebarActive
+                    ? {
+                        backgroundColor: sidebarIsLight ? '#0f172a' : '#ffffff',
+                        color: sidebarIsLight ? '#ffffff' : '#0f172a',
+                      }
+                    : undefined
+                }
+                className={`w-8 h-8 rounded-lg ${customSidebarActive ? '' : themeStyle.logoBox} flex items-center justify-center shrink-0`}
+              >
                 <Building2 className="w-4 h-4" />
               </div>
             )}
             <div className="min-w-0">
-              <div className={`text-sm font-semibold ${themeStyle.title} truncate`}>{appearance.app_name}</div>
-              <div className={`text-[11px] ${themeStyle.subtitle} truncate`}>{appearance.company_name}</div>
+              <div
+                style={customSidebarActive ? { color: sidebarIsLight ? '#0f172a' : '#ffffff' } : undefined}
+                className={`text-sm font-semibold ${customSidebarActive ? '' : themeStyle.title} truncate`}
+              >
+                {appearance.app_name}
+              </div>
+              <div
+                style={customSidebarActive ? { color: sidebarIsLight ? '#475569' : '#cbd5e1' } : undefined}
+                className={`text-[11px] ${customSidebarActive ? '' : themeStyle.subtitle} truncate`}
+              >
+                {appearance.company_name}
+              </div>
             </div>
           </div>
           <button
             type="button"
             onClick={toggleSidebarCollapsed}
             title="Sembunyikan Sidebar"
-            className={`p-1.5 rounded-lg ${themeStyle.idle} shrink-0`}
+            className={`p-1.5 rounded-lg ${customSidebarActive ? 'custom-sidebar-idle' : themeStyle.idle} shrink-0`}
           >
             <PanelLeftClose className="w-4 h-4" />
           </button>
@@ -883,7 +961,12 @@ export default function App() {
             if (visibleItems.length === 0) return null;
             return (
               <div key={group.label}>
-                <div className={`px-3 mb-1.5 text-[11px] font-medium ${themeStyle.groupLabel}`}>{group.label}</div>
+                <div
+                  style={customSidebarActive ? { color: sidebarIsLight ? '#64748b' : '#cbd5e1' } : undefined}
+                  className={`px-3 mb-1.5 text-[11px] font-medium ${customSidebarActive ? '' : themeStyle.groupLabel}`}
+                >
+                  {group.label}
+                </div>
                 <div className="space-y-0.5">
                   {visibleItems.map((item) => {
                     const Icon = item.icon;
@@ -898,8 +981,13 @@ export default function App() {
                       <button
                         key={item.key}
                         onClick={() => navigateTo(item.key)}
+                        style={active ? customActiveNavStyle : undefined}
                         className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors text-left ${
-                          active ? activeItemClass : themeStyle.idle
+                          active
+                            ? activeItemClass
+                            : customSidebarActive
+                            ? 'custom-sidebar-idle'
+                            : themeStyle.idle
                         }`}
                       >
                         <Icon className="w-4 h-4 shrink-0" />
@@ -922,10 +1010,21 @@ export default function App() {
           })}
         </nav>
 
-        <div className={`p-3.5 border-t ${themeStyle.border} text-xs flex items-center justify-between gap-2`}>
+        <div
+          style={customSidebarActive ? { borderColor: customSidebarStyle?.borderColor } : undefined}
+          className={`p-3.5 border-t ${customSidebarActive ? '' : themeStyle.border} text-xs flex items-center justify-between gap-2`}
+        >
           <div className="min-w-0">
-            <div className={`font-medium ${themeStyle.title} truncate`}>{user.full_name}</div>
-            <div className={`${themeStyle.subtitle} mt-0.5 truncate`}>
+            <div
+              style={customSidebarActive ? { color: sidebarIsLight ? '#0f172a' : '#ffffff' } : undefined}
+              className={`font-medium ${customSidebarActive ? '' : themeStyle.title} truncate`}
+            >
+              {user.full_name}
+            </div>
+            <div
+              style={customSidebarActive ? { color: sidebarIsLight ? '#475569' : '#cbd5e1' } : undefined}
+              className={`${customSidebarActive ? '' : themeStyle.subtitle} mt-0.5 truncate`}
+            >
               {user.role.replace('_', ' ')} · @{user.username}
             </div>
           </div>
@@ -933,7 +1032,7 @@ export default function App() {
             type="button"
             onClick={openSelfProfileModal}
             title="Edit Profil & Kata Sandi"
-            className={`p-1.5 rounded-lg shrink-0 ${themeStyle.idle}`}
+            className={`p-1.5 rounded-lg shrink-0 ${customSidebarActive ? 'custom-sidebar-idle' : themeStyle.idle}`}
           >
             <KeyRound className="w-3.5 h-3.5" />
           </button>
@@ -944,10 +1043,25 @@ export default function App() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-slate-900/50" onClick={() => setMobileMenuOpen(false)} />
-          <aside className={`relative w-64 flex flex-col h-full z-10 border-r ${themeStyle.aside}`}>
-            <div className={`h-14 px-4 flex items-center justify-between border-b ${themeStyle.border}`}>
-              <span className={`text-sm font-semibold ${themeStyle.title}`}>{appearance.app_name}</span>
-              <button onClick={() => setMobileMenuOpen(false)} className={themeStyle.subtitle}>
+          <aside
+            style={customSidebarStyle}
+            className={`relative w-64 flex flex-col h-full z-10 border-r ${customSidebarActive ? '' : themeStyle.aside}`}
+          >
+            <div
+              style={customSidebarActive ? { borderColor: customSidebarStyle?.borderColor } : undefined}
+              className={`h-14 px-4 flex items-center justify-between border-b ${customSidebarActive ? '' : themeStyle.border}`}
+            >
+              <span
+                style={customSidebarActive ? { color: sidebarIsLight ? '#0f172a' : '#ffffff' } : undefined}
+                className={`text-sm font-semibold ${customSidebarActive ? '' : themeStyle.title}`}
+              >
+                {appearance.app_name}
+              </span>
+              <button
+                onClick={() => setMobileMenuOpen(false)}
+                style={customSidebarActive ? { color: sidebarIsLight ? '#475569' : '#cbd5e1' } : undefined}
+                className={customSidebarActive ? '' : themeStyle.subtitle}
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -957,7 +1071,12 @@ export default function App() {
                 if (visibleItems.length === 0) return null;
                 return (
                   <div key={group.label}>
-                    <div className={`px-3 mb-1 text-[11px] ${themeStyle.groupLabel}`}>{group.label}</div>
+                    <div
+                      style={customSidebarActive ? { color: sidebarIsLight ? '#64748b' : '#cbd5e1' } : undefined}
+                      className={`px-3 mb-1 text-[11px] ${customSidebarActive ? '' : themeStyle.groupLabel}`}
+                    >
+                      {group.label}
+                    </div>
                     {visibleItems.map((item) => {
                       const Icon = item.icon;
                       const active = activeNav === item.key;
@@ -974,8 +1093,13 @@ export default function App() {
                             navigateTo(item.key);
                             setMobileMenuOpen(false);
                           }}
+                          style={active ? customActiveNavStyle : undefined}
                           className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium text-left ${
-                            active ? activeItemClass : themeStyle.idle
+                            active
+                              ? activeItemClass
+                              : customSidebarActive
+                              ? 'custom-sidebar-idle'
+                              : themeStyle.idle
                           }`}
                         >
                           <Icon className="w-4 h-4 shrink-0" />
@@ -996,10 +1120,23 @@ export default function App() {
                 );
               })}
             </nav>
-            <div className={`p-3.5 border-t ${themeStyle.border} text-xs flex items-center justify-between gap-2`}>
+            <div
+              style={customSidebarActive ? { borderColor: customSidebarStyle?.borderColor } : undefined}
+              className={`p-3.5 border-t ${customSidebarActive ? '' : themeStyle.border} text-xs flex items-center justify-between gap-2`}
+            >
               <div className="min-w-0">
-                <div className={`font-medium ${themeStyle.title} truncate`}>{user.full_name}</div>
-                <div className={`${themeStyle.subtitle} truncate`}>{user.role.replace('_', ' ')}</div>
+                <div
+                  style={customSidebarActive ? { color: sidebarIsLight ? '#0f172a' : '#ffffff' } : undefined}
+                  className={`font-medium ${customSidebarActive ? '' : themeStyle.title} truncate`}
+                >
+                  {user.full_name}
+                </div>
+                <div
+                  style={customSidebarActive ? { color: sidebarIsLight ? '#475569' : '#cbd5e1' } : undefined}
+                  className={`${customSidebarActive ? '' : themeStyle.subtitle} truncate`}
+                >
+                  {user.role.replace('_', ' ')}
+                </div>
               </div>
               <button
                 type="button"
@@ -1007,7 +1144,9 @@ export default function App() {
                   setMobileMenuOpen(false);
                   openSelfProfileModal();
                 }}
-                className={`px-2 py-1 rounded-md text-[11px] inline-flex items-center gap-1 ${themeStyle.idle}`}
+                className={`px-2 py-1 rounded-md text-[11px] inline-flex items-center gap-1 ${
+                  customSidebarActive ? 'custom-sidebar-idle' : themeStyle.idle
+                }`}
               >
                 <KeyRound className="w-3.5 h-3.5" />
                 Profil
@@ -1020,11 +1159,17 @@ export default function App() {
       {/* Main Content */}
       <div className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${sidebarCollapsed ? 'lg:pl-0' : 'lg:pl-64'}`}>
         {/* Top Bar */}
-        <header className={`h-16 border-b px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 ${headerStyle.bar}`}>
+        <header
+          style={customHeaderStyle}
+          className={`h-16 border-b px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-30 ${
+            customHeaderActive ? '' : headerStyle.bar
+          }`}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
-              className={`lg:hidden p-1.5 rounded-lg ${headerStyle.icon}`}
+              style={customHeaderActive ? { color: headerIsLight ? '#0f172a' : '#ffffff' } : undefined}
+              className={`lg:hidden p-1.5 rounded-lg ${customHeaderActive ? 'hover:bg-black/10' : headerStyle.icon}`}
               aria-label="Buka Menu"
             >
               <Menu className="w-5 h-5" />
@@ -1034,25 +1179,38 @@ export default function App() {
                 type="button"
                 onClick={toggleSidebarCollapsed}
                 title="Tampilkan Sidebar"
-                className={`hidden lg:inline-flex p-1.5 rounded-lg ${headerStyle.icon}`}
+                style={customHeaderActive ? { color: headerIsLight ? '#0f172a' : '#ffffff' } : undefined}
+                className={`hidden lg:inline-flex p-1.5 rounded-lg ${customHeaderActive ? 'hover:bg-black/10' : headerStyle.icon}`}
               >
                 <Menu className="w-5 h-5" />
               </button>
             )}
-            <div className={`text-sm sm:text-[15px] font-semibold truncate ${headerStyle.title}`}>
+            <div
+              style={customHeaderActive ? { color: headerIsLight ? '#0f172a' : '#ffffff' } : undefined}
+              className={`text-sm sm:text-[15px] font-semibold truncate ${customHeaderActive ? '' : headerStyle.title}`}
+            >
               {navLabelMap[activeNav]}
             </div>
           </div>
 
           {/* Global Search Desktop */}
           <div className="relative hidden md:block w-48 md:w-56 lg:w-80 xl:w-96 group">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 transition-colors" />
+            <Search
+              style={customHeaderActive && !headerIsLight ? { color: 'rgba(255,255,255,0.75)' } : undefined}
+              className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 transition-colors"
+            />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari pelanggan, invoice, ref Tripay, jurnal, biaya..."
-              className={`w-full pl-8 pr-3 py-1.5 text-xs border rounded-lg focus:outline-none transition-colors ${headerStyle.searchInput}`}
+              className={`w-full pl-8 pr-3 py-1.5 text-xs border rounded-lg focus:outline-none transition-colors ${
+                customHeaderActive
+                  ? headerIsLight
+                    ? 'bg-white/90 text-slate-900 placeholder:text-slate-400 border-slate-300/70 focus:bg-white'
+                    : 'bg-white/15 text-white placeholder:text-white/70 border-white/25 focus:bg-white/25'
+                  : headerStyle.searchInput
+              }`}
             />
             {searchResults && (
               <div className="absolute left-0 right-0 mt-1.5 bg-white text-slate-900 border border-slate-200 rounded-xl shadow-lg p-3 z-50 max-h-80 overflow-y-auto space-y-1.5 text-xs">
@@ -1155,7 +1313,8 @@ export default function App() {
             <button
               type="button"
               onClick={() => setMobileSearchOpen((v) => !v)}
-              className={`md:hidden p-2 rounded-lg ${headerStyle.icon}`}
+              style={customHeaderActive ? { color: headerIsLight ? '#0f172a' : '#ffffff' } : undefined}
+              className={`md:hidden p-2 rounded-lg ${customHeaderActive ? 'hover:bg-black/10' : headerStyle.icon}`}
               title="Pencarian Global"
             >
               <Search className="w-4 h-4" />
@@ -1164,7 +1323,8 @@ export default function App() {
             <button
               type="button"
               onClick={toggleColorMode}
-              className={`p-2 rounded-lg ${headerStyle.icon}`}
+              style={customHeaderActive ? { color: headerIsLight ? '#0f172a' : '#ffffff' } : undefined}
+              className={`p-2 rounded-lg ${customHeaderActive ? 'hover:bg-black/10' : headerStyle.icon}`}
               title={isDarkMode ? 'Beralih ke Mode Terang' : 'Beralih ke Mode Gelap'}
               aria-label={isDarkMode ? 'Mode Terang' : 'Mode Gelap'}
             >
@@ -1177,12 +1337,17 @@ export default function App() {
                   loadNotifications();
                   setShowNotif(!showNotif);
                 }}
-                className={`p-2 rounded-lg relative ${headerStyle.icon}`}
+                style={customHeaderActive ? { color: headerIsLight ? '#0f172a' : '#ffffff' } : undefined}
+                className={`p-2 rounded-lg relative ${customHeaderActive ? 'hover:bg-black/10' : headerStyle.icon}`}
                 title="Notifikasi Transaksi & Rekonsiliasi"
               >
                 <Bell className="w-4 h-4" />
                 {totalAlerts > 0 && (
-                  <span className={`absolute -top-0.5 -right-0.5 text-[10px] font-mono font-semibold px-1 rounded ${headerStyle.badge}`}>
+                  <span
+                    className={`absolute -top-0.5 -right-0.5 text-[10px] font-mono font-semibold px-1 rounded ${
+                      customHeaderActive ? 'bg-rose-600 text-white ring-2 ring-white/80' : headerStyle.badge
+                    }`}
+                  >
                     {totalAlerts > 99 ? '99+' : totalAlerts}
                   </span>
                 )}
@@ -1222,14 +1387,23 @@ export default function App() {
               type="button"
               onClick={openSelfProfileModal}
               title="Edit Profil & Kata Sandi"
-              className={`hidden sm:inline-flex lg:hidden p-2 rounded-lg ${headerStyle.icon}`}
+              style={customHeaderActive ? { color: headerIsLight ? '#0f172a' : '#ffffff' } : undefined}
+              className={`hidden sm:inline-flex lg:hidden p-2 rounded-lg ${
+                customHeaderActive ? 'hover:bg-black/10' : headerStyle.icon
+              }`}
             >
               <KeyRound className="w-4 h-4" />
             </button>
 
             <button
               onClick={handleLogout}
-              className={`px-3 py-1.5 text-xs font-medium border rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 ${headerStyle.actionBtn}`}
+              className={`px-3 py-1.5 text-xs font-medium border rounded-lg flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                customHeaderActive
+                  ? headerIsLight
+                    ? 'bg-white/85 text-slate-800 border-slate-300/70 hover:bg-white'
+                    : 'bg-white/15 text-white border-white/25 hover:bg-white/25'
+                  : headerStyle.actionBtn
+              }`}
             >
               <LogOut className="w-3.5 h-3.5" />
               Keluar
