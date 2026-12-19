@@ -184,7 +184,7 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   table_density: 'comfortable',
   table_zebra: true,
   table_row_odd_bg: '#ffffff',
-  table_row_even_bg: '#edf2f7',
+  table_row_even_bg: '#f3f4f6',
   table_divider_color: '#e5e7eb',
   font_scale: 'normal',
   font_family: 'dm-sans',

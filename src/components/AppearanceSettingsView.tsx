@@ -426,7 +426,7 @@ export default function AppearanceSettingsView({
       : '#141e31'
     : form.table_zebra === false
     ? previewRowOdd
-    : normalizeHex(form.table_row_even_bg, '#edf2f7');
+    : normalizeHex(form.table_row_even_bg, '#f3f4f6');
   const previewDividerColor = previewIsDark ? '#283548' : normalizeHex(form.table_divider_color, '#e5e7eb');
 
   const previewCardStyle: React.CSSProperties = {
@@ -1301,17 +1301,17 @@ export default function AppearanceSettingsView({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="text-xs font-semibold text-slate-900">
-                        Warna Baris 1, Baris 2 &amp; Garis Pemisah (Semua Fitur)
+                        Zebra Striping &amp; Garis Pemisah Baris (Semua Fitur)
                       </span>
                       <span className="text-[11px] text-slate-500 ml-2">
-                        Berlaku di seluruh tabel &amp; daftar modul (Mode Terang)
+                        Berlaku di seluruh tabel &amp; daftar data website (Mode Terang)
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {TABLE_THEME_PRESETS.map((preset) => {
                         const active =
                           normalizeHex(form.table_row_odd_bg, '#ffffff') === preset.odd &&
-                          normalizeHex(form.table_row_even_bg, '#edf2f7') === preset.even &&
+                          normalizeHex(form.table_row_even_bg, '#f3f4f6') === preset.even &&
                           normalizeHex(form.table_divider_color, '#e5e7eb') === preset.divider;
                         return (
                           <button
@@ -1344,12 +1344,22 @@ export default function AppearanceSettingsView({
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-medium text-slate-700">Baris 1 (Ganjil)</span>
-                        <span className="text-[10px] text-slate-400">Baris 1, 3, 5…</span>
+                      <div className="flex items-center justify-between text-[11px] gap-2">
+                        <span className="font-medium text-slate-700">Baris Ganjil (1, 3, 5…)</span>
+                        {normalizeHex(form.table_row_odd_bg, '#ffffff') !== '#ffffff' ? (
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, table_row_odd_bg: '#ffffff' })}
+                            className="text-[10px] font-medium text-blue-600 hover:underline whitespace-nowrap"
+                          >
+                            Reset #FFFFFF
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">Default #FFFFFF</span>
+                        )}
                       </div>
                       <CompactColorPicker
-                        label="Warna Baris 1 (Ganjil)"
+                        label="Warna Baris Ganjil (1, 3, 5…)"
                         value={form.table_row_odd_bg || '#ffffff'}
                         fallback="#ffffff"
                         onChange={(hex) => setForm({ ...form, table_row_odd_bg: hex })}
@@ -1357,14 +1367,24 @@ export default function AppearanceSettingsView({
                     </div>
 
                     <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-medium text-slate-700">Baris 2 (Genap)</span>
-                        <span className="text-[10px] text-slate-400">Baris 2, 4, 6…</span>
+                      <div className="flex items-center justify-between text-[11px] gap-2">
+                        <span className="font-medium text-slate-700">Baris Genap (2, 4, 6…)</span>
+                        {normalizeHex(form.table_row_even_bg, '#f3f4f6') !== '#f3f4f6' ? (
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, table_row_even_bg: '#f3f4f6' })}
+                            className="text-[10px] font-medium text-blue-600 hover:underline whitespace-nowrap"
+                          >
+                            Reset #F3F4F6
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">Default #F3F4F6</span>
+                        )}
                       </div>
                       <CompactColorPicker
-                        label="Warna Baris 2 (Genap)"
-                        value={form.table_row_even_bg || '#edf2f7'}
-                        fallback="#edf2f7"
+                        label="Warna Baris Genap (2, 4, 6…)"
+                        value={form.table_row_even_bg || '#f3f4f6'}
+                        fallback="#f3f4f6"
                         onChange={(hex) => setForm({ ...form, table_row_even_bg: hex })}
                       />
                     </div>

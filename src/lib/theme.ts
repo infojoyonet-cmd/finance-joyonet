@@ -72,7 +72,7 @@ export interface TableThemePreset {
 }
 
 export const TABLE_THEME_PRESETS: TableThemePreset[] = [
-  { id: 'slate', label: 'Default (#E5E7EB)', odd: '#ffffff', even: '#edf2f7', divider: '#e5e7eb' },
+  { id: 'slate', label: 'Default (Putih / Abu)', odd: '#ffffff', even: '#f3f4f6', divider: '#e5e7eb' },
   { id: 'high', label: 'Kontras Tinggi', odd: '#ffffff', even: '#e2e8f0', divider: '#94a3b8' },
   { id: 'sky', label: 'Sky Lembut', odd: '#ffffff', even: '#e0f2fe', divider: '#bae6fd' },
   { id: 'emerald', label: 'Emerald', odd: '#ffffff', even: '#ecfdf5', divider: '#a7f3d0' },
@@ -97,7 +97,7 @@ export const TAILWIND_THEME_PACKS: TailwindThemePack[] = [
       card_border_width: 'thin',
       card_border_color: '#e2e8f0',
       table_row_odd_bg: '#ffffff',
-      table_row_even_bg: '#edf2f7',
+      table_row_even_bg: '#f3f4f6',
       table_divider_color: '#e5e7eb',
       custom_gradient: { ...DEFAULT_APPEARANCE_CONFIG.custom_gradient!, enabled: false },
     },

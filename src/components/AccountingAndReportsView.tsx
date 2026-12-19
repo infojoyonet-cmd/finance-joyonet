@@ -2273,7 +2273,7 @@ export default function AccountingAndReportsView({
                       .map((r: any) => (
                         <div
                           key={r.code}
-                          className="px-4 py-2.5 flex justify-between items-center odd:bg-white even:bg-emerald-50/55 hover:bg-emerald-100/50 transition-colors"
+                          className="px-4 py-2.5 flex justify-between items-center hover:bg-slate-50 transition-colors"
                         >
                           <span>
                             <span className="font-mono font-semibold text-emerald-800 mr-2.5">{r.code}</span>
@@ -2300,7 +2300,7 @@ export default function AccountingAndReportsView({
                       .map((e: any) => (
                         <div
                           key={e.code}
-                          className="px-4 py-2.5 flex justify-between items-center odd:bg-white even:bg-rose-50/55 hover:bg-rose-100/50 transition-colors"
+                          className="px-4 py-2.5 flex justify-between items-center hover:bg-slate-50 transition-colors"
                         >
                           <span>
                             <span className="font-mono font-semibold text-rose-800 mr-2.5">{e.code}</span>
@@ -2355,7 +2355,7 @@ export default function AccountingAndReportsView({
                           .map((a: any) => (
                             <div
                               key={a.code}
-                              className="px-4 py-2 flex justify-between odd:bg-white even:bg-sky-50/55 hover:bg-sky-100/50"
+                              className="px-4 py-2 flex justify-between hover:bg-slate-50"
                             >
                               <span>
                                 <span className="font-mono font-semibold text-sky-800 mr-2">{a.code}</span>
@@ -2374,7 +2374,7 @@ export default function AccountingAndReportsView({
                           .map((a: any) => (
                             <div
                               key={a.code}
-                              className="px-4 py-2 flex justify-between odd:bg-white even:bg-sky-50/55 hover:bg-sky-100/50"
+                              className="px-4 py-2 flex justify-between hover:bg-slate-50"
                             >
                               <span>
                                 <span className="font-mono font-semibold text-sky-800 mr-2">{a.code}</span>
@@ -2405,7 +2405,7 @@ export default function AccountingAndReportsView({
                           .map((l: any) => (
                             <div
                               key={l.code}
-                              className="px-4 py-2 flex justify-between odd:bg-white even:bg-amber-50/55 hover:bg-amber-100/50"
+                              className="px-4 py-2 flex justify-between hover:bg-slate-50"
                             >
                               <span>
                                 <span className="font-mono font-semibold text-amber-800 mr-2">{l.code}</span>
@@ -2424,7 +2424,7 @@ export default function AccountingAndReportsView({
                           .map((e: any) => (
                             <div
                               key={e.code}
-                              className="px-4 py-2 flex justify-between odd:bg-white even:bg-indigo-50/55 hover:bg-indigo-100/50"
+                              className="px-4 py-2 flex justify-between hover:bg-slate-50"
                             >
                               <span>
                                 <span className="font-mono font-semibold text-indigo-800 mr-2">{e.code}</span>
