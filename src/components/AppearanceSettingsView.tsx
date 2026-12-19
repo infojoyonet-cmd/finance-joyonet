@@ -426,7 +426,7 @@ export default function AppearanceSettingsView({
       : '#141e31'
     : form.table_zebra === false
     ? previewRowOdd
-    : normalizeHex(form.table_row_even_bg, '#f1f5f9');
+    : normalizeHex(form.table_row_even_bg, '#edf2f7');
   const previewDividerColor = previewIsDark ? '#283548' : normalizeHex(form.table_divider_color, '#cbd5e1');
 
   const previewCardStyle: React.CSSProperties = {
@@ -1311,7 +1311,7 @@ export default function AppearanceSettingsView({
                       {TABLE_THEME_PRESETS.map((preset) => {
                         const active =
                           normalizeHex(form.table_row_odd_bg, '#ffffff') === preset.odd &&
-                          normalizeHex(form.table_row_even_bg, '#f1f5f9') === preset.even &&
+                          normalizeHex(form.table_row_even_bg, '#edf2f7') === preset.even &&
                           normalizeHex(form.table_divider_color, '#cbd5e1') === preset.divider;
                         return (
                           <button
@@ -1363,8 +1363,8 @@ export default function AppearanceSettingsView({
                       </div>
                       <CompactColorPicker
                         label="Warna Baris 2 (Genap)"
-                        value={form.table_row_even_bg || '#f1f5f9'}
-                        fallback="#f1f5f9"
+                        value={form.table_row_even_bg || '#edf2f7'}
+                        fallback="#edf2f7"
                         onChange={(hex) => setForm({ ...form, table_row_even_bg: hex })}
                       />
                     </div>

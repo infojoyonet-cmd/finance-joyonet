@@ -72,8 +72,9 @@ export interface TableThemePreset {
 }
 
 export const TABLE_THEME_PRESETS: TableThemePreset[] = [
-  { id: 'slate', label: 'Slate Kontras', odd: '#ffffff', even: '#f1f5f9', divider: '#cbd5e1' },
-  { id: 'sky', label: 'Sky Lembut', odd: '#ffffff', even: '#f0f9ff', divider: '#bae6fd' },
+  { id: 'slate', label: 'Slate Kontras', odd: '#ffffff', even: '#edf2f7', divider: '#cbd5e1' },
+  { id: 'high', label: 'Kontras Tinggi', odd: '#ffffff', even: '#e2e8f0', divider: '#94a3b8' },
+  { id: 'sky', label: 'Sky Lembut', odd: '#ffffff', even: '#e0f2fe', divider: '#bae6fd' },
   { id: 'emerald', label: 'Emerald', odd: '#ffffff', even: '#ecfdf5', divider: '#a7f3d0' },
   { id: 'indigo', label: 'Indigo Halus', odd: '#ffffff', even: '#eef2ff', divider: '#c7d2fe' },
   { id: 'stone', label: 'Stone Hangat', odd: '#ffffff', even: '#f5f5f4', divider: '#d6d3d1' },
@@ -96,7 +97,7 @@ export const TAILWIND_THEME_PACKS: TailwindThemePack[] = [
       card_border_width: 'thin',
       card_border_color: '#e2e8f0',
       table_row_odd_bg: '#ffffff',
-      table_row_even_bg: '#f1f5f9',
+      table_row_even_bg: '#edf2f7',
       table_divider_color: '#cbd5e1',
       custom_gradient: { ...DEFAULT_APPEARANCE_CONFIG.custom_gradient!, enabled: false },
     },
