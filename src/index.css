@@ -59,30 +59,35 @@ html:not(.dark) .app-shell-bg .divide-y > :not(:last-child) {
   border-color: var(--app-table-divider, #e5e7eb);
 }
 
-/* Warna baris 1 (ganjil: #FFFFFF), baris 2 (genap: #F3F4F6), dan header default di seluruh tabel & daftar data */
+/* Header tabel netral — tidak ikut berubah saat warna Baris Genap diganti */
 html:not(.dark) .app-shell-bg table:not([data-no-zebra]) thead tr:not([class*="bg-"]) {
-  background-color: var(--app-table-row-even, #f3f4f6);
+  background-color: #f8fafc;
 }
 
-html:not(.dark) .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(odd) {
+/* Zebra Striping pada BARIS DATA tabel (tbody) & daftar data (.divide-y) */
+html:not(.dark) .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) > tbody > tr:where(:not(:has(> td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"])):nth-child(odd) {
   background-color: var(--app-table-row-odd, #ffffff);
 }
 
-html:not(.dark) .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(even) {
+html:not(.dark) .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) > tbody > tr:where(:not(:has(> td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"])):nth-child(even) {
   background-color: var(--app-table-row-even, #f3f4f6);
 }
 
-html:not(.dark) .app-shell-bg:not(.no-zebra) .divide-y > *:not(tr):not([data-no-zebra]):not([class*="bg-slate-9"]):not([class*="bg-sky-9"]):not([class*="bg-emerald-9"]):not([class*="bg-amber-9"]):not([class*="bg-rose-9"]):not([class*="bg-indigo-9"]):nth-child(odd) {
+html:not(.dark) .app-shell-bg:not(.no-zebra) .divide-y > *:where(:not(tr):not([data-no-zebra]):not([class*="bg-slate-9"]):not([class*="bg-sky-9"]):not([class*="bg-emerald-9"]):not([class*="bg-amber-9"]):not([class*="bg-rose-9"]):not([class*="bg-indigo-9"])):nth-child(odd) {
   background-color: var(--app-table-row-odd, #ffffff);
 }
 
-html:not(.dark) .app-shell-bg:not(.no-zebra) .divide-y > *:not(tr):not([data-no-zebra]):not([class*="bg-slate-9"]):not([class*="bg-sky-9"]):not([class*="bg-emerald-9"]):not([class*="bg-amber-9"]):not([class*="bg-rose-9"]):not([class*="bg-indigo-9"]):nth-child(even) {
+html:not(.dark) .app-shell-bg:not(.no-zebra) .divide-y > *:where(:not(tr):not([data-no-zebra]):not([class*="bg-slate-9"]):not([class*="bg-sky-9"]):not([class*="bg-emerald-9"]):not([class*="bg-amber-9"]):not([class*="bg-rose-9"]):not([class*="bg-indigo-9"])):nth-child(even) {
   background-color: var(--app-table-row-even, #f3f4f6);
 }
 
-html:not(.dark) .app-shell-bg table:not([data-no-zebra]) tbody tr:not([class*="bg-slate-9"]):hover {
+html:not(.dark) .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) > tbody > tr:not([class*="bg-slate-9"]):hover {
   background-color: #e5e7eb;
-  background-color: color-mix(in srgb, var(--app-accent, #2563eb) 9%, var(--app-table-row-even, #f3f4f6));
+  background-color: color-mix(in srgb, var(--app-accent, #2563eb) 8%, var(--app-table-row-even, #f3f4f6));
+}
+
+html:not(.dark) .app-shell-bg.no-zebra table:not([data-no-zebra]) > tbody > tr:not([class*="bg-slate-9"]):hover {
+  background-color: #f1f5f9;
 }
 
 html.dark .app-shell-bg table thead > tr:not([class*="bg-slate-9"]) > th {
@@ -99,27 +104,27 @@ html.dark .app-shell-bg table tfoot > tr > th {
   border-top: 1px solid #283548;
 }
 
-html.dark .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) thead tr:not([class*="bg-"]) {
+html.dark .app-shell-bg table:not([data-no-zebra]) thead tr:not([class*="bg-"]) {
   background-color: #1e293b;
 }
 
-html.dark .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(odd) {
+html.dark .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) > tbody > tr:where(:not(:has(> td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"])):nth-child(odd) {
   background-color: #0f172a;
 }
 
-html.dark .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) tbody tr:not(:has(td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"]):nth-child(even) {
+html.dark .app-shell-bg:not(.no-zebra) table:not([data-no-zebra]) > tbody > tr:where(:not(:has(> td[colspan])):not([class*="bg-sky-"]):not([class*="bg-amber-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-red-"]):not([class*="bg-indigo-"]):not([class*="bg-slate-9"])):nth-child(even) {
   background-color: #141e31;
 }
 
-html.dark .app-shell-bg:not(.no-zebra) .divide-y > *:not(tr):not([data-no-zebra]):not([class*="bg-slate-9"]):nth-child(odd) {
+html.dark .app-shell-bg:not(.no-zebra) .divide-y > *:where(:not(tr):not([data-no-zebra]):not([class*="bg-slate-9"])):nth-child(odd) {
   background-color: #0f172a;
 }
 
-html.dark .app-shell-bg:not(.no-zebra) .divide-y > *:not(tr):not([data-no-zebra]):not([class*="bg-slate-9"]):nth-child(even) {
+html.dark .app-shell-bg:not(.no-zebra) .divide-y > *:where(:not(tr):not([data-no-zebra]):not([class*="bg-slate-9"])):nth-child(even) {
   background-color: #141e31;
 }
 
-html.dark .app-shell-bg table:not([data-no-zebra]) tbody tr:not([class*="bg-slate-9"]):hover {
+html.dark .app-shell-bg table:not([data-no-zebra]) > tbody > tr:not([class*="bg-slate-9"]):hover {
   background-color: #1e293b;
 }
 

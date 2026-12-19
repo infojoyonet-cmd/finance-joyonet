@@ -648,6 +648,17 @@ export default function AppearanceSettingsView({
                           </div>
                           <div
                             style={{
+                              backgroundColor: previewIsDark ? '#1e293b' : '#f8fafc',
+                              color: previewIsDark ? '#cbd5e1' : '#64748b',
+                              borderBottom: `1px solid ${previewDividerColor}`,
+                            }}
+                            className="px-2.5 py-0.5 flex items-center justify-between text-[8px] font-semibold uppercase tracking-wide"
+                          >
+                            <span>Header Kolom (Tetap Netral)</span>
+                            <span>Nominal</span>
+                          </div>
+                          <div
+                            style={{
                               backgroundColor: previewRowOdd,
                               color: previewIsDark ? '#e2e8f0' : getContrastTextHex(previewRowOdd),
                               borderBottom: `1px solid ${previewDividerColor}`,
@@ -1299,17 +1310,26 @@ export default function AppearanceSettingsView({
                 {/* Warna Baris 1, Baris 2 & Pemisah Baris (Global Semua Fitur) */}
                 <div className="mt-4 pt-3.5 border-t border-slate-200 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs font-semibold text-slate-900">
                         Zebra Striping &amp; Garis Pemisah Baris (Semua Fitur)
                       </span>
-                      <span className="text-[11px] text-slate-500 ml-2">
-                        Berlaku di seluruh tabel &amp; daftar data website (Mode Terang)
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, table_zebra: !form.table_zebra })}
+                        className={`px-2 py-0.5 rounded-md border text-[11px] font-medium transition-colors ${
+                          form.table_zebra
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-amber-400 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                        }`}
+                      >
+                        {form.table_zebra ? 'Zebra: Aktif' : 'Zebra: Nonaktif (Klik untuk Aktifkan)'}
+                      </button>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {TABLE_THEME_PRESETS.map((preset) => {
                         const active =
+                          Boolean(form.table_zebra) &&
                           normalizeHex(form.table_row_odd_bg, '#ffffff') === preset.odd &&
                           normalizeHex(form.table_row_even_bg, '#f3f4f6') === preset.even &&
                           normalizeHex(form.table_divider_color, '#e5e7eb') === preset.divider;
@@ -1320,6 +1340,7 @@ export default function AppearanceSettingsView({
                             onClick={() =>
                               setForm({
                                 ...form,
+                                table_zebra: true,
                                 table_row_odd_bg: preset.odd,
                                 table_row_even_bg: preset.even,
                                 table_divider_color: preset.divider,
@@ -1342,6 +1363,12 @@ export default function AppearanceSettingsView({
                     </div>
                   </div>
 
+                  {!form.table_zebra && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-800">
+                      Zebra Striping sedang <strong>nonaktif (Polos)</strong> sehingga baris data tidak selang-seling. Mengubah warna baris ganjil/genap atau memilih preset akan mengaktifkannya otomatis.
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-1.5">
                       <div className="flex items-center justify-between text-[11px] gap-2">
@@ -1349,7 +1376,7 @@ export default function AppearanceSettingsView({
                         {normalizeHex(form.table_row_odd_bg, '#ffffff') !== '#ffffff' ? (
                           <button
                             type="button"
-                            onClick={() => setForm({ ...form, table_row_odd_bg: '#ffffff' })}
+                            onClick={() => setForm({ ...form, table_zebra: true, table_row_odd_bg: '#ffffff' })}
                             className="text-[10px] font-medium text-blue-600 hover:underline whitespace-nowrap"
                           >
                             Reset #FFFFFF
@@ -1362,7 +1389,7 @@ export default function AppearanceSettingsView({
                         label="Warna Baris Ganjil (1, 3, 5…)"
                         value={form.table_row_odd_bg || '#ffffff'}
                         fallback="#ffffff"
-                        onChange={(hex) => setForm({ ...form, table_row_odd_bg: hex })}
+                        onChange={(hex) => setForm({ ...form, table_zebra: true, table_row_odd_bg: hex })}
                       />
                     </div>
 
@@ -1372,7 +1399,7 @@ export default function AppearanceSettingsView({
                         {normalizeHex(form.table_row_even_bg, '#f3f4f6') !== '#f3f4f6' ? (
                           <button
                             type="button"
-                            onClick={() => setForm({ ...form, table_row_even_bg: '#f3f4f6' })}
+                            onClick={() => setForm({ ...form, table_zebra: true, table_row_even_bg: '#f3f4f6' })}
                             className="text-[10px] font-medium text-blue-600 hover:underline whitespace-nowrap"
                           >
                             Reset #F3F4F6
@@ -1385,7 +1412,7 @@ export default function AppearanceSettingsView({
                         label="Warna Baris Genap (2, 4, 6…)"
                         value={form.table_row_even_bg || '#f3f4f6'}
                         fallback="#f3f4f6"
-                        onChange={(hex) => setForm({ ...form, table_row_even_bg: hex })}
+                        onChange={(hex) => setForm({ ...form, table_zebra: true, table_row_even_bg: hex })}
                       />
                     </div>
 
