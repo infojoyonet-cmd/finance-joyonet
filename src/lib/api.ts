@@ -185,7 +185,7 @@ export const DEFAULT_APPEARANCE_CONFIG: AppearanceConfig = {
   table_zebra: true,
   table_row_odd_bg: '#ffffff',
   table_row_even_bg: '#edf2f7',
-  table_divider_color: '#cbd5e1',
+  table_divider_color: '#e5e7eb',
   font_scale: 'normal',
   font_family: 'dm-sans',
   font_size_px: 15,

@@ -48,7 +48,7 @@ export const DEFAULT_APPEARANCE_CONFIG = {
   table_zebra: true,
   table_row_odd_bg: '#ffffff',
   table_row_even_bg: '#edf2f7',
-  table_divider_color: '#cbd5e1',
+  table_divider_color: '#e5e7eb',
   font_scale: 'normal',
   font_family: 'dm-sans' as 'dm-sans' | 'jakarta' | 'inter' | 'poppins' | 'ibm-plex' | 'system',
   font_size_px: 15,
@@ -302,7 +302,7 @@ export function sanitizeAppearanceConfig(rawInput: unknown, current: AppearanceC
     table_zebra: typeof b.table_zebra === 'boolean' ? b.table_zebra : current.table_zebra,
     table_row_odd_bg: sanitizeHexColor(b.table_row_odd_bg, current.table_row_odd_bg || '#ffffff'),
     table_row_even_bg: sanitizeHexColor(b.table_row_even_bg, current.table_row_even_bg || '#edf2f7'),
-    table_divider_color: sanitizeHexColor(b.table_divider_color, current.table_divider_color || '#cbd5e1'),
+    table_divider_color: sanitizeHexColor(b.table_divider_color, current.table_divider_color || '#e5e7eb'),
     font_scale: allowedFontScale.includes(b.font_scale) ? b.font_scale : current.font_scale,
     font_family: allowedFontFamily.includes(b.font_family) ? b.font_family : current.font_family,
     font_size_px: Number.isFinite(Number(b.font_size_px))

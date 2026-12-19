@@ -909,7 +909,7 @@ export default function App() {
     '--app-card-border-color': resolvedBorderColor,
     '--app-table-row-odd': normalizeHex(appearance.table_row_odd_bg, '#ffffff'),
     '--app-table-row-even': normalizeHex(appearance.table_row_even_bg, '#edf2f7'),
-    '--app-table-divider': normalizeHex(appearance.table_divider_color, '#cbd5e1'),
+    '--app-table-divider': normalizeHex(appearance.table_divider_color, '#e5e7eb'),
     '--app-accent': accentHex,
     '--app-accent-fg': getContrastTextHex(accentHex),
     ...(useCustomMainBgGrad

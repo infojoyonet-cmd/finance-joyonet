@@ -427,7 +427,7 @@ export default function AppearanceSettingsView({
     : form.table_zebra === false
     ? previewRowOdd
     : normalizeHex(form.table_row_even_bg, '#edf2f7');
-  const previewDividerColor = previewIsDark ? '#283548' : normalizeHex(form.table_divider_color, '#cbd5e1');
+  const previewDividerColor = previewIsDark ? '#283548' : normalizeHex(form.table_divider_color, '#e5e7eb');
 
   const previewCardStyle: React.CSSProperties = {
     ...(previewIsDark
@@ -1312,7 +1312,7 @@ export default function AppearanceSettingsView({
                         const active =
                           normalizeHex(form.table_row_odd_bg, '#ffffff') === preset.odd &&
                           normalizeHex(form.table_row_even_bg, '#edf2f7') === preset.even &&
-                          normalizeHex(form.table_divider_color, '#cbd5e1') === preset.divider;
+                          normalizeHex(form.table_divider_color, '#e5e7eb') === preset.divider;
                         return (
                           <button
                             key={preset.id}
@@ -1370,14 +1370,24 @@ export default function AppearanceSettingsView({
                     </div>
 
                     <div className="p-2.5 rounded-lg border border-slate-200 bg-slate-50/60 space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="font-medium text-slate-700">Garis Pemisah Baris</span>
-                        <span className="text-[10px] text-slate-400">Divider antar baris</span>
+                      <div className="flex items-center justify-between text-[11px] gap-2">
+                        <span className="font-medium text-slate-700">Garis Pemisah Baris (Row Divider)</span>
+                        {normalizeHex(form.table_divider_color, '#e5e7eb') !== '#e5e7eb' ? (
+                          <button
+                            type="button"
+                            onClick={() => setForm({ ...form, table_divider_color: '#e5e7eb' })}
+                            className="text-[10px] font-medium text-blue-600 hover:underline whitespace-nowrap"
+                          >
+                            Reset #E5E7EB
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-400">Default #E5E7EB</span>
+                        )}
                       </div>
                       <CompactColorPicker
-                        label="Warna Garis Pemisah Baris"
-                        value={form.table_divider_color || '#cbd5e1'}
-                        fallback="#cbd5e1"
+                        label="Warna Garis Pemisah Baris (Row Divider)"
+                        value={form.table_divider_color || '#e5e7eb'}
+                        fallback="#e5e7eb"
                         onChange={(hex) => setForm({ ...form, table_divider_color: hex })}
                       />
                     </div>
