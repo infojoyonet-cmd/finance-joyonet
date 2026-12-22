@@ -51,6 +51,19 @@ import {
 
 export const financeRouter = Router();
 
+function parsePeriodList(raw?: string | null): string[] {
+  const s = String(raw || '').trim();
+  if (!s || s.toUpperCase() === 'ALL') return [];
+  return Array.from(
+    new Set(
+      s
+        .split(',')
+        .map((p) => p.trim())
+        .filter((p) => /^\d{4}-(0[1-9]|1[0-2])$/.test(p)),
+    ),
+  );
+}
+
 function parseTimestampEpochMs(raw: unknown): number {
   const s = String(raw || '').trim();
   if (!s) return 0;
@@ -1422,9 +1435,15 @@ financeRouter.get('/reports/tripay-billing', requireAuth, (req, res) => {
   const clauses: string[] = [];
   const params: string[] = [];
 
-  if (period && period !== 'ALL') {
+  const periodList = parsePeriodList(period);
+  if (periodList.length === 1) {
     clauses.push(`COALESCE(NULLIF(i.billing_period, ''), substr(COALESCE(NULLIF(t.paid_time, ''), t.created_time), 1, 7)) = ?`);
-    params.push(period);
+    params.push(periodList[0]);
+  } else if (periodList.length > 1) {
+    clauses.push(
+      `COALESCE(NULLIF(i.billing_period, ''), substr(COALESCE(NULLIF(t.paid_time, ''), t.created_time), 1, 7)) IN (${periodList.map(() => '?').join(',')})`,
+    );
+    params.push(...periodList);
   }
   if (startDate && endDate) {
     clauses.push(`substr(COALESCE(NULLIF(t.paid_time, ''), t.created_time), 1, 10) BETWEEN ? AND ?`);
@@ -1497,7 +1516,9 @@ financeRouter.get('/reports/tripay-billing', requireAuth, (req, res) => {
 financeRouter.get('/reports/billing-summary', requireAuth, (req, res) => {
   const db = getDb();
   const period = String(req.query.period || 'ALL').trim();
-  const usePeriod = Boolean(period && period !== 'ALL');
+  const periodList = parsePeriodList(period);
+  const periodSet = new Set(periodList);
+  const usePeriod = periodList.length > 0;
 
   const invRows = db
     .prepare(
@@ -1519,7 +1540,7 @@ financeRouter.get('/reports/billing-summary', requireAuth, (req, res) => {
     invPeriodById.set(inv.id, inv.billing_period);
   }
 
-  const scopedInvoices = usePeriod ? invRows.filter((i) => i.billing_period === period) : invRows;
+  const scopedInvoices = usePeriod ? invRows.filter((i) => periodSet.has(i.billing_period)) : invRows;
   const totalBilled = roundMoney(scopedInvoices.reduce((s, i) => s + Number(i.amount || 0), 0));
   const totalPaid = roundMoney(scopedInvoices.reduce((s, i) => s + Number(i.paid_amount || 0), 0));
   const totalRemaining = roundMoney(scopedInvoices.reduce((s, i) => s + Number(i.remaining_amount || 0), 0));
@@ -1545,7 +1566,7 @@ financeRouter.get('/reports/billing-summary', requireAuth, (req, res) => {
     eff_period: string;
   }>;
 
-  const scopedTripay = usePeriod ? tripayRows.filter((t) => t.eff_period === period) : tripayRows;
+  const scopedTripay = usePeriod ? tripayRows.filter((t) => periodSet.has(t.eff_period)) : tripayRows;
   const tripayPaid = scopedTripay.filter((t) => t.status === 'PAID');
   const tripayUnpaid = scopedTripay.filter((t) => t.status === 'UNPAID');
   const tripayUnreconciledPaid = tripayPaid.filter((t) => !t.journal_id);
@@ -1637,8 +1658,8 @@ financeRouter.get('/reports/billing-summary', requireAuth, (req, res) => {
           const p = invPeriodById.get(Number(mp.invoice_id));
           if (p) linkedPeriods.push(p);
         }
-        if (linkedPeriods.length > 0) return linkedPeriods.includes(period);
-        return String(mp.payment_date || '').slice(0, 7) === period;
+        if (linkedPeriods.length > 0) return linkedPeriods.some((p) => periodSet.has(p));
+        return periodSet.has(String(mp.payment_date || '').slice(0, 7));
       })
     : manualRows;
 
@@ -1746,7 +1767,9 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
     search = '',
   } = req.query as Record<string, string>;
 
-  const usePeriod = Boolean(period && period !== 'ALL');
+  const periodList = parsePeriodList(period);
+  const periodSet = new Set(periodList);
+  const usePeriod = periodList.length > 0;
   const validOnly = statusScope !== 'ALL';
 
   const invPeriodRows = db.prepare(`SELECT id, invoice_number, billing_period FROM invoices`).all() as Array<{
@@ -1963,7 +1986,7 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
               const parsed = JSON.parse(mp.invoice_ids_json);
               if (Array.isArray(parsed) && parsed.length > 0) {
                 const periods = parsed.map((id) => invMap.get(Number(id))?.billing_period).filter(Boolean);
-                if (periods.length > 0) return periods.includes(period);
+                if (periods.length > 0) return periods.some((p) => Boolean(p && periodSet.has(p)));
               }
             } catch {
               // ignore
@@ -1971,10 +1994,10 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
           }
           if (mp?.invoice_id) {
             const p = invMap.get(Number(mp.invoice_id))?.billing_period;
-            if (p) return p === period;
+            if (p) return periodSet.has(p);
           }
         }
-        return row.eff_period === period;
+        return periodSet.has(row.eff_period);
       })
     : unified;
 

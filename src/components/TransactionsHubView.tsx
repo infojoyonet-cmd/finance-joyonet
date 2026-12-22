@@ -27,6 +27,7 @@ import {
   getJakartaCurrentAndNextMonthYms,
   getJakartaTodayYmd,
 } from '../lib/api.ts';
+import MultiMonthPicker from './MultiMonthPicker.tsx';
 import PaginationBar from './PaginationBar.tsx';
 import ProofPreviewModal, { ProofPreviewTarget } from './ProofPreviewModal.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
@@ -72,11 +73,8 @@ export default function TransactionsHubView({
   const [proofModal, setProofModal] = useState<ProofPreviewTarget | null>(null);
 
   // Shared period + summary
-  const { currentYm, nextYm, combinedParam: currentAndNextYmParam } = useMemo(
-    () => getJakartaCurrentAndNextMonthYms(),
-    [],
-  );
-  const [periodFilter, setPeriodFilter] = useState('ALL');
+  const { currentYm } = useMemo(() => getJakartaCurrentAndNextMonthYms(), []);
+  const [periodFilter, setPeriodFilter] = useState<string>(() => (initialSearch?.trim() ? 'ALL' : currentYm));
   const [billingSummary, setBillingSummary] = useState<any>(null);
 
   const defaultPgSize = Number(appearance?.feature_prefs?.default_page_size || 25);
@@ -88,10 +86,6 @@ export default function TransactionsHubView({
   const [invSearch, setInvSearch] = useState(initialSubTab === 'all' ? initialSearch : '');
   const [invStatus, setInvStatus] = useState('ALL');
   const [invGroup, setInvGroup] = useState('ALL');
-  const [invPeriodMode, setInvPeriodMode] = useState<'CURRENT' | 'CURRENT_AND_NEXT' | 'NEXT' | 'CUSTOM' | 'ALL'>(() =>
-    initialSubTab === 'all' && initialSearch?.trim() ? 'ALL' : 'CURRENT',
-  );
-  const [invCustomPeriod, setInvCustomPeriod] = useState(currentYm);
   const [invSourceFilter, setInvSourceFilter] = useState<'ALL' | 'TRIPAY' | 'MANUAL' | 'UNPAID' | 'NEEDS_VERIFICATION'>(
     (initialSourceFilter as any) || 'ALL',
   );
@@ -102,14 +96,7 @@ export default function TransactionsHubView({
   const [invPageSize, setInvPageSize] = useState(defaultPgSize);
   const [deletingInvId, setDeletingInvId] = useState<number | null>(null);
 
-  const effectiveInvPeriodParam = useMemo(() => {
-    if (periodFilter && periodFilter !== 'ALL') return periodFilter;
-    if (invPeriodMode === 'CURRENT_AND_NEXT') return currentAndNextYmParam;
-    if (invPeriodMode === 'CURRENT') return currentYm;
-    if (invPeriodMode === 'NEXT') return nextYm;
-    if (invPeriodMode === 'CUSTOM') return invCustomPeriod || 'ALL';
-    return 'ALL';
-  }, [periodFilter, invPeriodMode, currentAndNextYmParam, currentYm, nextYm, invCustomPeriod]);
+  const effectiveInvPeriodParam = periodFilter || 'ALL';
 
   // ==================== TRIPAY ====================
   const [tripayReport, setTripayReport] = useState<any>(null);
@@ -190,7 +177,7 @@ export default function TransactionsHubView({
         } else {
           setInvSearch(initialSearch);
           if (initialSearch.trim()) {
-            setInvPeriodMode('ALL');
+            setPeriodFilter('ALL');
           }
         }
       }
@@ -834,24 +821,12 @@ export default function TransactionsHubView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1">
-            <input
-              type="month"
-              value={periodFilter === 'ALL' ? '' : periodFilter}
-              onChange={(e) => setPeriodFilter(e.target.value || 'ALL')}
-              className="px-3 py-1.5 text-xs sm:text-sm border border-slate-200 rounded-lg bg-white font-medium text-slate-700"
-              title="Filter bulan tagihan"
-            />
-            {periodFilter !== 'ALL' && (
-              <button
-                type="button"
-                onClick={() => setPeriodFilter('ALL')}
-                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50 text-slate-600 hover:bg-slate-100 whitespace-nowrap"
-              >
-                Semua Bulan
-              </button>
-            )}
-          </div>
+          <MultiMonthPicker
+            value={periodFilter}
+            onChange={setPeriodFilter}
+            currentYm={currentYm}
+            ariaLabel="Filter bulan transaksi"
+          />
           <button
             type="button"
             onClick={openCreateManualModal}
@@ -1057,33 +1032,6 @@ export default function TransactionsHubView({
                   className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
-
-              {periodFilter === 'ALL' && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <select
-                    value={invPeriodMode}
-                    onChange={(e) => setInvPeriodMode(e.target.value as any)}
-                    className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-800 w-auto max-w-[165px]"
-                    title="Filter bulan tagihan"
-                  >
-                    <option value="CURRENT">{formatBillingPeriodID(currentYm)}</option>
-                    <option value="NEXT">{formatBillingPeriodShortID(nextYm)}</option>
-                    <option value="CURRENT_AND_NEXT">
-                      {formatBillingPeriodShortID(currentYm)}–{formatBillingPeriodShortID(nextYm)}
-                    </option>
-                    <option value="CUSTOM">Pilih Bulan...</option>
-                    <option value="ALL">Semua</option>
-                  </select>
-                  {invPeriodMode === 'CUSTOM' && (
-                    <input
-                      type="month"
-                      value={invCustomPeriod}
-                      onChange={(e) => setInvCustomPeriod(e.target.value)}
-                      className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-700"
-                    />
-                  )}
-                </div>
-              )}
 
               <select
                 value={invSourceFilter}

@@ -38,6 +38,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
+import MultiMonthPicker from './MultiMonthPicker.tsx';
 import {
   AppearanceConfig,
   DEFAULT_APPEARANCE_CONFIG,
@@ -249,14 +250,15 @@ export default function DashboardView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="month"
-              aria-label="Pilih Bulan Dashboard"
+            <MultiMonthPicker
               value={month}
-              onChange={(e) => {
-                if (e.target.value) setMonth(e.target.value);
+              onChange={(v) => {
+                if (v && v !== 'ALL') setMonth(v);
               }}
-              className="px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-400"
+              currentYm={currentMonth}
+              singleOnly
+              showAllButton={false}
+              ariaLabel="Pilih Bulan Dashboard"
             />
             {month !== currentMonth && (
               <button

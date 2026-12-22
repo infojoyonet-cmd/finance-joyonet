@@ -30,6 +30,7 @@ import {
   getJakartaTodayYmd,
 } from '../lib/api.ts';
 import AiTransactionInputModal from './AiTransactionInputModal.tsx';
+import MultiMonthPicker, { parsePeriodList } from './MultiMonthPicker.tsx';
 import PaginationBar from './PaginationBar.tsx';
 import ProofPreviewModal, { ProofPreviewTarget } from './ProofPreviewModal.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
@@ -111,7 +112,7 @@ export default function ManualPaymentsAndExpensesView({
   const [expenseCategories, setExpenseCategories] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any[]>([]);
   const [expSearch, setExpSearch] = useState('');
-  const [expPeriodFilter, setExpPeriodFilter] = useState('ALL');
+  const [expPeriodFilter, setExpPeriodFilter] = useState(() => getJakartaCurrentMonthYm());
   const [expCatFilter, setExpCatFilter] = useState('ALL');
   const [expStatusFilter, setExpStatusFilter] = useState('ALL');
   const [expPage, setExpPage] = useState(1);
@@ -200,7 +201,7 @@ export default function ManualPaymentsAndExpensesView({
   // Other incomes (Pemasukan Lain)
   const [otherIncomes, setOtherIncomes] = useState<any[]>([]);
   const [incSearch, setIncSearch] = useState('');
-  const [incPeriodFilter, setIncPeriodFilter] = useState('ALL');
+  const [incPeriodFilter, setIncPeriodFilter] = useState(() => getJakartaCurrentMonthYm());
   const [incStatusFilter, setIncStatusFilter] = useState('ALL');
   const [incPage, setIncPage] = useState(1);
   const [incPageSize, setIncPageSize] = useState(defaultPgSize);
@@ -344,8 +345,10 @@ export default function ManualPaymentsAndExpensesView({
 
   const filteredExpenses = useMemo(() => {
     const q = expSearch.trim().toLowerCase();
+    const periodList = parsePeriodList(expPeriodFilter);
+    const periodSet = periodList.length > 0 ? new Set(periodList) : null;
     return expenses.filter((e) => {
-      if (expPeriodFilter !== 'ALL' && e.accounting_period !== expPeriodFilter) return false;
+      if (periodSet && !periodSet.has(e.accounting_period)) return false;
       if (expCatFilter !== 'ALL' && String(e.category_id) !== expCatFilter) return false;
       if (expStatusFilter === 'LUNAS') {
         if ((e.status || 'TERCATAT') === 'DIBATALKAN' || (e.payment_status || 'LUNAS') !== 'LUNAS') return false;
@@ -381,8 +384,10 @@ export default function ManualPaymentsAndExpensesView({
 
   const filteredOtherIncomes = useMemo(() => {
     const q = incSearch.trim().toLowerCase();
+    const periodList = parsePeriodList(incPeriodFilter);
+    const periodSet = periodList.length > 0 ? new Set(periodList) : null;
     return otherIncomes.filter((oi) => {
-      if (incPeriodFilter !== 'ALL' && oi.accounting_period !== incPeriodFilter) return false;
+      if (periodSet && !periodSet.has(oi.accounting_period)) return false;
       if (incStatusFilter !== 'ALL' && oi.status !== incStatusFilter) return false;
       if (q) {
         const hay = `${oi.income_number} ${oi.description} ${oi.payer_name || ''} ${oi.rev_coa_name || ''}`.toLowerCase();
@@ -1332,24 +1337,13 @@ export default function ManualPaymentsAndExpensesView({
                   className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
-              <div className="flex items-center gap-1">
-                <input
-                  type="month"
-                  value={mpPeriodFilter === 'ALL' ? '' : mpPeriodFilter}
-                  onChange={(e) => setMpPeriodFilter(e.target.value || 'ALL')}
-                  className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white text-slate-700"
-                  title="Filter bulan tagihan / pembayaran"
-                />
-                {mpPeriodFilter !== 'ALL' && (
-                  <button
-                    type="button"
-                    onClick={() => setMpPeriodFilter('ALL')}
-                    className="px-2 py-1.5 text-xs border border-slate-200 rounded-lg bg-slate-50 text-slate-600 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    Semua Bulan
-                  </button>
-                )}
-              </div>
+              <MultiMonthPicker
+                value={mpPeriodFilter}
+                onChange={setMpPeriodFilter}
+                currentYm={currentMonth}
+                align="left"
+                ariaLabel="Filter bulan pembayaran manual"
+              />
               <select
                 value={mpMethodFilter}
                 onChange={(e) => setMpMethodFilter(e.target.value)}
@@ -1564,18 +1558,13 @@ export default function ManualPaymentsAndExpensesView({
                   className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
-              <select
+              <MultiMonthPicker
                 value={expPeriodFilter}
-                onChange={(e) => setExpPeriodFilter(e.target.value)}
-                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-              >
-                <option value="ALL">Semua Periode</option>
-                {availableExpensePeriods.map((p) => (
-                  <option key={p} value={p}>
-                    {formatBillingPeriodID(p)}
-                  </option>
-                ))}
-              </select>
+                onChange={setExpPeriodFilter}
+                currentYm={currentMonth}
+                align="left"
+                ariaLabel="Filter bulan pengeluaran"
+              />
               <select
                 value={expCatFilter}
                 onChange={(e) => setExpCatFilter(e.target.value)}
@@ -1842,18 +1831,13 @@ export default function ManualPaymentsAndExpensesView({
                   className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg"
                 />
               </div>
-              <select
+              <MultiMonthPicker
                 value={incPeriodFilter}
-                onChange={(e) => setIncPeriodFilter(e.target.value)}
-                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white"
-              >
-                <option value="ALL">Semua Periode</option>
-                {availableIncomePeriods.map((p) => (
-                  <option key={p} value={p}>
-                    {formatBillingPeriodID(p)}
-                  </option>
-                ))}
-              </select>
+                onChange={setIncPeriodFilter}
+                currentYm={currentMonth}
+                align="left"
+                ariaLabel="Filter bulan pemasukan lain"
+              />
               <select
                 value={incStatusFilter}
                 onChange={(e) => setIncStatusFilter(e.target.value)}
@@ -2205,11 +2189,13 @@ export default function ManualPaymentsAndExpensesView({
                 <Plus className="w-3.5 h-3.5" />
                 Input Aset Lama (Saldo Awal)
               </button>
-              <input
-                type="month"
+              <MultiMonthPicker
                 value={deprPeriod}
-                onChange={(e) => setDeprPeriod(e.target.value)}
-                className="px-3 py-1.5 text-xs border border-slate-200 rounded-lg"
+                onChange={(v) => setDeprPeriod(v === 'ALL' ? currentMonth : v)}
+                currentYm={currentMonth}
+                singleOnly
+                showAllButton={false}
+                ariaLabel="Pilih bulan penyusutan"
               />
               <button
                 type="button"

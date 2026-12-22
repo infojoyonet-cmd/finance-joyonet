@@ -1,0 +1,824 @@
+# 2026-12-22 11:07:59 by RouterOS 7.21.5
+# software id = 2XUX-62GH
+#
+# model = CCR2004-16G-2S+
+# serial number = HJW0AS5TW69
+/interface bridge
+add comment="olt eth 10-12" name=OLT-Distri
+add comment="bridge eth 13-14" name="REMOTE OLT"
+/interface ethernet
+set [ find default-name=ether1 ] comment=uplink
+set [ find default-name=ether9 ] comment=CData
+set [ find default-name=ether10 ] comment=Local
+set [ find default-name=ether13 ] comment=OLT
+set [ find default-name=ether14 ] comment=OLT
+/interface sstp-client
+add connect-to=binetsg1.perwiramedia.com disabled=no name=20251029094114 \
+    user=20251029094114
+add connect-to=islrsg1.perwiramedia.com disabled=no name=ISOLIR user=\
+    20251121155443
+add connect-to=rmtsg3.perwiramedia.com disabled=no name=Remote_CCR_VPN user=\
+    20251027200810
+/interface vlan
+add comment=PPPOE_1 interface=OLT-Distri name=100_VLAN vlan-id=100
+add comment=PPPOE_2 interface=OLT-Distri name=200_VLAN vlan-id=200
+add interface=ether9 name=V200 vlan-id=200
+add interface=ether9 name="remote CData" vlan-id=10
+add interface=ether9 name=v100 vlan-id=100
+/interface list
+add name=WAN
+add name=LAN
+/ip pool
+add comment="ISOLIR BILLING" name=ISOLIR ranges=192.168.205.2-192.168.205.254
+add comment="PPPOE BILLING" name=PPPOE ranges=192.168.8.2-192.168.11.254
+add comment="Managed by Bayar Internet" name=MAX2 ranges=\
+    172.16.8.2-172.16.8.254
+add comment="Managed by Bayar Internet" name="MAX 3" ranges=\
+    172.16.9.2-172.16.9.254
+add comment="Managed by Bayar Internet" name=MAX1 ranges=\
+    172.16.7.2-172.16.7.254
+add comment="Managed by Bayar Internet" name=MAX3 ranges=\
+    172.16.9.2-172.16.9.254
+add comment="Managed by Bayar Internet" name=Max25 ranges=\
+    192.168.22.2-192.168.22.150
+add comment="Managed by Bayar Internet" name=JOYO1 ranges=\
+    172.16.0.2-172.16.3.254
+add comment="Managed by Bayar Internet" name=JOYO2 ranges=\
+    172.16.0.2-172.16.3.254
+add comment="Managed by Bayar Internet" name=KHUSUS-JN ranges=\
+    172.16.15.2-172.16.15.254
+add comment="Managed by Bayar Internet" name=CCTV ranges=\
+    172.16.9.2-172.16.9.254
+add comment="Managed by Bayar Internet" name=JOYO3 ranges=\
+    172.16.5.2-172.16.5.254
+add comment="Managed by Bayar Internet" name=free ranges=\
+    172.16.10.2-172.16.10.254
+add comment="Managed by Bayar Internet" name=DISKON-10 ranges=\
+    172.16.18.2-172.16.18.254
+add comment="Managed by Bayar Internet" name=Diskon-MX1 ranges=\
+    172.16.50.2-172.16.50.200
+add comment="Managed by Bayar Internet" name=JOYO4 ranges=\
+    172.16.6.2-172.16.6.254
+add comment="Managed by Bayar Internet" name="Diskon 20MB" ranges=\
+    172.16.30.2-172.16.30.254
+/ppp profile
+add dns-server=203.142.82.222,203.142.84.222 insert-queue-before=bottom \
+    local-address=192.168.8.1 name=j50v200 only-one=yes rate-limit="" \
+    remote-address=PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=JOYO1 \
+    only-one=yes rate-limit="5m/5m 10m/10m 5m/5m 10/10 5 1m/1m" \
+    remote-address=PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=MAX2 \
+    only-one=yes rate-limit="12M/12M 23M/23M 12M/12M 20/20" remote-address=\
+    PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=MAX3 \
+    only-one=yes rate-limit="20M/20M 35M/35M 20M/20M 20/20" remote-address=\
+    PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=\
+    "Max 4" rate-limit="20M/20M 35M/35M 20M/20M 20/20" remote-address=PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=Free \
+    only-one=yes rate-limit="13M/13M 15M/15M 10M/10M 12/12 8 8M/8M" \
+    remote-address=PPPOE
+add local-address=192.168.205.1 name=ISOLIR remote-address=ISOLIR
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=\
+    KHUSUS-JN only-one=yes rate-limit="20m/20m 35m/35m 20m/20m 8/8" \
+    remote-address=PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=CCTV \
+    only-one=yes rate-limit=5m/5m remote-address=PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=MAX1 \
+    only-one=yes rate-limit="8M/8M 16M/16M 8M/8M 20/20" remote-address=PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=JOYO2 \
+    only-one=yes rate-limit="8M/8M 16M/16M 8M/8M 20/20" remote-address=PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=JOYO3 \
+    only-one=yes rate-limit="12m/12m 23m/23m 12m/12m 20/20" remote-address=\
+    PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=\
+    Diskon-MX1 only-one=yes rate-limit="8M/8M 16M/16M 8M/8M 20/20" \
+    remote-address=PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=\
+    diskon20 only-one=yes rate-limit="12m/12m 23m/23m 12m/12m 20/20" \
+    remote-address=PPPOE
+add local-address=192.168.8.1 name=DISKON-10 only-one=yes rate-limit=\
+    "5m/5m 10m/10m 5m/5m 10/10 5 1m/1m" remote-address=PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=JOYO4 \
+    only-one=yes rate-limit="23M/23M 28M/28M 23M/23M 10/10" remote-address=\
+    PPPOE
+add comment="Managed by Bayar Internet" local-address=192.168.8.1 name=Max25 \
+    only-one=yes rate-limit="23M/23M 28M/28M 23M/23M 10/10" remote-address=\
+    PPPOE
+add comment="Managed by Bayar Internet" local-address=172.16.30.1 name=\
+    "Diskon 20MB" rate-limit="12m/12m 24m/24m 12m/12m 20/20" remote-address=\
+    "Diskon 20MB"
+add local-address=192.168.8.1 name=UP-Joy1 only-one=yes rate-limit=\
+    "10M/10M 20M/20M 8M/8M 20/20 8 5M/5M" remote-address=PPPOE
+/queue simple
+add disabled=yes limit-at=15M/15M max-limit=20M/20M name=TPLINK target=\
+    192.168.2.6/32
+/queue tree
+add disabled=yes max-limit=300M name=ISP1 parent=sfp-sfpplus1
+add disabled=yes max-limit=500M name=ISP2 parent=ether1
+/queue type
+add kind=pcq name=pcq-download pcq-classifier=dst-address
+add kind=pcq name=pcq-upload pcq-classifier=src-address
+add kind=pcq name=PCQ_down_ISP1 pcq-classifier=dst-address
+add kind=pcq name=PCQ_down_ISP2 pcq-classifier=dst-address
+add kind=pcq name=PCQ_down_ISP3 pcq-classifier=dst-address
+add kind=fq-codel name="fq codel"
+/queue tree
+add disabled=yes max-limit=300M name=ISP1-GAME packet-mark=pkt_game parent=\
+    ISP1 priority=1 queue="fq codel"
+add disabled=yes max-limit=300M name=ISP1-MEETNG packet-mark=pkt_dns parent=\
+    ISP1 priority=2 queue="fq codel"
+add disabled=yes max-limit=300M name=ISP1-BROWSING packet-mark=pkt_browsing \
+    parent=ISP1 priority=5 queue="fq codel"
+add disabled=yes max-limit=300M name=ISP1-DEFAULT parent=ISP1 queue=\
+    "fq codel"
+add disabled=yes max-limit=500M name=ISP2-STREAM packet-mark=pkt_stream \
+    parent=ISP2 queue="fq codel"
+add disabled=yes max-limit=500M name=ISP2-DEFAULT parent=ISP2 queue=\
+    "fq codel"
+/routing table
+add name=to_isp1
+add name=to_isp2
+add disabled=no fib name=to-isp1-new
+add disabled=no fib name=to-isp2-new
+add disabled=no fib name=speedtest
+add disabled=no fib name=ISOLIR
+add fib name=PILOT-VIA-RB4011
+/zerotier
+set zt1 disabled=no disabled=no
+/zerotier interface
+add allow-default=no allow-global=no allow-managed=yes disabled=no instance=\
+    zt1 name=zerotier1 network=48d6023c46f2fe5e
+add allow-default=yes allow-global=yes allow-managed=yes disabled=yes \
+    instance=zt1 name=zerotier2 network=b6079f73c63f362b
+/interface bridge port
+add bridge="REMOTE OLT" interface=ether14
+add bridge="REMOTE OLT" interface=ether13
+add bridge=OLT-Distri interface=ether10
+add bridge=OLT-Distri interface=ether11
+add bridge=OLT-Distri interface=ether12
+/interface list member
+add interface=ether1 list=WAN
+add interface=ether2 list=WAN
+add interface=ether3 list=WAN
+add interface=ether9 list=LAN
+add interface=ether5 list=LAN
+add interface=ether6 list=LAN
+add interface=sfp-sfpplus1 list=WAN
+/interface pppoe-server server
+add interface=*27 one-session-per-host=yes service-name=JN-100
+add interface=*2A service-name=WNG-100
+add interface=*16 service-name=service1
+add interface=*29 one-session-per-host=yes service-name=PON2
+add interface=*2C one-session-per-host=yes service-name=V-200
+add interface=*28 one-session-per-host=yes service-name=jn3-v200
+add interface=*2B service-name=WNG200
+add disabled=no interface=200_VLAN service-name=OLTN200
+add disabled=no interface=100_VLAN service-name=OLTN100
+add disabled=no interface=v100 service-name=CData-100
+add disabled=no interface=V200 service-name=CData-200
+/ip address
+add address=192.168.88.1/24 comment=defconf interface=ether15 network=\
+    192.168.88.0
+add address=20.20.0.2/30 comment=4011 interface=ether1 network=20.20.0.0
+add address=11.11.11.1/24 interface="remote CData" network=11.11.11.0
+add address=10.30.20.2/30 comment=ISP1 interface=sfp-sfpplus1 network=\
+    10.30.20.0
+add address=192.168.0.1/24 comment="BRIDGE ETH 13-14" interface="REMOTE OLT" \
+    network=192.168.0.0
+add address=10.10.0.10/24 comment=isp2 interface=ether5 network=10.10.0.0
+add address=192.168.0.1/24 disabled=yes interface=*3D network=192.168.0.0
+/ip dns
+set cache-size=65536KiB servers=8.8.8.8,1.1.1.1
+/ip dns static
+add address=192.168.66.1 name=internet.isolir type=A
+/ip firewall address-list
+add address=100.99.0.0/20 disabled=yes list=IP-LOCAL
+add address=11.11.11.0/24 list=IP-LOCAL
+add address=172.16.0.0/20 list=IP-LOCAL
+add address=192.168.0.0/20 disabled=yes list=IP-LOCAL
+add address=192.168.0.0/24 list=IP-LOCAL
+add address=192.168.2.0/24 list=IP-LOCAL
+add address=10.0.0.0/8 comment="PCC INTERNAL RFC1918" list=PCC-NO-WAN
+add address=172.16.0.0/12 comment="PCC INTERNAL RFC1918" list=PCC-NO-WAN
+add address=192.168.0.0/16 comment="PCC INTERNAL RFC1918" list=PCC-NO-WAN
+add address=100.64.0.0/10 comment="PCC INTERNAL CGNAT" list=PCC-NO-WAN
+add address=20.20.0.0/30 comment="PCC TRANSIT CCR-RB4011" list=PCC-NO-WAN
+add address=192.168.8.0/22 comment="MIG-FULL PPPOE 192.168.8.0-22" list=\
+    PCC-VIA-RB4011-USERS
+/ip firewall filter
+add action=accept chain=input disabled=yes dst-port=8291 protocol=tcp
+/ip firewall mangle
+add action=accept chain=prerouting comment="PCC-CCR 01 BYPASS INTERNAL" \
+    dst-address-list=PCC-NO-WAN src-address-list=PCC-VIA-RB4011-USERS
+add action=mark-routing chain=prerouting comment=\
+    "PCC-CCR 02 ROUTE VIA RB4011" dst-address-list=!PCC-NO-WAN \
+    dst-address-type=!local new-routing-mark=PILOT-VIA-RB4011 passthrough=no \
+    src-address-list=PCC-VIA-RB4011-USERS
+/ip firewall nat
+add action=accept chain=srcnat comment=PCC-USERS-NO-NAT-TO-RB4011 \
+    out-interface=ether1 src-address-list=PCC-VIA-RB4011-USERS
+add action=masquerade chain=srcnat comment=PPPOE src-address=192.168.8.0/22
+add action=dst-nat chain=dstnat comment="Bayar Internet-ROUTER AKSESS" \
+    dst-address=10.25.1.48 dst-port=1048 protocol=tcp to-addresses=\
+    192.168.11.96 to-ports=80
+add action=dst-nat chain=dstnat comment="REDIRECT KE WEB ISOLIR" dst-port=80 \
+    protocol=tcp src-address=192.168.205.0/24 to-addresses=192.168.66.1 \
+    to-ports=80
+add action=redirect chain=dstnat comment="Paksa DNS Isolir ke Mikrotik" \
+    dst-port=53 protocol=udp src-address=192.168.205.0/24
+add action=redirect chain=dstnat comment="Paksa DNS Isolir ke Mikrotik (TCP)" \
+    dst-port=53 protocol=tcp src-address=192.168.205.0/24
+/ip firewall service-port
+set irc disabled=no
+set rtsp disabled=no
+/ip route
+add dst-address=172.16.1.0/24 gateway=11.11.11.50
+add dst-address=172.16.2.0/24 gateway=11.11.11.50
+add comment=deff-route disabled=yes distance=1 dst-address=0.0.0.0/0 gateway=\
+    10.10.0.1 routing-table=main scope=30 target-scope=10
+add disabled=yes distance=1 dst-address=0.0.0.0/0 gateway=10.10.0.1 \
+    routing-table=main scope=30 target-scope=10
+add disabled=yes distance=1 dst-address=0.0.0.0/0 gateway=10.30.20.1 \
+    routing-table=to-isp2-new scope=30 target-scope=10
+add comment=deff-route disabled=yes distance=1 dst-address=0.0.0.0/0 gateway=\
+    10.30.20.1 routing-table=main scope=30 target-scope=10
+add disabled=yes distance=1 dst-address=0.0.0.0/0 gateway=10.30.20.1 \
+    routing-table=speedtest scope=30 target-scope=10
+add disabled=no distance=1 dst-address=0.0.0.0/0 gateway=ISOLIR \
+    routing-table=ISOLIR scope=30 target-scope=10
+add comment=4011 disabled=no distance=1 dst-address=0.0.0.0/0 gateway=\
+    20.20.0.1 routing-table=main scope=30 target-scope=10
+add check-gateway=ping comment="PILOT DEFAULT VIA RB4011" distance=1 \
+    dst-address=0.0.0.0/0 gateway=20.20.0.1@main routing-table=\
+    PILOT-VIA-RB4011
+/ip service
+set ftp disabled=yes
+set ssh disabled=yes
+set telnet disabled=yes
+/ipv6 nd
+set [ find default=yes ] advertise-dns=yes
+/ppp aaa
+set accounting=no interim-update=10m
+/ppp secret
+add comment="Managed by Bayar Internet" name=EDYAINI@10 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=HAIKAL@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=HARYANTO@10 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=MEGA@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=MUCHIS@10 profile=JOYO1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=RANTO@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=RISKI@JOYONET profile=KHUSUS-JN \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=RUDIYANTO@10 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=SARDI@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=TINAH@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=WAWAN@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=WEDANGANTRIS@10 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=ANTONODPRISKI@10 profile=ISOLIR \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=AGUSGUNAWI@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=AGUSTRI@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ANDI@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=ANGGIT@20 profile=MAX1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=BELAODPYULI@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=BRINDIL@15 profile=JOYO2 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=DEA@10 profile=JOYO1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=DONI@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=EGO@10 profile=KHUSUS-JN \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ETI@10 profile=JOYO1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=EZRA@10 profile=ISOLIR service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=FENDI2@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=HARIODPYUDI@15 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=IPUL@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=ISAODPDYAH@15 profile=JOYO2 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=JANTO@15 profile=JOYO2 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=JANUARODPRT@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=KABUL@10 profile=UP-Joy1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=KUNCORO@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=LINA@10 profile=KHUSUS-JN \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=MARKONAH@10 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=MARWOTO@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=MIKAEL@15 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=OKI@10 profile=JOYO1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=PARTONO@15 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=PETRUS@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=PUTRI@10 profile=UP-Joy1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=RAFFI@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=RETNOKUBURAN@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=RONY@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=SARSONO@10 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=SARTONORW6@10 profile=ISOLIR \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=TATIK@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=TAUFIK@15 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=TIAN@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=TRIODPRT@25 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=UMIANISA@10 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=WAHYUHIDAYAT@RUDI profile=\
+    ISOLIR service=pppoe
+add comment="Managed by Bayar Internet" name=YENNYTSTM@10 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=YOTO@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=YULI@10 profile=MAX1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=YUNIODPRT@10 profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ZURIYANTO@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ELIS@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=UTAMI@10 profile=JOYO1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=TIA@10 profile=UP-Joy1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=FAREL@10 profile=DISKON-10 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=MAHEN@15 profile=MAX1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=Chrisma@10 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=BASUKI@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=irfan1@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=sate@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=sella@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" disabled=yes name=BAYU@15 profile=\
+    ISOLIR service=pppoe
+add comment="Managed by Bayar Internet" name=mbakkekeb@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=WANDA@15 profile=MAX1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=DONO@15 profile=JOYO2 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=ANTOK@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=DEBORA@15 profile=Diskon-MX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=budi@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=ana@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=A41@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=A18@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ANDI.A42@15 profile=Free \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ANIK@NUSUPAN profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=B12@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=B13@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=B19@wngmedia profile=ISOLIR \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=B20@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=B41@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=BAYU2@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=BAYU@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=C13@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=CITRA@A8.PIPIT profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=DEGAN@15 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=HARI@15 profile=DISKON-10 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=IKATEGAL@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=JESAS.A20@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=JOVA@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=MALIK@20 profile="Diskon 20MB" \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=MULYADI@15 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=Prast@kadokanB53 profile=MAX1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" disabled=yes name=RIDHO@15 profile=\
+    ISOLIR service=pppoe
+add comment="Manage By (Bayar Internet)" name=RIZALARIS@15 profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=SANTOSO@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=SARJONO@15 profile=ISOLIR \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=SRIWAHYUNI@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=TEGUH.B8@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=WARTONORT@BUNTAR profile=\
+    DISKON-10 service=pppoe
+add comment="Managed by Bayar Internet" name=YATI@15 profile=MAX1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" disabled=yes name=ZENA13@wngmedia \
+    profile=MAX1 service=pppoe
+add comment="Managed by Bayar Internet" name=B25@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ANDREW@WNGMEDIA profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ANDRI.C4@wngmedia profile=Free \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=aprilia1@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ardhan@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=daniel1@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ekodosen@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=fajar1@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=firman1@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=hartono2@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=henry1@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=heruwati.C6@wngmedia profile=\
+    MAX1 service=pppoe
+add comment="Managed by Bayar Internet" name=indri@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=karis2@wngmedia profile=Free \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=perum@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=puguh@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=rasendra@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=rizki1@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=yunisa.C15@wngmedia profile=MAX1 \
+    service=pppoe
+add comment=free name=TANPANAMA profile=JOYO3 service=pppoe
+add comment="Manage By (Bayar Internet)" name=ALIYAHKOSTSAE@10 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=RURI@ODPDEA profile=ISOLIR \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=MODERN@RAHMAT.B7 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=GOWID@10 profile=JOYO1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=ATIK@ODPRANTO profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=SLAMET@RTLEBANON profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=TEGALMANGU@GUNAWAN profile=\
+    JOYO1 service=pppoe
+add comment="Manage By (Bayar Internet)" disabled=yes name=EKO@ODPEDI \
+    profile=ISOLIR service=pppoe
+add comment="Managed by Bayar Internet" name=OYOK@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=BUNTAR@HARNO profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=KOSTBUNTAR@FERI profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=SUROTO@KOSTPLALAN profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=FREDY@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=BUDI.BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=TONI@LDII profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=KEMBAR profile=UP-Joy1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=BANI profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=ANDRIYANI@LDII profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=RUKMINI@LDII profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=ENDANG@RW6 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=BUDEPRIH profile=JOYO2 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=SRIHARTATI@ODPEDI profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=HARTUTI@ODPPINTU profile=ISOLIR \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=MODERN@DAVID profile=JOYO2 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=BUNTAR@LARNO profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=NOVA@PLALAN profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=VIVI@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=RIA profile=ISOLIR service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=PUTRI@ODPYULI profile=ISOLIR \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=NOVIA@LEBANON profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=NIA@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=SUSAN profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=EVA@ODPYULI profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=MAULANA@PRIMA.A18 profile=MAX1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=tari@wngmedia profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=DYAH@PAKRW06 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=VIAN profile=UP-Joy1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=ADI@KOSTDYAH profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=SRI@ODPDEA profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=caca@odpriski profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ABI profile=JOYO1 service=pppoe
+add comment="Managed by Bayar Internet" name=mustaqim@nasigoreng profile=\
+    JOYO1 service=pppoe
+add comment="Managed by Bayar Internet" name=SENO@PLALAN profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=RICO@PLALAN profile=UP-Joy1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=DADANG@PLALAN profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=PLALAN@AGUS profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=WIWIK@LEBANON profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" disabled=yes name=WARSITI@LEBANON \
+    profile=ISOLIR service=pppoe
+add comment="Managed by Bayar Internet" name=ZYBI profile=JOYO3 service=pppoe
+add comment="Managed by Bayar Internet" name=RIZKISAFITRI@RW06 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" disabled=yes name=ANDIWIBOWO@BUNTAR \
+    profile=ISOLIR service=pppoe
+add comment="Manage By (Bayar Internet)" name=PUTRI@A21 profile=MAX1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=CCTV-YULI profile=CCTV service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=BREYAN@PLALAN profile=UP-Joy1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=SITIWAHYUNINGSIH@PLALAN profile=\
+    JOYO1 service=pppoe
+add comment="Manage By (Bayar Internet)" name=SUPRI profile=ISOLIR service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=NUGROHO@RW06 profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=DARMAWAN@SAWAH profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=GUSTAV@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=SYARIFUDIN@MODERN profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" disabled=yes name=STEAKBOEN@BUNTAR \
+    profile=ISOLIR service=pppoe
+add comment="Managed by Bayar Internet" name=CCTV-RISKI profile=MAX3 service=\
+    pppoe
+add comment="Managed by Bayar Internet" disabled=yes name=DARWOKO@BUNTAR \
+    profile=JOYO1 service=pppoe
+add comment="Managed by Bayar Internet" name=CINDI@YULI profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=NATHALIE@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ANDI@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=DWI@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=MISISITI@RISKI profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=DWI@YULI profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=EKOBUDIYANTO@YULI profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=DIMAS@BUNTARKULON profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=CCTV-ALHUDA profile=CCTV \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ELFINA@RW06 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=DEFI@LEDENG profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=RETNO@10 profile=JOYO1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=HARIS@10 profile=ISOLIR \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=NDARI@RISKI-2 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=NENI@LEDENG profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=CHANIDIA@RW06 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ANGGAHINI@BUNTAR-KULON profile=\
+    JOYO1 service=pppoe
+add comment="Managed by Bayar Internet" name=BUNTAR@NANIK profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=DANDUNG@LEBANON profile=MAX2 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=TISKA@LEDENG profile=ISOLIR \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=YAMTI@RISKI-2 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ADELIA@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" disabled=yes name=DWIMURYANTI@LEDENG \
+    profile=ISOLIR service=pppoe
+add comment="Managed by Bayar Internet" name=YALA@CITRAJAYA profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ADI@SERVER profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=BAMBANG@SERVER profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=WAHYU@RISKI profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=DINA@EDI profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=ISWAYUDI@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=LAMBERTH@DYAH profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=MBAKAYUK@MODERN profile=\
+    Diskon-MX1 service=pppoe
+add comment="Manage By (Bayar Internet)" name=DANIEL@KOSTBAYU profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=DINAR@NOVA profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=RITA@LEDENG profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=DIYAN@PLALAN profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=SHOLIHAH@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" disabled=yes name=HAIR@RUDI profile=\
+    ISOLIR service=pppoe
+add comment="Managed by Bayar Internet" name=ROSYID@10 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=EJALDII@10 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" disabled=yes name=NEVI@PLALAN \
+    profile=JOYO1 service=pppoe
+add comment="Managed by Bayar Internet" disabled=yes name=RETNO@SAWAH \
+    profile=JOYO1 service=pppoe
+add comment="Manage By (Bayar Internet)" name=ARIS@PLALAN profile=ISOLIR \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=RETNO@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=KISWADI@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=RETNO2@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Manage By (Bayar Internet)" name=ENI@SAWAH profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=NOFITA@PLALAN profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=RIKA@ZYBI profile=JOYO1 service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=DEBI@RW6 profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=EKLI@KADOKAN profile=MAX3 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=KOST profile=KHUSUS-JN service=\
+    pppoe
+add comment="Manage By (Bayar Internet)" name=DINA@PLALAN profile=JOYO1 \
+    service=pppoe
+add name=MAYAOKI profile=JOYO1 service=pppoe
+add comment="Managed by Bayar Internet" name=MARDI@LDII profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=JOKO@RISKI profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" disabled=yes name=SITI@PLALAN \
+    profile=JOYO1 service=pppoe
+add comment="Managed by Bayar Internet" name=ADE@BUNTAR profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=OVI@DEA profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=YUDI@YULI profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=MAMI@STM profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=SEKAR@PINTU profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=HENDRA@RW06 profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=SRILESTARI@LEBANON profile=JOYO1 \
+    service=pppoe
+add name=SEKAR profile=JOYO1 service=pppoe
+add comment="Managed by Bayar Internet" name=FITRIANA@PLALAN profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=GUNAWAN@SERVER profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=JUDAN@RISKI profile=MAX3 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=RAHAYU@LEDENG profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=AYU@DEPANGEREJA profile=MAX1 \
+    service=pppoe
+add name=test profile=MAX1 service=pppoe
+add comment="Managed by Bayar Internet" name=CHRISNA@BUNTAR profile=Max25 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=HERMAWATI@PRIMA profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ANTONRW6 profile=JOYO2 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=APIL@PRIMA profile=MAX1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=FERRI@YULI profile=MAX1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=HADI@PRIMA profile=MAX1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=ABIGAIL@MIKAIL profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=MELINIA@PRIMA profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=WIDIANTO@PRIMA profile=JOYO1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=DIANB10@PRIMA profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=NGADINEM@STM profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=JOVAN profile=JOYO1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=GINA profile=Diskon-MX1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=KARIS-KOST@BUNTAR profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ABU@YULI profile=MAX1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=NAWANG@NUSUPAN profile=MAX1 \
+    service=pppoe
+add name=testing profile=DISKON-10 service=pppoe
+add name=joyotest profile=j50v200 service=pppoe
+add name=MESSI@10 profile=JOYO1 service=pppoe
+add comment="Managed by Bayar Internet" name=SENO@JOYO profile=MAX1 service=\
+    pppoe
+add comment="Managed by Bayar Internet" name=SHOLIHAH@RANTO profile=MAX1 \
+    service=pppoe
+add comment="Managed by Bayar Internet" name=ELFINA@PLALAN profile=MAX1 \
+    service=pppoe
+/routing rule
+add action=lookup disabled=no src-address=192.168.205.0/24 table=ISOLIR
+add action=lookup table=main
+/system clock
+set time-zone-name=Asia/Jakarta
+/system package update
+set channel=long-term
+/system routerboard settings
+set enter-setup-on=delete-key
+/tool romon
+set enabled=yes

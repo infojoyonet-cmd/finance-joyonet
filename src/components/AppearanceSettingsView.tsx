@@ -170,6 +170,7 @@ const EDITABLE_FEATURE_MENUS: Array<{ key: string; defaultLabel: string; group: 
   { key: 'customers', defaultLabel: 'Pelanggan', group: 'Utama' },
   { key: 'invoices', defaultLabel: 'Tagihan', group: 'Utama' },
   { key: 'transactions', defaultLabel: 'Transaksi', group: 'Utama' },
+  { key: 'network', defaultLabel: 'Jaringan', group: 'Utama' },
   { key: 'expenses', defaultLabel: 'Kas, Biaya & Aset', group: 'Keuangan' },
   { key: 'accounting', defaultLabel: 'Akuntansi', group: 'Keuangan' },
   { key: 'reports', defaultLabel: 'Laporan', group: 'Keuangan' },

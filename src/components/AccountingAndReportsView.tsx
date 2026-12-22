@@ -36,6 +36,7 @@ import {
   getJakartaMonthStartYmd,
   getJakartaTodayYmd,
 } from '../lib/api.ts';
+import MultiMonthPicker from './MultiMonthPicker.tsx';
 import PaginationBar from './PaginationBar.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
 
@@ -1460,12 +1461,15 @@ export default function AccountingAndReportsView({
               </div>
               {canCreateJournal && (
                 <form onSubmit={handleLockPeriod} className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="month"
-                    required
+                  <MultiMonthPicker
                     value={lockPeriodInput}
-                    onChange={(e) => setLockPeriodInput(e.target.value)}
-                    className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg"
+                    onChange={(v) => {
+                      if (v && v !== 'ALL') setLockPeriodInput(v);
+                    }}
+                    singleOnly
+                    showAllButton={false}
+                    align="left"
+                    ariaLabel="Pilih bulan tutup buku"
                   />
                   <input
                     type="text"

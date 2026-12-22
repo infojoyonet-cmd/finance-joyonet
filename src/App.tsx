@@ -21,6 +21,7 @@ import {
   Moon,
   PanelLeftClose,
   Receipt,
+  Router,
   Search,
   SlidersHorizontal,
   Sun,
@@ -35,6 +36,7 @@ import CustomersAndInvoicesView from './components/CustomersAndInvoicesView.tsx'
 import DashboardView from './components/DashboardView.tsx';
 import InvoicesUploadView from './components/InvoicesUploadView.tsx';
 import ManualPaymentsAndExpensesView from './components/ManualPaymentsAndExpensesView.tsx';
+import NetworkMonitoringView from './components/NetworkMonitoringView.tsx';
 import TransactionsHubView from './components/TransactionsHubView.tsx';
 import TripayAndReconciliationView from './components/TripayAndReconciliationView.tsx';
 import { AppearanceConfig, DEFAULT_APPEARANCE_CONFIG, apiFetch, formatRp, setSessionToken } from './lib/api.ts';
@@ -66,6 +68,7 @@ type NavKey =
   | 'audit'
   | 'backups'
   | 'appearance'
+  | 'network'
   | 'qa';
 
 const SIDEBAR_THEME_CLASSES: Record<
@@ -763,7 +766,10 @@ export default function App() {
         { key: 'invoices', label: labelFor('invoices', 'Tagihan'), icon: FileText, visible: isNavVisible('invoices', !isKasir) },
         ...(isKasir
           ? [{ key: 'manual-payments' as NavKey, label: labelFor('manual-payments', 'Pembayaran Manual'), icon: Banknote, visible: true }]
-          : [{ key: 'transactions' as NavKey, label: labelFor('transactions', 'Transaksi'), icon: ArrowLeftRight, visible: isNavVisible('transactions', canViewTransactions) }]),
+          : [
+              { key: 'transactions' as NavKey, label: labelFor('transactions', 'Transaksi'), icon: ArrowLeftRight, visible: isNavVisible('transactions', canViewTransactions) },
+              { key: 'network' as NavKey, label: labelFor('network', 'Jaringan'), icon: Router, visible: isNavVisible('network', !isKasir) },
+            ]),
       ],
     },
     {
@@ -814,6 +820,7 @@ export default function App() {
     audit: labelFor('audit', 'Audit Log'),
     backups: labelFor('backups', 'Backup & Otomatisasi'),
     appearance: 'Tampilan & Menu',
+    network: labelFor('network', 'Jaringan & Monitoring'),
     qa: labelFor('qa', 'Pengujian Sistem'),
   };
 
@@ -1753,6 +1760,13 @@ export default function App() {
               currentUserId={user.id}
               appearance={appearance}
               onNavigate={(tab, ctx) => navigateTo(tab, ctx)}
+            />
+          )}
+
+          {activeNav === 'network' && (
+            <NetworkMonitoringView
+              onNavigate={(tab, ctx) => navigateTo(tab, ctx)}
+              isDarkMode={isDarkMode}
             />
           )}
 

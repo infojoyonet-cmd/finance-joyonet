@@ -60,6 +60,19 @@ const LOGIN_ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 const LOGIN_MAX_FAILURES = 8;
 const loginFailures = new Map<string, { count: number; firstAt: number; blockedUntil: number }>();
 
+function parsePeriodList(raw?: string | null): string[] {
+  const s = String(raw || '').trim();
+  if (!s || s.toUpperCase() === 'ALL') return [];
+  return Array.from(
+    new Set(
+      s
+        .split(',')
+        .map((p) => p.trim())
+        .filter((p) => /^\d{4}-(0[1-9]|1[0-2])$/.test(p)),
+    ),
+  );
+}
+
 // ==================== AUTH & USERS ====================
 coreRouter.get('/auth/status', (_req, res) => {
   res.json({ initialized: hasSuperadmin() });
@@ -3334,12 +3347,14 @@ coreRouter.get('/manual-payments', requireAuth, (req: AuthenticatedRequest, res)
     };
   });
 
-  if (period && period !== 'ALL') {
+  const periodList = parsePeriodList(period);
+  if (periodList.length > 0) {
+    const periodSet = new Set(periodList);
     res.json(
       mapped.filter((r) =>
         r.invoice_periods.length > 0
-          ? r.invoice_periods.includes(period)
-          : String(r.payment_date || '').slice(0, 7) === period,
+          ? r.invoice_periods.some((p: string) => periodSet.has(p))
+          : periodSet.has(String(r.payment_date || '').slice(0, 7)),
       ),
     );
     return;
@@ -4044,9 +4059,13 @@ coreRouter.get('/expenses', requireAuth, (req, res) => {
   const { period, categoryId, paymentStatus, status, search } = req.query as Record<string, string>;
   const clauses: string[] = [];
   const params: Array<string | number> = [];
-  if (period && period !== 'ALL') {
+  const periodList = parsePeriodList(period);
+  if (periodList.length === 1) {
     clauses.push(`e.accounting_period = ?`);
-    params.push(period);
+    params.push(periodList[0]);
+  } else if (periodList.length > 1) {
+    clauses.push(`e.accounting_period IN (${periodList.map(() => '?').join(',')})`);
+    params.push(...periodList);
   }
   if (categoryId && categoryId !== 'ALL') {
     clauses.push(`e.category_id = ?`);

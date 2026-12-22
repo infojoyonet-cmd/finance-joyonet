@@ -27,6 +27,7 @@ import {
   getJakartaTodayYmd,
   parseSpreadsheetFile,
 } from '../lib/api.ts';
+import MultiMonthPicker from './MultiMonthPicker.tsx';
 import PaginationBar from './PaginationBar.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
 import SearchableCustomerSelect from './SearchableCustomerSelect.tsx';
@@ -106,21 +107,14 @@ export default function InvoicesUploadView({
   const [customerGroups, setCustomerGroups] = useState<any[]>([]);
   const [search, setSearch] = useState(initialSearch);
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter || 'ALL');
-  const [periodMode, setPeriodMode] = useState<'CURRENT' | 'CURRENT_AND_NEXT' | 'NEXT' | 'CUSTOM' | 'ALL'>(() =>
-    initialSearch?.trim() || initialStatusFilter === 'NEEDS_VERIFICATION' ? 'ALL' : 'CURRENT',
+  const [periodFilter, setPeriodFilter] = useState<string>(() =>
+    initialSearch?.trim() || initialStatusFilter === 'NEEDS_VERIFICATION' ? 'ALL' : currentYm,
   );
-  const [customPeriod, setCustomPeriod] = useState(currentYm);
   const [groupFilter, setGroupFilter] = useState('ALL');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(() => Number(appearance?.feature_prefs?.default_page_size || 25));
 
-  const effectivePeriodParam = useMemo(() => {
-    if (periodMode === 'CURRENT_AND_NEXT') return currentAndNextYmParam;
-    if (periodMode === 'CURRENT') return currentYm;
-    if (periodMode === 'NEXT') return nextYm;
-    if (periodMode === 'CUSTOM') return customPeriod || 'ALL';
-    return 'ALL';
-  }, [periodMode, currentAndNextYmParam, currentYm, nextYm, customPeriod]);
+  const effectivePeriodParam = periodFilter || 'ALL';
 
   const [pendingVerificationCount, setPendingVerificationCount] = useState(0);
   const [verifyingInvoice, setVerifyingInvoice] = useState<any | null>(null);
@@ -180,7 +174,7 @@ export default function InvoicesUploadView({
       if (initialSearch !== undefined) setSearch(initialSearch);
       if (initialStatusFilter !== undefined) setStatusFilter(initialStatusFilter || 'ALL');
       if (initialSearch?.trim() || initialStatusFilter === 'NEEDS_VERIFICATION') {
-        setPeriodMode('ALL');
+        setPeriodFilter('ALL');
       }
     }
   }, [navNonce, initialSearch, initialStatusFilter]);
@@ -670,7 +664,7 @@ export default function InvoicesUploadView({
               <button
                 type="button"
                 onClick={() => {
-                  setPeriodMode('ALL');
+                  setPeriodFilter('ALL');
                   setStatusFilter('NEEDS_VERIFICATION');
                 }}
                 className="px-3 py-1.5 text-xs font-medium bg-amber-700 text-white rounded-lg hover:bg-amber-800 whitespace-nowrap"
@@ -954,31 +948,13 @@ export default function InvoicesUploadView({
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              <select
-                value={periodMode}
-                onChange={(e) => setPeriodMode(e.target.value as any)}
-                className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-800 w-auto max-w-[165px]"
-                title="Filter bulan tagihan"
-              >
-                <option value="CURRENT">{formatBillingPeriodID(currentYm)}</option>
-                <option value="NEXT">{formatBillingPeriodShortID(nextYm)}</option>
-                <option value="CURRENT_AND_NEXT">
-                  {formatBillingPeriodShortID(currentYm)}–{formatBillingPeriodShortID(nextYm)}
-                </option>
-                <option value="CUSTOM">Pilih Bulan...</option>
-                <option value="ALL">Semua</option>
-              </select>
-              {periodMode === 'CUSTOM' && (
-                <input
-                  type="month"
-                  value={customPeriod}
-                  onChange={(e) => setCustomPeriod(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg bg-white font-medium text-slate-700"
-                  title="Pilih bulan tagihan"
-                />
-              )}
-            </div>
+            <MultiMonthPicker
+              value={periodFilter}
+              onChange={setPeriodFilter}
+              currentYm={currentYm}
+              align="left"
+              ariaLabel="Filter bulan tagihan"
+            />
 
             <select
               value={statusFilter}

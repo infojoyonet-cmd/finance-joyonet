@@ -41,6 +41,7 @@ import {
 } from '../lib/api.ts';
 import AiTransactionInputModal from './AiTransactionInputModal.tsx';
 import BackupAutomationPanel from './BackupAutomationPanel.tsx';
+import MultiMonthPicker from './MultiMonthPicker.tsx';
 import PaginationBar from './PaginationBar.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
 
@@ -964,11 +965,15 @@ export default function AiAndAdminView({
                   </div>
                   <div className="md:col-span-3">
                     <label className="block text-xs font-medium text-slate-700 mb-1">Periode Bulan</label>
-                    <input
-                      type="month"
+                    <MultiMonthPicker
                       value={analysisPeriod}
-                      onChange={(e) => setAnalysisPeriod(e.target.value)}
-                      className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
+                      onChange={(v) => {
+                        if (v && v !== 'ALL') setAnalysisPeriod(v);
+                      }}
+                      singleOnly
+                      showAllButton={false}
+                      align="left"
+                      ariaLabel="Pilih periode bulan analisis AI"
                     />
                   </div>
                   <div className="md:col-span-4 flex items-end">
