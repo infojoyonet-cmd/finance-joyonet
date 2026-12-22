@@ -33,8 +33,6 @@ import {
   normalizeHex,
   resolveFontSizePx,
 } from '../lib/theme.ts';
-import BackupAutomationPanel from './BackupAutomationPanel.tsx';
-
 interface AppearanceSettingsViewProps {
   appearance: AppearanceConfig;
   onUpdated: (cfg: AppearanceConfig) => void;
@@ -42,7 +40,7 @@ interface AppearanceSettingsViewProps {
   onOpenBackupCenter?: () => void;
 }
 
-type EditorTab = 'theme' | 'identity' | 'dashboard' | 'features' | 'backup';
+type EditorTab = 'theme' | 'identity' | 'dashboard' | 'features';
 
 const SIDEBAR_SWATCHES: Array<{ value: AppearanceConfig['sidebar_theme']; label: string; color: string }> = [
   { value: 'slate', label: 'Slate 900', color: '#0f172a' },
@@ -169,20 +167,15 @@ const DASHBOARD_SECTION_LABELS: Array<{ key: keyof AppearanceConfig['dashboard_s
 
 const EDITABLE_FEATURE_MENUS: Array<{ key: string; defaultLabel: string; group: string }> = [
   { key: 'dashboard', defaultLabel: 'Dashboard', group: 'Utama' },
-  { key: 'customers', defaultLabel: 'Pelanggan & Kelompok', group: 'Utama' },
-  { key: 'invoices', defaultLabel: 'Tagihan BayarInternet', group: 'Utama' },
+  { key: 'customers', defaultLabel: 'Pelanggan', group: 'Utama' },
+  { key: 'invoices', defaultLabel: 'Tagihan', group: 'Utama' },
   { key: 'transactions', defaultLabel: 'Transaksi', group: 'Utama' },
-  { key: 'tripay', defaultLabel: 'Integrasi & Settlement', group: 'Pembayaran & Tripay' },
-  { key: 'reconciliation', defaultLabel: 'Rekonsiliasi Tripay', group: 'Pembayaran & Tripay' },
-  { key: 'manual-payments', defaultLabel: 'Verifikasi Manual', group: 'Pembayaran & Tripay' },
-  { key: 'expenses', defaultLabel: 'Pengeluaran & Aset', group: 'Akuntansi & Biaya' },
-  { key: 'accounting', defaultLabel: 'COA & Jurnal Umum', group: 'Akuntansi & Biaya' },
-  { key: 'reports', defaultLabel: 'Laporan Keuangan', group: 'Akuntansi & Biaya' },
-  { key: 'ai', defaultLabel: 'Analisis AI', group: 'Analisis & Tata Kelola' },
-  { key: 'users', defaultLabel: 'Pengguna & Hak Akses', group: 'Analisis & Tata Kelola' },
-  { key: 'audit', defaultLabel: 'Audit Trail & Backup', group: 'Analisis & Tata Kelola' },
-  { key: 'backups', defaultLabel: 'Backup & Otomatisasi', group: 'Analisis & Tata Kelola' },
-  { key: 'qa', defaultLabel: 'Pengujian Sistem', group: 'Analisis & Tata Kelola' },
+  { key: 'expenses', defaultLabel: 'Kas, Biaya & Aset', group: 'Keuangan' },
+  { key: 'accounting', defaultLabel: 'Akuntansi', group: 'Keuangan' },
+  { key: 'reports', defaultLabel: 'Laporan', group: 'Keuangan' },
+  { key: 'ai', defaultLabel: 'Analisis AI', group: 'Sistem' },
+  { key: 'users', defaultLabel: 'Pengguna & Audit', group: 'Sistem' },
+  { key: 'backups', defaultLabel: 'Backup & Otomatisasi', group: 'Sistem' },
 ];
 
 const LOCKED_VISIBILITY_KEYS = new Set(['dashboard', 'users', 'appearance']);
@@ -457,17 +450,16 @@ export default function AppearanceSettingsView({
           </div>
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-semibold text-slate-900 truncate">
-              Pengaturan Tampilan, Nuansa Tailwind &amp; Fitur
+              Tampilan &amp; Pengaturan Menu
             </h2>
             <p className="text-[11px] text-slate-500 truncate">
-              Atur tema warna, gradasi, font, garis tepi container, dashboard, dan visibilitas menu.
+              Atur tema, identitas, tampilan dashboard, sesi, dan visibilitas menu.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {activeTab !== 'backup' && (
-            <button
+          <button
               type="button"
               disabled={saving}
               onClick={submitAppearance}
@@ -476,7 +468,6 @@ export default function AppearanceSettingsView({
               <Save className="w-3.5 h-3.5" />
               {saving ? 'Menyimpan...' : 'Simpan'}
             </button>
-          )}
           {canManageBackups && (
             <>
               <button
@@ -554,9 +545,6 @@ export default function AppearanceSettingsView({
           { key: 'identity' as EditorTab, label: 'Identitas', icon: Building2 },
           { key: 'dashboard' as EditorTab, label: 'Dashboard', icon: LayoutGrid },
           { key: 'features' as EditorTab, label: 'Menu & Sesi', icon: ListChecks },
-          ...(canManageBackups
-            ? [{ key: 'backup' as EditorTab, label: 'Backup', icon: DatabaseBackup }]
-            : []),
         ].map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.key;
@@ -589,10 +577,7 @@ export default function AppearanceSettingsView({
         </div>
       )}
 
-      {activeTab === 'backup' && canManageBackups ? (
-        <BackupAutomationPanel />
-      ) : (
-        <form onSubmit={handleSave} className="space-y-3.5">
+      <form onSubmit={handleSave} className="space-y-3.5">
           {/* TAB 1: TEMA & GAYA GLOBAL (RINGKAS & NUANSA TAILWIND) */}
           {activeTab === 'theme' && (
             <div className="space-y-3.5">
@@ -1877,7 +1862,6 @@ export default function AppearanceSettingsView({
             </button>
           </div>
         </form>
-      )}
     </div>
   );
 }

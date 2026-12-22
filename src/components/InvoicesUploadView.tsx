@@ -578,9 +578,9 @@ export default function InvoicesUploadView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg sm:text-xl font-semibold text-slate-900">Tagihan BayarInternet (Buat &amp; Upload Tagihan)</h2>
+          <h2 className="text-lg sm:text-xl font-semibold text-slate-900">Tagihan</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Menu utama untuk upload Excel/CSV tagihan BayarInternet, membuat tagihan satuan, mengedit, atau menghapus tagihan. Untuk memantau pembayaran masuk, buka menu Transaksi.
+            Upload Excel/CSV tagihan BayarInternet, buat tagihan satuan, dan kelola statusnya.
           </p>
         </div>
 

@@ -1104,16 +1104,16 @@ export default function ManualPaymentsAndExpensesView({
           <h2 className="text-xl font-semibold text-slate-900">
             {isManualOnlyMode
               ? userRole === 'KASIR'
-                ? 'Pembayaran Manual Pelanggan'
-                : 'Verifikasi Pembayaran Manual'
-              : 'Pengeluaran, Hutang, Transfer Kas & Aset Tetap'}
+                ? 'Pembayaran Manual'
+                : 'Verifikasi Manual'
+              : 'Kas, Biaya & Aset'}
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             {isManualOnlyMode
               ? userRole === 'KASIR'
-                ? 'Catat penerimaan tunai atau transfer bank pelanggan beserta bukti transfer'
-                : 'Antrian verifikasi pembayaran manual yang menunggu pengesahan (daftar lengkap tersedia di menu Transaksi)'
-              : 'Catat beban operasional & tagihan vendor, mutasi antar kas/bank, serta inventaris & penyusutan aset tetap'}
+                ? 'Catat penerimaan tunai atau transfer bank pelanggan beserta bukti.'
+                : 'Antrian verifikasi pembayaran manual yang menunggu pengesahan.'
+              : 'Pengeluaran, pemasukan lain, transfer antar kas/bank, dan aset tetap.'}
           </p>
         </div>
 

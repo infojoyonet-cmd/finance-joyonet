@@ -582,9 +582,9 @@ export default function TripayAndReconciliationView({
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-semibold text-slate-900">Integrasi & Settlement Tripay</h2>
+              <h2 className="text-xl font-semibold text-slate-900">Integrasi Tripay</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Pengaturan API Tripay (read-only), penarikan periode transaksi, dan pencairan saldo ke rekening bank. Daftar transaksi Tripay lengkap tersedia di menu Transaksi.
+                Pengaturan API Tripay (read-only), tarik data periode, dan settlement ke rekening bank.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
@@ -1048,9 +1048,9 @@ export default function TripayAndReconciliationView({
         <div className="space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-semibold text-slate-900">Rekonsiliasi Transaksi Tripay</h2>
+              <h2 className="text-xl font-semibold text-slate-900">Rekonsiliasi Tripay</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Fokus pada transaksi Tripay PAID yang belum cocok otomatis, kurang/lebih bayar, atau perlu verifikasi manual.
+                Pencocokan transaksi Tripay PAID yang belum terhubung otomatis atau butuh verifikasi manual.
               </p>
             </div>
             {canReconcile && (

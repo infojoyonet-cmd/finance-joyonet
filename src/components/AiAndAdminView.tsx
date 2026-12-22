@@ -4,13 +4,11 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
-  DatabaseBackup,
   Download,
   Edit3,
   Eye,
   FileSpreadsheet,
   FlaskConical,
-  History,
   KeyRound,
   Play,
   Plus,
@@ -288,17 +286,12 @@ export default function AiAndAdminView({
   const [showOwnPwModal, setShowOwnPwModal] = useState(false);
   const [ownPwForm, setOwnPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
 
-  // Audit & Backups
-  const [auditTab, setAuditTab] = useState<'logs' | 'backups'>(
-    initialAuditSubTab === 'backups' && canManageBackups ? 'backups' : canViewAudit ? 'logs' : 'backups',
-  );
+  // Audit Trail (backups live solely under the dedicated Backup & Otomatisasi menu)
   useEffect(() => {
-    if (initialAuditSubTab === 'backups' && canManageBackups) {
-      setAuditTab('backups');
-    } else if (initialAuditSubTab === 'logs' && canViewAudit) {
-      setAuditTab('logs');
+    if (initialAuditSubTab === 'backups' && canManageBackups && onNavigate) {
+      onNavigate('backups');
     }
-  }, [initialAuditSubTab, navNonce, canManageBackups, canViewAudit]);
+  }, [initialAuditSubTab, navNonce, canManageBackups, onNavigate]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditUserFilter, setAuditUserFilter] = useState('ALL');
@@ -395,7 +388,7 @@ export default function AiAndAdminView({
           }),
         );
       }
-      if ((subTab === 'audit' || subTab === 'backups') && canManageBackups) {
+      if (subTab === 'backups' && canManageBackups) {
         tasks.push(
           apiFetch('/api/backups').then((bRes) => {
             setBackups(bRes);
@@ -819,23 +812,23 @@ export default function AiAndAdminView({
 
   const headerMeta: Record<'ai' | 'users' | 'audit' | 'backups' | 'qa', { title: string; subtitle: string }> = {
     ai: {
-      title: 'Analisis Keuangan AI (Read-Only)',
+      title: 'Analisis AI',
       subtitle: 'Analisa Laba/Rugi, efisiensi kanal Tripay, piutang menunggak & hutang vendor berbasis data aktual buku besar',
     },
     users: {
-      title: 'Manajemen Pengguna & Hak Akses',
-      subtitle: 'Kelola akun pengguna, reset kata sandi, ubah role, dan atur matriks izin per modul',
+      title: 'Pengguna & Hak Akses',
+      subtitle: 'Kelola akun pengguna, role, reset sandi, dan izin per modul',
     },
     audit: {
-      title: 'Audit Trail & Backup Database',
-      subtitle: 'Pantau histori aktivitas lengkap beserta detail perubahan, export log, serta snapshot & pemulihan database',
+      title: 'Audit Log',
+      subtitle: 'Histori aktivitas, detail perubahan, dan export log sistem',
     },
     backups: {
-      title: 'Backup All Database, Pengaturan & Otomatisasi',
-      subtitle: 'Atur jadwal backup otomatis seluruh database, retensi hapus otomatis, backup/pemulihan pengaturan, dan panduan backup VPS ke Google Drive',
+      title: 'Backup & Otomatisasi',
+      subtitle: 'Snapshot & pemulihan database, jadwal otomatis, retensi, otomatisasi tagihan, dan bot Telegram',
     },
     qa: {
-      title: `Pengujian Sistem Akuntansi Terisolasi (${qaResult?.total || 20} Kriteria)`,
+      title: `Pengujian Sistem (${qaResult?.total || 20} Kriteria)`,
       subtitle: 'Menguji alur Tripay, double-entry, hutang vendor, aset tetap, dan kunci periode di database terisolasi',
     },
   };
@@ -887,58 +880,19 @@ export default function AiAndAdminView({
           </div>
         )}
 
-        {subTab === 'users' && canManageUsers && (
+        {subTab === 'users' && canManageUsers && subordinateRoleOptions.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowOwnPwModal(true)}
-              className="px-3.5 py-2 text-xs font-medium border border-slate-200 bg-white text-slate-700 rounded-lg hover:bg-slate-50 flex items-center gap-1.5"
+              onClick={() => {
+                setUserForm({ username: '', email: '', full_name: '', password: '', role: defaultSubordinateRole });
+                setShowUserModal(true);
+              }}
+              className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5"
             >
-              <KeyRound className="w-3.5 h-3.5" />
-              Ganti Sandi Saya
+              <Plus className="w-3.5 h-3.5" />
+              Tambah Pengguna
             </button>
-            {subordinateRoleOptions.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setUserForm({ username: '', email: '', full_name: '', password: '', role: defaultSubordinateRole });
-                  setShowUserModal(true);
-                }}
-                className="px-3.5 py-2 text-xs font-medium bg-slate-900 text-white rounded-lg hover:bg-slate-800 flex items-center gap-1.5"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Tambah Pengguna
-              </button>
-            )}
-          </div>
-        )}
-
-        {subTab === 'audit' && (canViewAudit || canManageBackups) && (
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-            {canViewAudit && (
-              <button
-                type="button"
-                onClick={() => setAuditTab('logs')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 ${
-                  auditTab === 'logs' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                }`}
-              >
-                <History className="w-3.5 h-3.5" />
-                Log Audit ({auditLogs.length})
-              </button>
-            )}
-            {canManageBackups && (
-              <button
-                type="button"
-                onClick={() => setAuditTab('backups')}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                  auditTab === 'backups' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
-                }`}
-              >
-                <DatabaseBackup className="w-3.5 h-3.5" />
-                Backup &amp; Otomatisasi ({backups.length})
-              </button>
-            )}
           </div>
         )}
       </div>
@@ -1902,10 +1856,10 @@ export default function AiAndAdminView({
         </div>
       )}
 
-      {/* ==================== SUBTAB 3: AUDIT TRAIL & BACKUP ==================== */}
+      {/* ==================== SUBTAB 3: AUDIT LOG ==================== */}
       {subTab === 'audit' && (
         <div className="space-y-5">
-          {auditTab === 'logs' && canViewAudit && (
+          {canViewAudit ? (
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-sm font-semibold text-slate-900">
@@ -2107,16 +2061,10 @@ export default function AiAndAdminView({
                 onPageSizeChange={setAuditPageSize}
               />
             </div>
-          )}
-
-          {auditTab === 'backups' && canManageBackups && (
-            <BackupAutomationPanel
-              backups={backups}
-              onRefreshBackups={loadData}
-              onFeedback={setFeedback}
-              onRequestRestoreDb={(target) => setRestoreTarget(target)}
-              onRequestDeleteDb={(filename) => setDeleteBackupTarget(filename)}
-            />
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-xs text-slate-500">
+              Akun Anda tidak memiliki izin melihat Audit Log.
+            </div>
           )}
         </div>
       )}

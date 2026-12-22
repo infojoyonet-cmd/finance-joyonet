@@ -952,9 +952,9 @@ export default function AccountingAndReportsView({
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4 no-print">
         <div>
-          <h2 className="text-xl font-semibold text-slate-900">Akuntansi Double-Entry & Laporan Keuangan</h2>
+          <h2 className="text-xl font-semibold text-slate-900">Akuntansi &amp; Laporan</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Daftar akun (COA) dengan saldo akhir, jurnal umum berimbang, tutup buku, dan 12 laporan keuangan tervalidasi
+            COA, metode pembayaran, jurnal double-entry, tutup buku, dan 12 laporan keuangan.
           </p>
         </div>
 

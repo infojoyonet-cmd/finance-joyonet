@@ -366,6 +366,11 @@ export default function App() {
   };
 
   const navigateTo = (tab: NavKey | string, ctx?: Omit<NavContext, 'nonce'>) => {
+    if (tab === 'methods') {
+      setActiveNav('accounting');
+      setNavContext({ ...(ctx || {}), subTab: 'coa', coaSubMode: 'methods', nonce: Date.now() });
+      return;
+    }
     setActiveNav(tab as NavKey);
     setNavContext({ ...(ctx || {}), nonce: Date.now() });
   };
@@ -728,6 +733,24 @@ export default function App() {
   };
   const labelFor = (key: NavKey, fallback: string) => (navLbl[key] && navLbl[key].trim() ? navLbl[key].trim() : fallback);
 
+  const isKasir = user.role === 'KASIR';
+  const canViewTransactions = !isKasir;
+  const canManageUsers = isSuper || Boolean(perms.manage_users);
+  const canViewAudit = isSuper || Boolean(perms.view_audit_logs);
+  const adminLandingKey: NavKey = canManageUsers ? 'users' : canViewAudit ? 'audit' : 'qa';
+  const showAdminNav = canManageUsers || canViewAudit || isSuper;
+
+  const isNavActive = (itemKey: NavKey) => {
+    if (activeNav === itemKey) return true;
+    if (!isKasir && itemKey === 'transactions') {
+      return activeNav === 'manual-payments' || activeNav === 'reconciliation' || activeNav === 'tripay';
+    }
+    if (itemKey === 'users' || itemKey === 'audit' || itemKey === 'qa') {
+      return activeNav === 'users' || activeNav === 'audit' || activeNav === 'qa';
+    }
+    return false;
+  };
+
   const navGroups: Array<{
     label: string;
     items: Array<{ key: NavKey; label: string; icon: any; visible: boolean }>;
@@ -736,43 +759,26 @@ export default function App() {
       label: 'Utama',
       items: [
         { key: 'dashboard', label: labelFor('dashboard', 'Dashboard'), icon: LayoutDashboard, visible: isNavVisible('dashboard', isSuper || Boolean(perms.view_dashboard)) },
-        { key: 'customers', label: labelFor('customers', 'Pelanggan & Kelompok'), icon: Users, visible: isNavVisible('customers', user.role !== 'KASIR') },
-        { key: 'invoices', label: labelFor('invoices', 'Tagihan (Buat & Upload)'), icon: FileText, visible: isNavVisible('invoices', user.role !== 'KASIR') },
-        { key: 'transactions', label: labelFor('transactions', 'Transaksi (Uang Masuk)'), icon: ArrowLeftRight, visible: isNavVisible('transactions', user.role !== 'KASIR') },
+        { key: 'customers', label: labelFor('customers', 'Pelanggan'), icon: Users, visible: isNavVisible('customers', !isKasir) },
+        { key: 'invoices', label: labelFor('invoices', 'Tagihan'), icon: FileText, visible: isNavVisible('invoices', !isKasir) },
+        ...(isKasir
+          ? [{ key: 'manual-payments' as NavKey, label: labelFor('manual-payments', 'Pembayaran Manual'), icon: Banknote, visible: true }]
+          : [{ key: 'transactions' as NavKey, label: labelFor('transactions', 'Transaksi'), icon: ArrowLeftRight, visible: isNavVisible('transactions', canViewTransactions) }]),
       ],
     },
     {
-      label: 'Pembayaran & Tripay',
+      label: 'Keuangan',
       items: [
-        { key: 'tripay', label: labelFor('tripay', 'Integrasi & Settlement'), icon: Activity, visible: isNavVisible('tripay', user.role !== 'KASIR') },
-        { key: 'reconciliation', label: labelFor('reconciliation', 'Rekonsiliasi Tripay'), icon: GitCompare, visible: isNavVisible('reconciliation', user.role !== 'KASIR') },
-        {
-          key: 'manual-payments',
-          label: labelFor('manual-payments', user.role === 'KASIR' ? 'Pembayaran Manual' : 'Verifikasi Manual'),
-          icon: Banknote,
-          visible: isNavVisible('manual-payments', true),
-        },
+        { key: 'expenses', label: labelFor('expenses', 'Kas, Biaya & Aset'), icon: Receipt, visible: isNavVisible('expenses', isSuper || Boolean(perms.manage_expenses)) },
+        { key: 'accounting', label: labelFor('accounting', 'Akuntansi'), icon: BookOpen, visible: isNavVisible('accounting', !isKasir) },
+        { key: 'reports', label: labelFor('reports', 'Laporan'), icon: FileSpreadsheet, visible: isNavVisible('reports', isSuper || Boolean(perms.view_reports)) },
       ],
     },
     {
-      label: 'Akuntansi & Biaya',
-      items: [
-        { key: 'expenses', label: labelFor('expenses', 'Pengeluaran & Aset'), icon: Receipt, visible: isNavVisible('expenses', isSuper || Boolean(perms.manage_expenses)) },
-        { key: 'accounting', label: labelFor('accounting', 'COA & Jurnal Umum'), icon: BookOpen, visible: isNavVisible('accounting', user.role !== 'KASIR') },
-        { key: 'reports', label: labelFor('reports', 'Laporan Keuangan'), icon: FileSpreadsheet, visible: isNavVisible('reports', isSuper || Boolean(perms.view_reports)) },
-      ],
-    },
-    {
-      label: 'Analisis & Tata Kelola',
+      label: 'Sistem',
       items: [
         { key: 'ai', label: labelFor('ai', 'Analisis AI'), icon: Bot, visible: isNavVisible('ai', isSuper || Boolean(perms.view_ai)) },
-        { key: 'users', label: labelFor('users', 'Pengguna & Hak Akses'), icon: Users, visible: isNavVisible('users', isSuper || Boolean(perms.manage_users)) },
-        {
-          key: 'audit',
-          label: labelFor('audit', 'Audit Trail & Backup'),
-          icon: History,
-          visible: isNavVisible('audit', isSuper || Boolean(perms.view_audit_logs) || Boolean(perms.manage_backups)),
-        },
+        { key: adminLandingKey, label: labelFor('users', 'Pengguna & Audit'), icon: Users, visible: showAdminNav },
         {
           key: 'backups',
           label: labelFor('backups', 'Backup & Otomatisasi'),
@@ -781,11 +787,10 @@ export default function App() {
         },
         {
           key: 'appearance',
-          label: 'Tampilan & Pengaturan',
+          label: 'Tampilan & Menu',
           icon: SlidersHorizontal,
           visible: isSuper || Boolean(perms.manage_appearance),
         },
-        { key: 'qa', label: labelFor('qa', 'Pengujian Sistem'), icon: FlaskConical, visible: isNavVisible('qa', isSuper) },
       ],
     },
   ];
@@ -793,27 +798,35 @@ export default function App() {
   const totalAlerts = alerts.unmatched + alerts.pendingManual;
 
   const navLabelMap: Record<NavKey, string> = {
-    dashboard: labelFor('dashboard', 'Dashboard Manajemen'),
-    customers: labelFor('customers', 'Database Pelanggan & Kelompok'),
-    invoices: labelFor('invoices', 'Tagihan BayarInternet (Buat, Upload & Kelola Tagihan)'),
-    transactions: labelFor('transactions', 'Transaksi (Pembayaran Masuk Tripay, Manual & Status Lunas)'),
-    tripay: labelFor('tripay', 'Integrasi API Tripay & Settlement Bank'),
+    dashboard: labelFor('dashboard', 'Dashboard'),
+    customers: labelFor('customers', 'Pelanggan'),
+    invoices: labelFor('invoices', 'Tagihan'),
+    transactions: labelFor('transactions', 'Transaksi'),
+    tripay: labelFor('tripay', 'Integrasi Tripay'),
     reconciliation: labelFor('reconciliation', 'Rekonsiliasi Tripay'),
-    methods: 'Metode Pembayaran & Biaya Admin',
-    'manual-payments': labelFor(
-      'manual-payments',
-      user.role === 'KASIR' ? 'Pembayaran Manual Kasir' : 'Antrian Verifikasi Pembayaran Manual',
-    ),
-    expenses: labelFor('expenses', 'Pengeluaran & Aset Tetap'),
-    accounting: labelFor('accounting', 'Chart of Accounts & Jurnal'),
-    reports: labelFor('reports', 'Laporan Keuangan Lengkap'),
-    ai: labelFor('ai', 'Integrasi AI Keuangan'),
-    users: labelFor('users', 'Manajemen Pengguna & Hak Akses'),
-    audit: labelFor('audit', 'Audit Trail & Backup Database'),
-    backups: labelFor('backups', 'Backup All Database, Pengaturan & Otomatisasi'),
-    appearance: 'Editor Tampilan & Pengaturan Semua Fitur',
-    qa: labelFor('qa', 'Pengujian Akuntansi Wajib'),
+    methods: 'Metode Pembayaran',
+    'manual-payments': labelFor('manual-payments', isKasir ? 'Pembayaran Manual' : 'Verifikasi Manual'),
+    expenses: labelFor('expenses', 'Kas, Biaya & Aset'),
+    accounting: labelFor('accounting', 'Akuntansi'),
+    reports: labelFor('reports', 'Laporan'),
+    ai: labelFor('ai', 'Analisis AI'),
+    users: labelFor('users', 'Pengguna & Hak Akses'),
+    audit: labelFor('audit', 'Audit Log'),
+    backups: labelFor('backups', 'Backup & Otomatisasi'),
+    appearance: 'Tampilan & Menu',
+    qa: labelFor('qa', 'Pengujian Sistem'),
   };
+
+  const showTransactionTabs =
+    !isKasir &&
+    (activeNav === 'transactions' ||
+      activeNav === 'manual-payments' ||
+      activeNav === 'reconciliation' ||
+      activeNav === 'tripay');
+
+  const showAdminTabs =
+    (activeNav === 'users' || activeNav === 'audit' || activeNav === 'qa') &&
+    [canManageUsers, canViewAudit, isSuper].filter(Boolean).length > 1;
 
   const mainBgClass =
     appearance.main_bg_theme === 'white'
@@ -1001,11 +1014,11 @@ export default function App() {
                 <div className="space-y-0.5">
                   {visibleItems.map((item) => {
                     const Icon = item.icon;
-                    const active = activeNav === item.key;
+                    const active = isNavActive(item.key);
                     const badgeCount =
-                      item.key === 'reconciliation'
-                        ? alerts.unmatched
-                        : item.key === 'manual-payments'
+                      !isKasir && item.key === 'transactions'
+                        ? totalAlerts
+                        : isKasir && item.key === 'manual-payments'
                         ? alerts.pendingManual
                         : 0;
                     return (
@@ -1110,11 +1123,11 @@ export default function App() {
                     </div>
                     {visibleItems.map((item) => {
                       const Icon = item.icon;
-                      const active = activeNav === item.key;
+                      const active = isNavActive(item.key);
                       const badgeCount =
-                        item.key === 'reconciliation'
-                          ? alerts.unmatched
-                          : item.key === 'manual-payments'
+                        !isKasir && item.key === 'transactions'
+                          ? totalAlerts
+                          : isKasir && item.key === 'manual-payments'
                           ? alerts.pendingManual
                           : 0;
                       return (
@@ -1565,6 +1578,68 @@ export default function App() {
             appearance.table_density === 'compact' ? 'table-compact' : ''
           } ${appearance.table_zebra === false ? 'no-zebra' : ''}`}
         >
+          {showTransactionTabs && (
+            <div className="mb-5 flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg w-full sm:w-fit no-print">
+              {[
+                { key: 'transactions' as NavKey, label: 'Uang Masuk', icon: ArrowLeftRight, count: 0 },
+                { key: 'manual-payments' as NavKey, label: 'Verifikasi Manual', icon: Banknote, count: alerts.pendingManual },
+                { key: 'reconciliation' as NavKey, label: 'Rekonsiliasi', icon: GitCompare, count: alerts.unmatched },
+                { key: 'tripay' as NavKey, label: 'Integrasi Tripay', icon: Activity, count: 0 },
+              ].map((t) => {
+                const Icon = t.icon;
+                const active = activeNav === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => navigateTo(t.key)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                      active
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{t.label}</span>
+                    {t.count > 0 && (
+                      <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500 text-white">
+                        {t.count > 99 ? '99+' : t.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {showAdminTabs && (
+            <div className="mb-5 flex flex-wrap items-center gap-1 p-1 bg-slate-200/70 dark:bg-slate-800/80 rounded-lg w-full sm:w-fit no-print">
+              {[
+                ...(canManageUsers ? [{ key: 'users' as NavKey, label: 'Pengguna', icon: Users }] : []),
+                ...(canViewAudit ? [{ key: 'audit' as NavKey, label: 'Audit Log', icon: History }] : []),
+                ...(isSuper ? [{ key: 'qa' as NavKey, label: 'Pengujian Sistem', icon: FlaskConical }] : []),
+              ].map((t) => {
+                const Icon = t.icon;
+                const active = activeNav === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => navigateTo(t.key)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                      active
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {activeNav === 'dashboard' && (
             <DashboardView
               onNavigate={(tab, ctx) => navigateTo(tab, ctx)}

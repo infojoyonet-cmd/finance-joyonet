@@ -814,9 +814,9 @@ export default function CustomersAndInvoicesView({
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-lg sm:text-xl font-semibold text-slate-900">Pelanggan & Kelompok Pelanggan</h2>
+          <h2 className="text-lg sm:text-xl font-semibold text-slate-900">Pelanggan</h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Kelola data pelanggan internet, status layanan (Aktif / Isolir / Berhenti), tagihan & kelompok ODP/Cluster
+            Data pelanggan, status layanan, piutang, dan kelompok wilayah/ODP.
           </p>
         </div>
 
