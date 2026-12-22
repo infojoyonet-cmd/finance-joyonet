@@ -1,5 +1,8 @@
 export type PppoeStatus = 'online' | 'offline' | 'isolir';
 export type OltVendor = 'C-Data' | 'HiOSO' | 'VSOL';
+export type DisconnectCause = 'los' | 'power-off' | 'timeout' | null;
+export type BillingSyncStatus = 'lunas' | 'belum-lunas' | 'isolir-tagihan';
+export type BandwidthTimeframe = '15m' | '1h' | '24h';
 
 export interface NetworkDeviceItem {
   id: string;
@@ -63,6 +66,11 @@ export interface PppoeClientPreview {
   rxDbm: number | null;
   txDbm: number | null;
   status: PppoeStatus;
+  disconnectCause?: DisconnectCause;
+  billingStatus: BillingSyncStatus;
+  dueDateLabel?: string;
+  downMbps: number;
+  upMbps: number;
   durationLabel: string;
   offlineMinutes: number;
   signalHistory: number[];
@@ -76,8 +84,43 @@ export interface ModemAuditItem {
   customerName: string;
   pppoeUser: string;
   targetIp: string;
-  action: 'Buka Modem' | 'Cek Sinyal' | 'Simulasi Reboot';
+  action: 'Buka Modem' | 'Cek Sinyal' | 'Reset Sesi PPPoE' | 'Simulasi Reboot' | 'Buka Web OLT';
   via: string;
+  note?: string;
+}
+
+export interface NetworkAlertItem {
+  id: string;
+  severity: 'critical' | 'warning' | 'info';
+  title: string;
+  time: string;
+  detail: string;
+  targetTab: 'overview' | 'remote' | 'olt' | 'sync' | 'telegram';
+  oltId?: string;
+  clientId?: string;
+  resolved?: boolean;
+}
+
+export interface WgTunnelState {
+  interfaceName: string;
+  vpsEndpoint: string;
+  vpsTunnelIp: string;
+  rbTunnelIp: string;
+  handshakeSecondsAgo: number;
+  rxLabel: string;
+  txLabel: string;
+  pingMs: number;
+  status: 'terhubung' | 'gangguan';
+}
+
+export interface UnregisteredPppoeItem {
+  id: string;
+  pppoeUser: string;
+  ipAddress: string;
+  oltName: string;
+  ponPort: string;
+  downMbps: number;
+  durationLabel: string;
 }
 
 export interface TelegramConfigState {
@@ -87,14 +130,148 @@ export interface TelegramConfigState {
   massOutageThreshold: number;
   massOutageWindowMinutes: number;
   weakSignalDbm: number;
+  ispLossPercentThreshold: number;
+  ispLossDelaySeconds: number;
+  ispReminderMinutes: number;
+  flapCooldownMinutes: number;
+  quietHoursEnabled: boolean;
+  quietHoursRange: string;
   notifyOffline: boolean;
   notifyRecovery: boolean;
   notifyMassOutage: boolean;
   notifyWeakSignal: boolean;
+  notifyIspLoss: boolean;
   notifyDailyDigest: boolean;
   dailyDigestTime: string;
   targetLabel: string;
 }
+
+export interface IspUplinkItem {
+  id: 'isp1-ion' | 'isp2-bb';
+  name: string;
+  iface: string;
+  gateway: string;
+  checkHosts: string;
+  capacityMbps: number;
+  rxMbps: number;
+  txMbps: number;
+  latencyMs: number;
+  packetLossPct: number;
+  status: 'normal' | 'loss' | 'down';
+  rxHistory: number[];
+}
+
+export interface CcrBandwidthState {
+  rbToCcrIface: string;
+  portCapacityMbps: number;
+  ispSumCapacityMbps: number;
+  rbToCcrDownMbps: number;
+  rbToCcrUpMbps: number;
+  ccrUsedDownMbps: number;
+  ccrUsedUpMbps: number;
+  ccrByLink: Array<{
+    oltId: string;
+    label: string;
+    iface: string;
+    downMbps: number;
+    upMbps: number;
+  }>;
+  downHistory: number[];
+  usedHistory: number[];
+  timeLabels: string[];
+}
+
+export const INITIAL_BANDWIDTH_SERIES: Record<
+  BandwidthTimeframe,
+  { labels: string[]; isp1: number[]; isp2: number[]; sent: number[]; used: number[]; peakNote: string }
+> = {
+  '15m': {
+    labels: ['-14m', '-12m', '-10m', '-8m', '-6m', '-4m', '-2m', 'Kini'],
+    isp1: [160, 165, 162, 171, 168, 174, 166, 168],
+    isp2: [188, 192, 196, 191, 202, 198, 193, 195],
+    sent: [348, 357, 358, 362, 370, 372, 359, 363],
+    used: [341, 350, 351, 355, 363, 365, 352, 356],
+    peakNote: 'Puncak 15 mnt: 372,0 Mbps',
+  },
+  '1h': {
+    labels: ['-55m', '-45m', '-35m', '-25m', '-15m', '-10m', '-5m', 'Kini'],
+    isp1: [142, 151, 160, 155, 172, 164, 175, 168],
+    isp2: [176, 184, 198, 191, 205, 188, 201, 195],
+    sent: [318, 335, 358, 346, 377, 352, 376, 363],
+    used: [312, 329, 351, 340, 369, 345, 368, 356],
+    peakNote: 'Puncak 1 jam: 377,0 Mbps',
+  },
+  '24h': {
+    labels: ['00:00', '04:00', '08:00', '12:00', '16:00', '19:00', '21:00', 'Kini'],
+    isp1: [94, 58, 128, 164, 186, 224, 241, 168],
+    isp2: [112, 71, 154, 192, 228, 294, 318, 195],
+    sent: [206, 129, 282, 356, 414, 518, 559, 363],
+    used: [202, 126, 276, 349, 405, 507, 548, 356],
+    peakNote: 'Puncak 24 jam: 559,0 Mbps (21:00 WIB)',
+  },
+};
+
+export const INITIAL_WG_TUNNEL: WgTunnelState = {
+  interfaceName: 'wg-vps',
+  vpsEndpoint: '185.205.222.53:30007',
+  vpsTunnelIp: '10.10.10.1/24',
+  rbTunnelIp: '10.10.10.2/24',
+  handshakeSecondsAgo: 33,
+  rxLabel: '1,87 MiB',
+  txLabel: '552 KiB',
+  pingMs: 18,
+  status: 'terhubung',
+};
+
+export const INITIAL_UNREGISTERED_PPPOE: UnregisteredPppoeItem[] = [
+  {
+    id: 'unreg-1',
+    pppoeUser: 'pasangbaru.rw06@joyo',
+    ipAddress: '192.168.8.119',
+    oltName: 'OLT C-Data GPON',
+    ponPort: 'PON 1',
+    downMbps: 14.6,
+    durationLabel: 'Aktif 2 hari',
+  },
+];
+
+export const INITIAL_NETWORK_ALERTS: NetworkAlertItem[] = [
+  {
+    id: 'alt-1',
+    severity: 'critical',
+    title: 'Gangguan area Plalan',
+    time: '13:45',
+    detail: '3 pelanggan di OLT HiOSO PON 2 turun bersamaan (indikasi LOS kabel/splitter).',
+    targetTab: 'olt',
+    oltId: 'olt-hioso',
+  },
+  {
+    id: 'alt-2',
+    severity: 'warning',
+    title: 'Redaman melemah',
+    time: '13:58',
+    detail: 'Siti Rahmawati turun ke -27,8 dBm. Disarankan cek konektor di area RW 06.',
+    targetTab: 'overview',
+    clientId: 'p2',
+  },
+  {
+    id: 'alt-3',
+    severity: 'info',
+    title: 'Selisih status Finance ↔ PPPoE',
+    time: '14:02',
+    detail: 'Ditemukan pelanggan Lunas masih berstatus Isolir & akun baru belum dipetakan.',
+    targetTab: 'sync',
+  },
+  {
+    id: 'alt-4',
+    severity: 'info',
+    title: 'Tunda anti-spam aktif',
+    time: '14:04',
+    detail: 'Eko Saputra offline 2 menit (mati lampu) — menunggu ambang kirim Telegram.',
+    targetTab: 'telegram',
+    clientId: 'p11',
+  },
+];
 
 export interface TelegramChatMessage {
   id: string;
@@ -103,6 +280,55 @@ export interface TelegramChatMessage {
   title?: string;
   lines: string[];
 }
+
+export const INITIAL_ISP_UPLINKS: IspUplinkItem[] = [
+  {
+    id: 'isp1-ion',
+    name: 'ISP 1 — ION',
+    iface: 'sfp-sfpplus1 (10.30.20.2/30)',
+    gateway: '10.30.20.1',
+    checkHosts: '1.1.1.1 · 9.9.9.9',
+    capacityMbps: 300,
+    rxMbps: 168.4,
+    txMbps: 34.2,
+    latencyMs: 11,
+    packetLossPct: 0,
+    status: 'normal',
+    rxHistory: [142, 151, 160, 155, 172, 164, 175, 168],
+  },
+  {
+    id: 'isp2-bb',
+    name: 'ISP 2 — Broadband',
+    iface: 'ether1-INTERNET (10.10.0.50/24)',
+    gateway: '10.10.0.1',
+    checkHosts: '8.8.8.8 · 208.67.222.222',
+    capacityMbps: 500,
+    rxMbps: 194.6,
+    txMbps: 41.8,
+    latencyMs: 16,
+    packetLossPct: 0,
+    status: 'normal',
+    rxHistory: [176, 184, 198, 191, 205, 188, 201, 195],
+  },
+];
+
+export const INITIAL_CCR_BANDWIDTH: CcrBandwidthState = {
+  rbToCcrIface: 'ether10-TO CCR (20.20.0.1 → 20.20.0.2)',
+  portCapacityMbps: 1000,
+  ispSumCapacityMbps: 800,
+  rbToCcrDownMbps: 363.0,
+  rbToCcrUpMbps: 76.0,
+  ccrUsedDownMbps: 356.2,
+  ccrUsedUpMbps: 74.1,
+  ccrByLink: [
+    { oltId: 'olt-cdata', label: 'OLT C-Data GPON', iface: 'ether9 · v100/V200', downMbps: 127.8, upMbps: 27.3 },
+    { oltId: 'olt-vsol', label: 'OLT VSOL EPON', iface: 'OLT-Distri · VLAN 200', downMbps: 146.2, upMbps: 30.1 },
+    { oltId: 'olt-hioso', label: 'OLT HiOSO EPON', iface: 'OLT-Distri · VLAN 100', downMbps: 82.2, upMbps: 16.7 },
+  ],
+  downHistory: [318, 335, 358, 346, 377, 352, 376, 363],
+  usedHistory: [312, 329, 351, 340, 369, 345, 368, 356],
+  timeLabels: ['-55m', '-45m', '-35m', '-25m', '-15m', '-10m', '-5m', 'Kini'],
+};
 
 export const INITIAL_DEVICES: NetworkDeviceItem[] = [
   {
@@ -248,6 +474,10 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: -19.4,
     txDbm: 2.1,
     status: 'online',
+    disconnectCause: null,
+    billingStatus: 'lunas',
+    downMbps: 22.4,
+    upMbps: 4.8,
     durationLabel: '6h 14j',
     offlineMinutes: 0,
     signalHistory: [-19.6, -19.5, -19.3, -19.4, -19.5, -19.4],
@@ -270,6 +500,10 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: -27.8,
     txDbm: 1.4,
     status: 'online',
+    disconnectCause: null,
+    billingStatus: 'lunas',
+    downMbps: 34.8,
+    upMbps: 7.2,
     durationLabel: '1h 09j',
     offlineMinutes: 0,
     signalHistory: [-24.9, -25.4, -26.2, -27.1, -27.5, -27.8],
@@ -292,6 +526,10 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: null,
     txDbm: null,
     status: 'offline',
+    disconnectCause: 'los',
+    billingStatus: 'lunas',
+    downMbps: 0,
+    upMbps: 0,
     durationLabel: 'Down 42 mnt',
     offlineMinutes: 42,
     signalHistory: [-23.8, -24.1, -25.2, -28.4, -30.0, -30.0],
@@ -314,6 +552,10 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: -18.7,
     txDbm: 2.3,
     status: 'online',
+    disconnectCause: null,
+    billingStatus: 'lunas',
+    downMbps: 48.2,
+    upMbps: 11.4,
     durationLabel: '14h 02j',
     offlineMinutes: 0,
     signalHistory: [-18.9, -18.8, -18.7, -18.8, -18.6, -18.7],
@@ -336,6 +578,10 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: null,
     txDbm: null,
     status: 'offline',
+    disconnectCause: 'los',
+    billingStatus: 'lunas',
+    downMbps: 0,
+    upMbps: 0,
     durationLabel: 'Down 39 mnt',
     offlineMinutes: 39,
     signalHistory: [-24.5, -24.7, -25.1, -27.9, -30.0, -30.0],
@@ -358,10 +604,15 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: -21.0,
     txDbm: 1.9,
     status: 'isolir',
+    disconnectCause: null,
+    billingStatus: 'lunas',
+    dueDateLabel: 'Bayar hari ini · belum lepas isolir',
+    downMbps: 0.2,
+    upMbps: 0.1,
     durationLabel: 'Isolir 3 hari',
     offlineMinutes: 0,
     signalHistory: [-21.1, -21.0, -21.2, -20.9, -21.0, -21.0],
-    lastEvent: 'Dialihkan ke halaman isolir tagihan',
+    lastEvent: 'Lunas di Finance tapi masih profil ISOLIR di CCR2004',
   },
   {
     id: 'p7',
@@ -380,10 +631,15 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: -20.2,
     txDbm: 2.0,
     status: 'online',
+    disconnectCause: null,
+    billingStatus: 'belum-lunas',
+    dueDateLabel: 'Lewat jatuh tempo 5 hari',
+    downMbps: 56.4,
+    upMbps: 12.8,
     durationLabel: '9h 18j',
     offlineMinutes: 0,
     signalHistory: [-20.1, -20.3, -20.2, -20.1, -20.2, -20.2],
-    lastEvent: 'Koneksi stabil',
+    lastEvent: 'Pemakaian tinggi & belum lunas melewati jatuh tempo',
   },
   {
     id: 'p8',
@@ -402,6 +658,10 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: null,
     txDbm: null,
     status: 'offline',
+    disconnectCause: 'los',
+    billingStatus: 'lunas',
+    downMbps: 0,
+    upMbps: 0,
     durationLabel: 'Down 38 mnt',
     offlineMinutes: 38,
     signalHistory: [-24.0, -24.3, -24.9, -28.0, -30.0, -30.0],
@@ -424,6 +684,10 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: -25.8,
     txDbm: 1.7,
     status: 'online',
+    disconnectCause: null,
+    billingStatus: 'lunas',
+    downMbps: 31.2,
+    upMbps: 5.9,
     durationLabel: '2h 21j',
     offlineMinutes: 0,
     signalHistory: [-25.1, -25.3, -25.5, -25.6, -25.7, -25.8],
@@ -446,6 +710,10 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: -21.6,
     txDbm: 2.0,
     status: 'online',
+    disconnectCause: null,
+    billingStatus: 'lunas',
+    downMbps: 41.9,
+    upMbps: 9.4,
     durationLabel: '11h 05j',
     offlineMinutes: 0,
     signalHistory: [-21.8, -21.7, -21.5, -21.6, -21.6, -21.6],
@@ -468,10 +736,14 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: null,
     txDbm: null,
     status: 'offline',
+    disconnectCause: 'power-off',
+    billingStatus: 'lunas',
+    downMbps: 0,
+    upMbps: 0,
     durationLabel: 'Down 2 mnt',
     offlineMinutes: 2,
     signalHistory: [-21.2, -21.3, -21.2, -21.3, -21.2, -21.2],
-    lastEvent: 'Baru turun — belum melewati ambang 3 menit',
+    lastEvent: 'Dying gasp (mati lampu) — belum melewati ambang 3 menit',
   },
   {
     id: 'p12',
@@ -490,6 +762,10 @@ export const INITIAL_PPPOE_CLIENTS: PppoeClientPreview[] = [
     rxDbm: -22.9,
     txDbm: 1.8,
     status: 'online',
+    disconnectCause: null,
+    billingStatus: 'lunas',
+    downMbps: 19.3,
+    upMbps: 4.1,
     durationLabel: '4h 16j',
     offlineMinutes: 0,
     signalHistory: [-22.6, -22.8, -22.9, -22.7, -22.9, -22.9],
@@ -537,10 +813,17 @@ export const DEFAULT_TELEGRAM_CONFIG: TelegramConfigState = {
   massOutageThreshold: 5,
   massOutageWindowMinutes: 1,
   weakSignalDbm: -26,
+  ispLossPercentThreshold: 20,
+  ispLossDelaySeconds: 30,
+  ispReminderMinutes: 30,
+  flapCooldownMinutes: 10,
+  quietHoursEnabled: true,
+  quietHoursRange: '23:00–05:30',
   notifyOffline: true,
   notifyRecovery: true,
   notifyMassOutage: true,
   notifyWeakSignal: true,
+  notifyIspLoss: true,
   notifyDailyDigest: true,
   dailyDigestTime: '07:00',
   targetLabel: 'Grup Teknisi Joyonet',
@@ -553,9 +836,9 @@ export const INITIAL_TELEGRAM_MESSAGES: TelegramChatMessage[] = [
     time: '07:00',
     title: 'Rekap Jaringan Harian',
     lines: [
-      'PPPoE Online: 142 / 150 (94,7%)',
-      'Offline > 3 mnt: 3 pelanggan',
-      'Isolir: 2 pelanggan',
+      'ISP 1 ION: 168,4 Mbps (loss 0%) · ISP 2 BB: 194,6 Mbps (loss 0%)',
+      'Kirim ke CCR: 363,0 Mbps · Terpakai CCR: 356,2 Mbps',
+      'PPPoE Online: 142 / 150 (94,7%) · Isolir: 2',
       'Perlu cek: HiOSO PON 2 (-28,4 dBm)',
     ],
   },
