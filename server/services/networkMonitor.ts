@@ -240,6 +240,23 @@ let lastSnapshot: LiveNetworkSnapshot | null = null;
 let lastSamplePersistMs = 0;
 let lastDigestDateKey = '';
 
+// Sub-probe caches so fast polling (2-3s) stays light on RB4011, CCR2004, and OLTs
+let lastPingPollMs = 0;
+let cachedPing = { isp1Loss: 0, isp1Lat: 0, isp2Loss: 0, isp2Lat: 0 };
+let lastPppoePollMs = 0;
+let cachedSessions: LivePppoeSession[] = [];
+let lastOltPollMs = 0;
+let cachedOltStatuses: LiveOltStatus[] = [];
+
+export interface LiveSeriesPoint {
+  time: string;
+  isp1: number;
+  isp2: number;
+  sent: number;
+  used: number;
+}
+const liveTrafficRing: LiveSeriesPoint[] = [];
+
 // Runtime alert state machine (loss timing, reminder, offline tracking, cooldown)
 const alertState = {
   ispDownSince: new Map<string, number>(),
@@ -412,7 +429,7 @@ export function getNetworkConfig(): NetworkMonitorConfig {
     const parsed = JSON.parse(raw) as Partial<NetworkMonitorConfig>;
     return {
       enabled: Boolean(parsed.enabled),
-      pollIntervalSeconds: clampNum(parsed.pollIntervalSeconds, 5, 120, DEFAULT_CONFIG.pollIntervalSeconds),
+      pollIntervalSeconds: clampNum(parsed.pollIntervalSeconds, 2, 120, DEFAULT_CONFIG.pollIntervalSeconds),
       wgInterface: /^[a-zA-Z0-9_-]{1,15}$/.test(String(parsed.wgInterface || ''))
         ? String(parsed.wgInterface)
         : DEFAULT_CONFIG.wgInterface,
@@ -498,7 +515,7 @@ export function saveNetworkConfig(input: {
 
   const next: NetworkMonitorConfig = {
     enabled: nextRaw.enabled !== undefined ? Boolean(nextRaw.enabled) : cur.enabled,
-    pollIntervalSeconds: clampNum(nextRaw.pollIntervalSeconds, 5, 120, cur.pollIntervalSeconds),
+    pollIntervalSeconds: clampNum(nextRaw.pollIntervalSeconds, 2, 120, cur.pollIntervalSeconds),
     wgInterface: /^[a-zA-Z0-9_-]{1,15}$/.test(String(nextRaw.wgInterface || cur.wgInterface))
       ? String(nextRaw.wgInterface || cur.wgInterface)
       : cur.wgInterface,
@@ -634,6 +651,11 @@ export function saveNetworkConfig(input: {
     ipAddress: input.ipAddress,
     note: `Mode live: ${next.enabled ? 'AKTIF' : 'NONAKTIF'} · RB4011 ${next.rb4011.host} · CCR2004 ${next.ccr2004.host} · OLT aktif: ${enabledOlts}`,
   });
+
+  // Reset sub-probe caches so new hosts/interfaces/OLT settings apply immediately
+  lastPingPollMs = 0;
+  lastPppoePollMs = 0;
+  lastOltPollMs = 0;
 
   startNetworkMonitorScheduler();
   return getPublicNetworkConfig();
@@ -1124,6 +1146,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
 }
 
 export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetworkSnapshot> {
+  const nowPollMs = Date.now();
   const cfg = getNetworkConfig();
   const wgTunnel = await readWireGuardStatus(cfg.wgInterface);
 
@@ -1184,6 +1207,7 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
         username: cfg.rb4011.username,
         password: rbPass,
       };
+      const shouldPing = forceSaveSample || nowPollMs - lastPingPollMs >= 10_000 || lastPingPollMs === 0;
       const [resInfo, trafficRes, ping1Res, ping2Res] = await Promise.all([
         rosRestRequest({ ...rbBase, path: '/system/resource' }),
         rosRestRequest({
@@ -1196,20 +1220,24 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
           },
           timeoutMs: 6000,
         }),
-        rosRestRequest({
-          ...rbBase,
-          method: 'POST',
-          path: '/tool/ping',
-          body: { address: cfg.rb4011.isp1CheckHost, interface: cfg.rb4011.isp1Iface, count: '3' },
-          timeoutMs: 6000,
-        }).catch(() => ({ data: [] })),
-        rosRestRequest({
-          ...rbBase,
-          method: 'POST',
-          path: '/tool/ping',
-          body: { address: cfg.rb4011.isp2CheckHost, interface: cfg.rb4011.isp2Iface, count: '3' },
-          timeoutMs: 6000,
-        }).catch(() => ({ data: [] })),
+        shouldPing
+          ? rosRestRequest({
+              ...rbBase,
+              method: 'POST',
+              path: '/tool/ping',
+              body: { address: cfg.rb4011.isp1CheckHost, interface: cfg.rb4011.isp1Iface, count: '3' },
+              timeoutMs: 6000,
+            }).catch(() => ({ data: [] }))
+          : Promise.resolve(null),
+        shouldPing
+          ? rosRestRequest({
+              ...rbBase,
+              method: 'POST',
+              path: '/tool/ping',
+              body: { address: cfg.rb4011.isp2CheckHost, interface: cfg.rb4011.isp2Iface, count: '3' },
+              timeoutMs: 6000,
+            }).catch(() => ({ data: [] }))
+          : Promise.resolve(null),
       ]);
 
       rbStatus.reachable = true;
@@ -1232,12 +1260,16 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
       rbToCcrDown = bpsToMbps(tCcr['tx-bits-per-second']);
       rbToCcrUp = bpsToMbps(tCcr['rx-bits-per-second']);
 
-      const p1 = parseRosPingLoss(ping1Res.data);
-      const p2 = parseRosPingLoss(ping2Res.data);
-      isp1Loss = p1.lossPct;
-      isp1Lat = p1.latencyMs;
-      isp2Loss = p2.lossPct;
-      isp2Lat = p2.latencyMs;
+      if (shouldPing && ping1Res && ping2Res) {
+        const p1 = parseRosPingLoss(ping1Res.data);
+        const p2 = parseRosPingLoss(ping2Res.data);
+        cachedPing = { isp1Loss: p1.lossPct, isp1Lat: p1.latencyMs, isp2Loss: p2.lossPct, isp2Lat: p2.latencyMs };
+        lastPingPollMs = nowPollMs;
+      }
+      isp1Loss = cachedPing.isp1Loss;
+      isp1Lat = cachedPing.isp1Lat;
+      isp2Loss = cachedPing.isp2Loss;
+      isp2Lat = cachedPing.isp2Lat;
     } catch (err: any) {
       rbStatus.error = err?.message || 'Gagal terhubung ke RB4011';
     }
@@ -1256,6 +1288,7 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
         username: cfg.ccr2004.username,
         password: ccrPass,
       };
+      const shouldPollPppoe = forceSaveSample || nowPollMs - lastPppoePollMs >= 5_000 || lastPppoePollMs === 0;
       const [resInfo, trafficRes, activeRes, secretRes] = await Promise.all([
         rosRestRequest({ ...ccrBase, path: '/system/resource' }),
         rosRestRequest({
@@ -1268,8 +1301,12 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
           },
           timeoutMs: 6000,
         }),
-        rosRestRequest({ ...ccrBase, path: '/ppp/active' }).catch(() => ({ data: [] })),
-        rosRestRequest({ ...ccrBase, path: '/ppp/secret' }).catch(() => ({ data: [] })),
+        shouldPollPppoe
+          ? rosRestRequest({ ...ccrBase, path: '/ppp/active' }).catch(() => ({ data: [] }))
+          : Promise.resolve(null),
+        shouldPollPppoe
+          ? rosRestRequest({ ...ccrBase, path: '/ppp/secret' }).catch(() => ({ data: [] }))
+          : Promise.resolve(null),
       ]);
 
       ccrStatus.reachable = true;
@@ -1292,31 +1329,38 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
       ccrUsedDown = Number((cdataDown + distriDown > 0 ? cdataDown + distriDown : bpsToMbps(tUp['rx-bits-per-second'])).toFixed(1));
       ccrUsedUp = Number((cdataUp + distriUp > 0 ? cdataUp + distriUp : bpsToMbps(tUp['tx-bits-per-second'])).toFixed(1));
 
-      const activeArr = Array.isArray(activeRes.data) ? activeRes.data : [];
-      const secretArr = Array.isArray(secretRes.data) ? secretRes.data : [];
-      const activeMap = new Map<string, any>();
-      for (const a of activeArr) {
-        if (a?.name) activeMap.set(String(a.name), a);
+      if (shouldPollPppoe && activeRes && secretRes) {
+        const activeArr = Array.isArray(activeRes.data) ? activeRes.data : [];
+        const secretArr = Array.isArray(secretRes.data) ? secretRes.data : [];
+        const activeMap = new Map<string, any>();
+        for (const a of activeArr) {
+          if (a?.name) activeMap.set(String(a.name), a);
+        }
+        const isoKey = cfg.ccr2004.isolirProfileKeyword.toLowerCase();
+        const nextSessions: LivePppoeSession[] = [];
+        for (const sec of secretArr) {
+          const username = String(sec?.name || '');
+          if (!username || String(sec?.disabled || 'false') === 'true') continue;
+          const act = activeMap.get(username);
+          const profile = String(sec?.profile || '');
+          const isIsolir = isoKey && profile.toLowerCase().includes(isoKey);
+          nextSessions.push({
+            username,
+            ipAddress: act ? String(act.address || '—') : '—',
+            macAddress: act ? String(act['caller-id'] || '') : '',
+            profile,
+            uptime: act ? String(act.uptime || 'Aktif') : 'Offline',
+            status: isIsolir ? 'isolir' : act ? 'online' : 'offline',
+            comment: String(sec?.comment || ''),
+          });
+        }
+        cachedSessions = nextSessions;
+        lastPppoePollMs = nowPollMs;
       }
-      const isoKey = cfg.ccr2004.isolirProfileKeyword.toLowerCase();
-      for (const sec of secretArr) {
-        const username = String(sec?.name || '');
-        if (!username || String(sec?.disabled || 'false') === 'true') continue;
-        const act = activeMap.get(username);
-        const profile = String(sec?.profile || '');
-        const isIsolir = isoKey && profile.toLowerCase().includes(isoKey);
-        sessions.push({
-          username,
-          ipAddress: act ? String(act.address || '—') : '—',
-          macAddress: act ? String(act['caller-id'] || '') : '',
-          profile,
-          uptime: act ? String(act.uptime || 'Aktif') : 'Offline',
-          status: isIsolir ? 'isolir' : act ? 'online' : 'offline',
-          comment: String(sec?.comment || ''),
-        });
-      }
+      sessions.push(...cachedSessions);
     } catch (err: any) {
       ccrStatus.error = err?.message || 'Gagal terhubung ke CCR2004';
+      if (cachedSessions.length > 0) sessions.push(...cachedSessions);
     }
   }
 
@@ -1334,10 +1378,16 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
   isp1Hist.push(Math.round(isp1Rx));
   isp2Hist.push(Math.round(isp2Rx));
 
-  // Probe all configured OLTs in parallel (TCP web port + SNMPv2c read-only sys info)
-  const oltStatuses = await Promise.all(
-    (cfg.olts || []).map((olt) => probeOltDevice(olt, getOltCommunity(olt.id))),
-  );
+  // Probe all configured OLTs at most every 15s (or immediately when forced)
+  const shouldPollOlts = forceSaveSample || nowPollMs - lastOltPollMs >= 15_000 || cachedOltStatuses.length === 0;
+  let oltStatuses = cachedOltStatuses;
+  if (shouldPollOlts) {
+    oltStatuses = await Promise.all(
+      (cfg.olts || []).map((olt) => probeOltDevice(olt, getOltCommunity(olt.id))),
+    );
+    cachedOltStatuses = oltStatuses;
+    lastOltPollMs = nowPollMs;
+  }
 
   const snapshot: LiveNetworkSnapshot = {
     updatedAt: new Date().toISOString(),
@@ -1394,6 +1444,33 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
   };
 
   lastSnapshot = snapshot;
+
+  // Append to in-memory live traffic ring buffer (max 60 points for smooth real-time charts)
+  if (rbStatus.reachable || ccrStatus.reachable) {
+    let timeLabel = '';
+    try {
+      timeLabel = new Intl.DateTimeFormat('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+        timeZone: 'Asia/Jakarta',
+      }).format(new Date());
+    } catch {
+      const d = new Date();
+      timeLabel = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+    }
+    liveTrafficRing.push({
+      time: timeLabel,
+      isp1: isp1Rx,
+      isp2: isp2Rx,
+      sent: rbToCcrDown,
+      used: ccrUsedDown,
+    });
+    if (liveTrafficRing.length > 60) {
+      liveTrafficRing.splice(0, liveTrafficRing.length - 60);
+    }
+  }
 
   // Save sample to SQLite every ~60s (or when forced)
   const nowMs = Date.now();
@@ -1490,6 +1567,7 @@ export function getNetworkStatusPayload() {
     mode: isLive ? 'live' : 'preview',
     ...pub,
     snapshot: lastSnapshot,
+    liveSeries: liveTrafficRing.slice(-60),
     alerts,
     history,
     auditLogs,
@@ -1625,7 +1703,7 @@ export function startNetworkMonitorScheduler() {
       });
   };
 
-  // Run first check after short delay, then on configured interval
+  // Run first check after short delay, then on configured interval (minimum 2s)
   setTimeout(run, 1500);
-  pollTimer = setInterval(run, Math.max(5, cfg.pollIntervalSeconds) * 1000);
+  pollTimer = setInterval(run, Math.max(2, cfg.pollIntervalSeconds) * 1000);
 }

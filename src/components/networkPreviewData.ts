@@ -95,7 +95,7 @@ export interface NetworkAlertItem {
   title: string;
   time: string;
   detail: string;
-  targetTab: 'overview' | 'remote' | 'olt' | 'sync' | 'telegram';
+  targetTab: 'overview' | 'pppoe' | 'remote' | 'olt' | 'sync' | 'telegram';
   oltId?: string;
   clientId?: string;
   resolved?: boolean;
