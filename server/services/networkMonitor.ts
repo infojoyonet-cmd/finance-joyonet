@@ -664,6 +664,30 @@ export function saveNetworkConfig(input: {
   return getPublicNetworkConfig();
 }
 
+export function getTelegramAlertsEnabled(): boolean {
+  return getNetworkConfig().alerts.telegramEnabled;
+}
+
+export function setTelegramAlertsEnabled(enabled: boolean, actorName = 'TELEGRAM_BOT'): boolean {
+  const cur = getNetworkConfig();
+  const next: NetworkMonitorConfig = {
+    ...cur,
+    alerts: {
+      ...cur.alerts,
+      telegramEnabled: Boolean(enabled),
+    },
+  };
+  upsertPlainSetting(SETTING_CONFIG, JSON.stringify(next), null);
+  logNetworkAudit({
+    actorId: null,
+    actorName,
+    action: 'TOGGLE_TELEGRAM_ALERTS',
+    target: 'alerts.telegramEnabled',
+    note: `Alert Telegram live: ${next.alerts.telegramEnabled ? 'ON (Aktif)' : 'OFF (Dijeda)'}`,
+  });
+  return next.alerts.telegramEnabled;
+}
+
 function getOltCommunity(id: string): string {
   const secret = getSettingRow(oltCommKey(id)).secret;
   return secret ? decryptSecret(secret) : '';
@@ -993,6 +1017,11 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
     for (const router of [snap.routers.rb4011, snap.routers.ccr2004]) {
       const key = `router:${router.id}`;
       if (!router.reachable) {
+        // Jangan spam alert "Router Tidak Terjangkau" jika password API memang belum diisi
+        if ((router.error || '').toLowerCase().includes('belum diisi')) {
+          alertState.routerDownSince.delete(key);
+          continue;
+        }
         if (!alertState.routerDownSince.has(key)) alertState.routerDownSince.set(key, nowMs);
         const downSec = (nowMs - (alertState.routerDownSince.get(key) || nowMs)) / 1000;
         if (!alertState.routerAlerted.has(key) && downSec >= 20) {

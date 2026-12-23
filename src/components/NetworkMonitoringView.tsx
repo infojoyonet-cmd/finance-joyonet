@@ -6,6 +6,8 @@ import {
   ArrowUp,
   ArrowUpDown,
   ArrowUpRight,
+  Bell,
+  BellOff,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -742,6 +744,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
   const [savingCfg, setSavingCfg] = useState(false);
   const [testingConn, setTestingConn] = useState(false);
   const [testingTg, setTestingTg] = useState(false);
+  const [togglingTgAlerts, setTogglingTgAlerts] = useState(false);
   const [cfgNotice, setCfgNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [testConnResult, setTestConnResult] = useState<ConnectionTestResult | null>(null);
 
@@ -1158,6 +1161,49 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
       setCfgNotice({ kind: 'err', text: err?.message || 'Gagal menyimpan konfigurasi server.' });
     } finally {
       setSavingCfg(false);
+    }
+  };
+
+  const handleToggleLiveTelegramAlerts = async (nextEnabled: boolean) => {
+    if (!liveCfgForm || !canEditServer || togglingTgAlerts) return;
+    setTogglingTgAlerts(true);
+    const nextCfg: LiveServerConfig = {
+      ...liveCfgForm,
+      alerts: {
+        ...liveCfgForm.alerts,
+        telegramEnabled: nextEnabled,
+      },
+    };
+    try {
+      await apiFetch('/api/network/config', {
+        method: 'PUT',
+        body: JSON.stringify({ config: nextCfg }),
+      });
+      setLiveCfgForm(nextCfg);
+      setServerStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              config: {
+                ...prev.config,
+                alerts: {
+                  ...prev.config.alerts,
+                  telegramEnabled: nextEnabled,
+                },
+              },
+            }
+          : prev,
+      );
+      setToast(
+        nextEnabled
+          ? 'Alert Telegram live diaktifkan kembali.'
+          : 'Alert Telegram live dijeda — tidak akan mengirim spam otomatis.',
+      );
+      void loadNetworkStatus(false);
+    } catch (err: any) {
+      setToast(err?.message || 'Gagal mengubah status alert Telegram.');
+    } finally {
+      setTogglingTgAlerts(false);
     }
   };
 
@@ -3665,16 +3711,33 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     </p>
                   </div>
                 </div>
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    disabled={!canEditServer}
-                    checked={liveCfgForm.enabled}
-                    onChange={(e) => setLiveCfgForm({ ...liveCfgForm, enabled: e.target.checked })}
-                    className="w-4 h-4 rounded accent-emerald-600 disabled:opacity-50"
-                  />
-                  Aktifkan Monitoring Live
-                </label>
+                <div className="flex flex-wrap items-center gap-4 shrink-0">
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      disabled={!canEditServer}
+                      checked={liveCfgForm.enabled}
+                      onChange={(e) => setLiveCfgForm({ ...liveCfgForm, enabled: e.target.checked })}
+                      className="w-4 h-4 rounded accent-emerald-600 disabled:opacity-50"
+                    />
+                    Aktifkan Monitoring Live
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      disabled={!canEditServer}
+                      checked={liveCfgForm.alerts.telegramEnabled}
+                      onChange={(e) =>
+                        setLiveCfgForm({
+                          ...liveCfgForm,
+                          alerts: { ...liveCfgForm.alerts, telegramEnabled: e.target.checked },
+                        })
+                      }
+                      className="w-4 h-4 rounded accent-emerald-600 disabled:opacity-50"
+                    />
+                    Kirim Alert Telegram
+                  </label>
+                </div>
               </div>
 
               <div className="p-4 space-y-5 text-xs">
@@ -4371,15 +4434,45 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     Atur konsep perilaku bot sebelum dihubungkan ke token Telegram asli.
                   </p>
                 </div>
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
-                    checked={tgConfig.enabled}
-                    onChange={(e) => setTgConfig({ ...tgConfig, enabled: e.target.checked })}
-                    className="w-4 h-4 rounded accent-slate-900 dark:accent-sky-500"
-                  />
-                  Aktif (Simulasi)
-                </label>
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  {liveCfgForm && (
+                    <button
+                      type="button"
+                      disabled={!canEditServer || togglingTgAlerts}
+                      onClick={() => void handleToggleLiveTelegramAlerts(!liveCfgForm.alerts.telegramEnabled)}
+                      title={
+                        canEditServer
+                          ? 'Nyalakan atau jeda notifikasi otomatis Telegram di server produksi'
+                          : 'Hanya Superadmin / Owner yang dapat mengubah status alert Telegram live'
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
+                        liveCfgForm.alerts.telegramEnabled
+                          ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-400 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/50'
+                          : 'bg-amber-50 dark:bg-amber-950/50 border-amber-400 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+                      }`}
+                    >
+                      {liveCfgForm.alerts.telegramEnabled ? (
+                        <Bell className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <BellOff className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      {togglingTgAlerts
+                        ? 'Menyimpan...'
+                        : liveCfgForm.alerts.telegramEnabled
+                          ? 'Alert Tele: ON'
+                          : 'Alert Tele: OFF (Dijeda)'}
+                    </button>
+                  )}
+                  <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={tgConfig.enabled}
+                      onChange={(e) => setTgConfig({ ...tgConfig, enabled: e.target.checked })}
+                      className="w-4 h-4 rounded accent-slate-900 dark:accent-sky-500"
+                    />
+                    Aktif (Simulasi)
+                  </label>
+                </div>
               </div>
 
               {/* Bot mode */}
@@ -4717,10 +4810,10 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   </span>
                 ) : tgNetChatId ? (
                   <span className="text-emerald-800 dark:text-emerald-300 font-mono text-[11px]">
-                    Topic bot_monitoring terhubung · Thread {tgNetTopicId || 'umum'}
+                    Topic bot_monitoring terhubung · Thread {tgNetTopicId || 'umum'} · Ketik /alert off atau /alert on di Telegram
                   </span>
                 ) : (
-                  'Ketik /set_monitoring di topic bot_monitoring grup Telegram Anda.'
+                  'Ketik /set_monitoring di topic bot_monitoring grup Telegram Anda. Gunakan /alert off atau /alert on untuk jeda notif.'
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">

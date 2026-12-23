@@ -13,7 +13,9 @@ import {
   bindNetworkBotTopic,
   formatNetworkBotReply,
   getNetworkBotTarget,
+  getTelegramAlertsEnabled,
   registerNetworkAlertSender,
+  setTelegramAlertsEnabled,
 } from './networkMonitor.ts';
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
@@ -1059,6 +1061,7 @@ async function handleIncomingMessage(token: string, message: any) {
       '/isolir — Daftar akun profil isolir',
       '/cek &lt;nama&gt; — Cek status pelanggan PPPoE',
       '/rekap — Ringkasan monitoring saat ini',
+      '/alert on|off — Nyalakan / matikan notif otomatis (alias: /mute, /unmute)',
       '',
       '<b>Perintah Keuangan:</b>',
       '/set_pemasukan · /set_pengeluaran · /saldo · /ringkasan · /myid',
@@ -1141,6 +1144,63 @@ async function handleIncomingMessage(token: string, message: any) {
       username,
       messageText: rawText,
       actionTaken: 'COMMAND_RINGKASAN',
+      status: 'OK',
+    });
+    return;
+  }
+
+  // Toggle live Telegram monitoring alerts ON/OFF (/alert on, /alert off, /mute, /unmute)
+  if (lowerCmd === '/alert' || lowerCmd === '/mute' || lowerCmd === '/unmute') {
+    const arg = rawText.replace(/^\/\S+\s*/, '').trim().toLowerCase();
+    const replyToId = Number(message?.message_id || 0);
+    let replyText = '';
+    let actionTaken = 'COMMAND_ALERT_STATUS';
+
+    if (lowerCmd === '/mute' || (lowerCmd === '/alert' && ['off', 'mati', 'stop', 'pause', 'mute', '0'].includes(arg))) {
+      setTelegramAlertsEnabled(false, username ? `TG:${username}` : 'TELEGRAM_BOT');
+      actionTaken = 'COMMAND_ALERT_OFF';
+      replyText = [
+        '🔕 <b>Alert monitoring Telegram DIMATIKAN (Dijeda).</b>',
+        'Notifikasi otomatis ISP, router &amp; PPPoE tidak akan dikirim agar tidak spam.',
+        'Perintah cek manual (<code>/isp</code>, <code>/olt</code>, <code>/rekap</code>) tetap aktif.',
+        'Ketik <code>/alert on</code> (atau <code>/unmute</code>) untuk mengaktifkan lagi.',
+      ].join('\n');
+    } else if (
+      lowerCmd === '/unmute' ||
+      (lowerCmd === '/alert' && ['on', 'nyala', 'aktif', 'start', 'resume', 'unmute', '1'].includes(arg))
+    ) {
+      setTelegramAlertsEnabled(true, username ? `TG:${username}` : 'TELEGRAM_BOT');
+      actionTaken = 'COMMAND_ALERT_ON';
+      replyText = [
+        '🔔 <b>Alert monitoring Telegram DIAKTIFKAN kembali.</b>',
+        'Notifikasi otomatis akan dikirim sesuai aturan &amp; jam hening di web Monitoring.',
+        'Ketik <code>/alert off</code> (atau <code>/mute</code>) kapan saja untuk menjeda lagi.',
+      ].join('\n');
+    } else {
+      const enabled = getTelegramAlertsEnabled();
+      replyText = [
+        enabled
+          ? '🔔 Status alert otomatis saat ini: <b>ON (Aktif)</b>'
+          : '🔕 Status alert otomatis saat ini: <b>OFF (Dijeda)</b>',
+        'Gunakan <code>/alert off</code> (<code>/mute</code>) untuk mematikan atau <code>/alert on</code> (<code>/unmute</code>) untuk menyalakan.',
+      ].join('\n');
+    }
+
+    await callTelegramApi(token, 'sendMessage', {
+      chat_id: chatId,
+      ...threadProps,
+      ...(replyToId > 0 ? { reply_to_message_id: replyToId } : {}),
+      text: replyText,
+      parse_mode: 'HTML',
+    });
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: currentTopicRole || 'bot_monitoring',
+      userId: fromId,
+      username,
+      messageText: rawText,
+      actionTaken,
       status: 'OK',
     });
     return;
@@ -1672,6 +1732,9 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
           '/isolir',
           '/cek',
           '/rekap',
+          '/alert',
+          '/mute',
+          '/unmute',
           '/saldo',
           '/ringkasan',
           '/myid',
