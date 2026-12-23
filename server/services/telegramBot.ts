@@ -1151,10 +1151,11 @@ async function handleIncomingMessage(token: string, message: any) {
     const arg = rawText.replace(/^\/\S+\s*/, '');
     const reply = formatNetworkBotReply(lowerCmd, arg);
     if (reply) {
-      const targetChat = currentTopicRole === 'bot_monitoring' ? chatId : chatId;
+      const replyToId = Number(message?.message_id || 0);
       await callTelegramApi(token, 'sendMessage', {
-        chat_id: targetChat,
+        chat_id: chatId,
         ...threadProps,
+        ...(replyToId > 0 ? { reply_to_message_id: replyToId } : {}),
         text: [`<b>${escapeHtml(reply.title)}</b>`, ...reply.lines.map((l) => escapeHtml(l))].join('\n'),
         parse_mode: 'HTML',
       });
@@ -1641,11 +1642,11 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
         'getUpdates',
         {
           offset,
-          timeout: 25,
+          timeout: 20,
           allowed_updates: ['message', 'callback_query'],
         },
         signal,
-        35000,
+        28000,
       )) as any[];
 
       lastPollError = '';
@@ -1664,6 +1665,24 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
           upsertPlainSetting('telegram_last_update_id', String(offset));
         }
 
+        const fastCommands = new Set([
+          '/isp',
+          '/olt',
+          '/offline',
+          '/isolir',
+          '/cek',
+          '/rekap',
+          '/saldo',
+          '/ringkasan',
+          '/myid',
+          '/start',
+          '/help',
+          '/set_monitoring',
+          '/set_jaringan',
+          '/set_pemasukan',
+          '/set_pengeluaran',
+        ]);
+
         for (const u of updates) {
           if (runId !== activeRunId || signal.aborted) break;
           if (typeof u.update_id === 'number' && !rememberBounded(processedUpdateIds, u.update_id)) {
@@ -1675,8 +1694,17 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
               console.error('Telegram callback error:', err);
             });
           } else if (u.message) {
-            const msgChatId = String(u.message?.chat?.id ?? 'default');
-            enqueueChatWork(msgChatId, () => handleIncomingMessage(token, u.message));
+            const rawMsgText = String(u.message?.text || '').trim();
+            const firstCmd = rawMsgText.split(/\s+/)[0]?.split('@')[0]?.toLowerCase() || '';
+            if (fastCommands.has(firstCmd)) {
+              // Run monitoring & status commands immediately without waiting behind AI receipt parsing
+              void handleIncomingMessage(token, u.message).catch((err) => {
+                console.error('Telegram fast command error:', err);
+              });
+            } else {
+              const msgChatId = String(u.message?.chat?.id ?? 'default');
+              enqueueChatWork(msgChatId, () => handleIncomingMessage(token, u.message));
+            }
           }
         }
       }
@@ -1684,7 +1712,10 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
       if (signal.aborted || err?.name === 'AbortError' || runId !== activeRunId) {
         break;
       }
-      lastPollError = err?.message || 'Koneksi Telegram terganggu';
+      const errMsg = String(err?.message || 'Koneksi Telegram terganggu');
+      lastPollError = errMsg.includes('409') || errMsg.toLowerCase().includes('terminated by other')
+        ? 'Konflik polling Telegram (409): token bot dipakai lebih dari 1 server/proses.'
+        : errMsg;
       await new Promise((r) => setTimeout(r, retryDelayMs));
       retryDelayMs = Math.min(30000, retryDelayMs * 2);
     }

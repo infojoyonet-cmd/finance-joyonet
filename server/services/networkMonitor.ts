@@ -248,6 +248,9 @@ let cachedSessions: LivePppoeSession[] = [];
 let lastOltPollMs = 0;
 let cachedOltStatuses: LiveOltStatus[] = [];
 
+// Byte-counter delta cache for RouterOS v7 fallback when /interface/monitor-traffic fails or returns 0
+const ifaceByteCache = new Map<string, { rxBytes: number; txBytes: number; atMs: number }>();
+
 export interface LiveSeriesPoint {
   time: string;
   isp1: number;
@@ -811,6 +814,102 @@ function parseRosPingLoss(rows: any[]): { lossPct: number; latencyMs: number } {
   return { lossPct: Math.max(0, Math.min(100, lossPct)), latencyMs };
 }
 
+type RosBaseOpts = {
+  host: string;
+  port: number;
+  useHttps: boolean;
+  allowSelfSigned: boolean;
+  username: string;
+  password: string;
+};
+
+async function fetchRouterTrafficMap(
+  base: RosBaseOpts,
+  routerKey: string,
+  ifaceNames: string[],
+): Promise<Map<string, { rxMbps: number; txMbps: number }>> {
+  const result = new Map<string, { rxMbps: number; txMbps: number }>();
+  const wanted = ifaceNames.map((n) => n.trim()).filter(Boolean);
+  if (wanted.length === 0) return result;
+
+  // Attempt 1: batch monitor-traffic with boolean once: true (RouterOS v7 standard)
+  let rows: any[] = [];
+  try {
+    const r = await rosRestRequest({
+      ...base,
+      method: 'POST',
+      path: '/interface/monitor-traffic',
+      body: { interface: wanted.join(','), once: true },
+      timeoutMs: 5000,
+    });
+    if (Array.isArray(r.data)) rows = r.data;
+  } catch {
+    // Attempt 2: per-interface fallback (prevents one typo in interface name from breaking all others)
+    const settled = await Promise.allSettled(
+      wanted.map((name) =>
+        rosRestRequest({
+          ...base,
+          method: 'POST',
+          path: '/interface/monitor-traffic',
+          body: { interface: name, once: '' },
+          timeoutMs: 4000,
+        }),
+      ),
+    );
+    for (const s of settled) {
+      if (s.status === 'fulfilled' && Array.isArray(s.value.data)) {
+        rows.push(...s.value.data);
+      }
+    }
+  }
+
+  for (const row of rows) {
+    const name = String(row?.name || '').trim();
+    if (!name) continue;
+    result.set(name, {
+      rxMbps: bpsToMbps(row['rx-bits-per-second']),
+      txMbps: bpsToMbps(row['tx-bits-per-second']),
+    });
+  }
+
+  // Attempt 3: byte-counter delta from GET /interface if any wanted interface is missing or monitor-traffic failed
+  const missingOrZero = wanted.some((name) => {
+    const cur = result.get(name);
+    return !cur || (cur.rxMbps === 0 && cur.txMbps === 0);
+  });
+  if (missingOrZero) {
+    try {
+      const ifRes = await rosRestRequest({ ...base, path: '/interface', timeoutMs: 5000 });
+      const ifArr = Array.isArray(ifRes.data) ? ifRes.data : [];
+      const nowMs = Date.now();
+      for (const item of ifArr) {
+        const name = String(item?.name || '').trim();
+        if (!name || !wanted.includes(name)) continue;
+        const rxBytes = Number(item?.['rx-byte'] || 0);
+        const txBytes = Number(item?.['tx-byte'] || 0);
+        const key = `${routerKey}:${name}`;
+        const prev = ifaceByteCache.get(key);
+        ifaceByteCache.set(key, { rxBytes, txBytes, atMs: nowMs });
+        if (prev && nowMs > prev.atMs + 400) {
+          const dtSec = (nowMs - prev.atMs) / 1000;
+          const dRx = rxBytes >= prev.rxBytes ? rxBytes - prev.rxBytes : 0;
+          const dTx = txBytes >= prev.txBytes ? txBytes - prev.txBytes : 0;
+          const deltaRxMbps = Number(((dRx * 8) / dtSec / 1_000_000).toFixed(1));
+          const deltaTxMbps = Number(((dTx * 8) / dtSec / 1_000_000).toFixed(1));
+          const existing = result.get(name);
+          if (!existing || (existing.rxMbps === 0 && existing.txMbps === 0 && (deltaRxMbps > 0 || deltaTxMbps > 0))) {
+            result.set(name, { rxMbps: deltaRxMbps, txMbps: deltaTxMbps });
+          }
+        }
+      }
+    } catch {
+      // ignore fallback error
+    }
+  }
+
+  return result;
+}
+
 function parseMemoryPct(resData: any): number {
   const total = Number(resData?.['total-memory'] || 0);
   const free = Number(resData?.['free-memory'] || 0);
@@ -1211,18 +1310,13 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
         password: rbPass,
       };
       const shouldPing = forceSaveSample || nowPollMs - lastPingPollMs >= 10_000 || lastPingPollMs === 0;
-      const [resInfo, trafficRes, ping1Res, ping2Res] = await Promise.all([
+      const [resInfo, trafficMap, ping1Res, ping2Res] = await Promise.all([
         rosRestRequest({ ...rbBase, path: '/system/resource' }),
-        rosRestRequest({
-          ...rbBase,
-          method: 'POST',
-          path: '/interface/monitor-traffic',
-          body: {
-            interface: [cfg.rb4011.isp1Iface, cfg.rb4011.isp2Iface, cfg.rb4011.toCcrIface].join(','),
-            once: '',
-          },
-          timeoutMs: 6000,
-        }),
+        fetchRouterTrafficMap(rbBase, 'rb4011', [
+          cfg.rb4011.isp1Iface,
+          cfg.rb4011.isp2Iface,
+          cfg.rb4011.toCcrIface,
+        ]),
         shouldPing
           ? rosRestRequest({
               ...rbBase,
@@ -1230,7 +1324,17 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
               path: '/tool/ping',
               body: { address: cfg.rb4011.isp1CheckHost, interface: cfg.rb4011.isp1Iface, count: '3' },
               timeoutMs: 6000,
-            }).catch(() => ({ data: [] }))
+            })
+              .catch(() =>
+                rosRestRequest({
+                  ...rbBase,
+                  method: 'POST',
+                  path: '/tool/ping',
+                  body: { address: cfg.rb4011.isp1CheckHost, count: '3' },
+                  timeoutMs: 6000,
+                }),
+              )
+              .catch(() => null)
           : Promise.resolve(null),
         shouldPing
           ? rosRestRequest({
@@ -1239,7 +1343,17 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
               path: '/tool/ping',
               body: { address: cfg.rb4011.isp2CheckHost, interface: cfg.rb4011.isp2Iface, count: '3' },
               timeoutMs: 6000,
-            }).catch(() => ({ data: [] }))
+            })
+              .catch(() =>
+                rosRestRequest({
+                  ...rbBase,
+                  method: 'POST',
+                  path: '/tool/ping',
+                  body: { address: cfg.rb4011.isp2CheckHost, count: '3' },
+                  timeoutMs: 6000,
+                }),
+              )
+              .catch(() => null)
           : Promise.resolve(null),
       ]);
 
@@ -1249,24 +1363,29 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
       rbStatus.memoryPct = parseMemoryPct(resInfo.data);
       rbStatus.uptime = String(resInfo.data?.uptime || '—');
 
-      const tArr = Array.isArray(trafficRes.data) ? trafficRes.data : [];
-      const findIf = (name: string) => tArr.find((x: any) => String(x?.name || '') === name) || {};
-      const tIsp1 = findIf(cfg.rb4011.isp1Iface);
-      const tIsp2 = findIf(cfg.rb4011.isp2Iface);
-      const tCcr = findIf(cfg.rb4011.toCcrIface);
+      const tIsp1 = trafficMap.get(cfg.rb4011.isp1Iface.trim()) || { rxMbps: 0, txMbps: 0 };
+      const tIsp2 = trafficMap.get(cfg.rb4011.isp2Iface.trim()) || { rxMbps: 0, txMbps: 0 };
+      const tCcr = trafficMap.get(cfg.rb4011.toCcrIface.trim()) || { rxMbps: 0, txMbps: 0 };
 
-      isp1Rx = bpsToMbps(tIsp1['rx-bits-per-second']);
-      isp1Tx = bpsToMbps(tIsp1['tx-bits-per-second']);
-      isp2Rx = bpsToMbps(tIsp2['rx-bits-per-second']);
-      isp2Tx = bpsToMbps(tIsp2['tx-bits-per-second']);
+      isp1Rx = tIsp1.rxMbps;
+      isp1Tx = tIsp1.txMbps;
+      isp2Rx = tIsp2.rxMbps;
+      isp2Tx = tIsp2.txMbps;
       // On RB4011 ether10-TO CCR: TX to CCR = customer download; RX from CCR = customer upload
-      rbToCcrDown = bpsToMbps(tCcr['tx-bits-per-second']);
-      rbToCcrUp = bpsToMbps(tCcr['rx-bits-per-second']);
+      rbToCcrDown = tCcr.txMbps;
+      rbToCcrUp = tCcr.rxMbps;
 
-      if (shouldPing && ping1Res && ping2Res) {
-        const p1 = parseRosPingLoss(ping1Res.data);
-        const p2 = parseRosPingLoss(ping2Res.data);
-        cachedPing = { isp1Loss: p1.lossPct, isp1Lat: p1.latencyMs, isp2Loss: p2.lossPct, isp2Lat: p2.latencyMs };
+      if (shouldPing) {
+        if (ping1Res) {
+          const p1 = parseRosPingLoss(ping1Res.data);
+          cachedPing.isp1Loss = p1.lossPct;
+          cachedPing.isp1Lat = p1.latencyMs;
+        }
+        if (ping2Res) {
+          const p2 = parseRosPingLoss(ping2Res.data);
+          cachedPing.isp2Loss = p2.lossPct;
+          cachedPing.isp2Lat = p2.latencyMs;
+        }
         lastPingPollMs = nowPollMs;
       }
       isp1Loss = cachedPing.isp1Loss;
@@ -1292,18 +1411,13 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
         password: ccrPass,
       };
       const shouldPollPppoe = forceSaveSample || nowPollMs - lastPppoePollMs >= 5_000 || lastPppoePollMs === 0;
-      const [resInfo, trafficRes, activeRes, secretRes] = await Promise.all([
+      const [resInfo, trafficMap, activeRes, secretRes] = await Promise.all([
         rosRestRequest({ ...ccrBase, path: '/system/resource' }),
-        rosRestRequest({
-          ...ccrBase,
-          method: 'POST',
-          path: '/interface/monitor-traffic',
-          body: {
-            interface: [cfg.ccr2004.uplinkIface, cfg.ccr2004.cdataIface, cfg.ccr2004.distriIface].join(','),
-            once: '',
-          },
-          timeoutMs: 6000,
-        }),
+        fetchRouterTrafficMap(ccrBase, 'ccr2004', [
+          cfg.ccr2004.uplinkIface,
+          cfg.ccr2004.cdataIface,
+          cfg.ccr2004.distriIface,
+        ]),
         shouldPollPppoe
           ? rosRestRequest({ ...ccrBase, path: '/ppp/active' }).catch(() => ({ data: [] }))
           : Promise.resolve(null),
@@ -1318,19 +1432,17 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
       ccrStatus.memoryPct = parseMemoryPct(resInfo.data);
       ccrStatus.uptime = String(resInfo.data?.uptime || '—');
 
-      const tArr = Array.isArray(trafficRes.data) ? trafficRes.data : [];
-      const findIf = (name: string) => tArr.find((x: any) => String(x?.name || '') === name) || {};
-      const tCdata = findIf(cfg.ccr2004.cdataIface);
-      const tDistri = findIf(cfg.ccr2004.distriIface);
-      const tUp = findIf(cfg.ccr2004.uplinkIface);
+      const tCdata = trafficMap.get(cfg.ccr2004.cdataIface.trim()) || { rxMbps: 0, txMbps: 0 };
+      const tDistri = trafficMap.get(cfg.ccr2004.distriIface.trim()) || { rxMbps: 0, txMbps: 0 };
+      const tUp = trafficMap.get(cfg.ccr2004.uplinkIface.trim()) || { rxMbps: 0, txMbps: 0 };
 
-      cdataDown = bpsToMbps(tCdata['tx-bits-per-second']);
-      cdataUp = bpsToMbps(tCdata['rx-bits-per-second']);
-      distriDown = bpsToMbps(tDistri['tx-bits-per-second']);
-      distriUp = bpsToMbps(tDistri['rx-bits-per-second']);
+      cdataDown = tCdata.txMbps;
+      cdataUp = tCdata.rxMbps;
+      distriDown = tDistri.txMbps;
+      distriUp = tDistri.rxMbps;
       // Used on CCR2004 = combined OLT downstream traffic (fallback to uplink RX if OLTs unreadable)
-      ccrUsedDown = Number((cdataDown + distriDown > 0 ? cdataDown + distriDown : bpsToMbps(tUp['rx-bits-per-second'])).toFixed(1));
-      ccrUsedUp = Number((cdataUp + distriUp > 0 ? cdataUp + distriUp : bpsToMbps(tUp['tx-bits-per-second'])).toFixed(1));
+      ccrUsedDown = Number((cdataDown + distriDown > 0 ? cdataDown + distriDown : tUp.rxMbps).toFixed(1));
+      ccrUsedUp = Number((cdataUp + distriUp > 0 ? cdataUp + distriUp : tUp.txMbps).toFixed(1));
 
       if (shouldPollPppoe && activeRes && secretRes) {
         const activeArr = Array.isArray(activeRes.data) ? activeRes.data : [];
@@ -1620,6 +1732,19 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
   }
 
   if (command === '/isp') {
+    const rbOk = snap.routers.rb4011.reachable;
+    const ccrOk = snap.routers.ccr2004.reachable;
+    if (!rbOk) {
+      return {
+        title: '🔴 RB4011 Belum Terhubung',
+        lines: [
+          `Alasan: ${snap.routers.rb4011.error || 'Timeout / API belum siap'}`,
+          `${ccrOk ? '🟢' : '🔴'} CCR2004: ${ccrOk ? `OK (CPU ${snap.routers.ccr2004.cpuPct}%)` : snap.routers.ccr2004.error || 'Belum terhubung'}`,
+          `${snap.wgTunnel.status === 'terhubung' ? '🟢' : '🔴'} WireGuard: ${snap.wgTunnel.status} (${snap.wgTunnel.handshakeSecondsAgo >= 0 ? `${snap.wgTunnel.handshakeSecondsAgo} dtk lalu` : '—'})`,
+          'Cek user API read-only (policy: read,api,rest-api), password, & nama interface di Monitoring → Sinkron & Tunnel → Koneksi Server.',
+        ],
+      };
+    }
     const downList = snap.ispUplinks.filter((u) => u.status !== 'normal');
     const warnList = snap.ispUplinks.filter((u) => u.status === 'normal' && u.packetLossPct > 0);
     const hdr =
@@ -1636,13 +1761,24 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
           return `${dot} ${u.name}: ${u.rxMbps.toFixed(1).replace('.', ',')} ↓ / ${u.txMbps.toFixed(1).replace('.', ',')} ↑ Mbps · loss ${u.packetLossPct}% · ${u.latencyMs} ms`;
         }),
         `Kirim RB4011 → CCR2004: ${snap.rbToCcrDownMbps.toFixed(1).replace('.', ',')} Mbps`,
-        `Terpakai CCR2004: ${snap.ccrUsedDownMbps.toFixed(1).replace('.', ',')} Mbps`,
+        ccrOk
+          ? `Terpakai CCR2004: ${snap.ccrUsedDownMbps.toFixed(1).replace('.', ',')} Mbps`
+          : `🔴 CCR2004: ${snap.routers.ccr2004.error || 'Belum terhubung'}`,
         `${snap.wgTunnel.status === 'terhubung' ? '🟢' : '🔴'} WireGuard: ${snap.wgTunnel.status} (${snap.wgTunnel.handshakeSecondsAgo >= 0 ? `${snap.wgTunnel.handshakeSecondsAgo} dtk lalu` : '—'})`,
       ],
     };
   }
 
   if (command === '/offline') {
+    if (!snap.routers.ccr2004.reachable) {
+      return {
+        title: '🔴 CCR2004 Belum Terhubung',
+        lines: [
+          `Alasan: ${snap.routers.ccr2004.error || 'Timeout / API belum siap'}`,
+          'Isi user/password API read-only CCR2004 (20.20.0.2) di Monitoring → Sinkron & Tunnel → Koneksi Server.',
+        ],
+      };
+    }
     const off = snap.pppoe.sessions.filter((s) => s.status === 'offline');
     return {
       title: off.length === 0 ? '🟢 PPPoE Offline (0)' : `🔴 PPPoE Offline (${off.length} pelanggan)`,
@@ -1654,6 +1790,12 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
   }
 
   if (command === '/isolir') {
+    if (!snap.routers.ccr2004.reachable) {
+      return {
+        title: '🔴 CCR2004 Belum Terhubung',
+        lines: [`Alasan: ${snap.routers.ccr2004.error || 'Timeout / API belum siap'}`],
+      };
+    }
     const iso = snap.pppoe.sessions.filter((s) => s.status === 'isolir');
     return {
       title: iso.length === 0 ? '🟢 Akun Profil Isolir (0)' : `🟡 Akun Profil Isolir (${iso.length})`,
@@ -1684,17 +1826,23 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
   }
 
   if (command === '/rekap') {
+    const rbOk = snap.routers.rb4011.reachable;
+    const ccrOk = snap.routers.ccr2004.reachable;
     return {
-      title: '📊 Rekap Monitoring Real-Time',
+      title: !rbOk && !ccrOk ? '🔴 Rekap Monitoring (Router Belum Terhubung)' : '📊 Rekap Monitoring Real-Time',
       lines: [
-        ...snap.ispUplinks.map((u) => {
-          const dot = u.status !== 'normal' || u.packetLossPct >= 50 ? '🔴' : u.packetLossPct > 0 ? '🟡' : '🟢';
-          return `${dot} ${u.name}: ${u.rxMbps.toFixed(1).replace('.', ',')} Mbps (loss ${u.packetLossPct}%)`;
-        }),
-        `Kirim → CCR: ${snap.rbToCcrDownMbps.toFixed(1).replace('.', ',')} Mbps · Terpakai: ${snap.ccrUsedDownMbps.toFixed(1).replace('.', ',')} Mbps`,
-        `🟢 Online: ${snap.pppoe.online}/${snap.pppoe.totalConfigured} · 🔴 Offline: ${snap.pppoe.offline} · 🟡 Isolir: ${snap.pppoe.isolir}`,
-        `${snap.routers.rb4011.reachable ? '🟢' : '🔴'} RB4011: ${snap.routers.rb4011.reachable ? `OK (CPU ${snap.routers.rb4011.cpuPct}%)` : 'DOWN'} · ${snap.routers.ccr2004.reachable ? '🟢' : '🔴'} CCR2004: ${snap.routers.ccr2004.reachable ? `OK (CPU ${snap.routers.ccr2004.cpuPct}%)` : 'DOWN'}`,
-      ],
+        ...(rbOk
+          ? snap.ispUplinks.map((u) => {
+              const dot = u.status !== 'normal' || u.packetLossPct >= 50 ? '🔴' : u.packetLossPct > 0 ? '🟡' : '🟢';
+              return `${dot} ${u.name}: ${u.rxMbps.toFixed(1).replace('.', ',')} Mbps (loss ${u.packetLossPct}%)`;
+            })
+          : [`🔴 RB4011: ${snap.routers.rb4011.error || 'Tidak terhubung'}`]),
+        rbOk ? `Kirim → CCR: ${snap.rbToCcrDownMbps.toFixed(1).replace('.', ',')} Mbps · Terpakai: ${snap.ccrUsedDownMbps.toFixed(1).replace('.', ',')} Mbps` : '',
+        ccrOk
+          ? `🟢 Online: ${snap.pppoe.online}/${snap.pppoe.totalConfigured} · 🔴 Offline: ${snap.pppoe.offline} · 🟡 Isolir: ${snap.pppoe.isolir}`
+          : `🔴 CCR2004: ${snap.routers.ccr2004.error || 'Tidak terhubung'}`,
+        `${rbOk ? '🟢' : '🔴'} RB4011: ${rbOk ? `OK (CPU ${snap.routers.rb4011.cpuPct}%)` : 'DOWN'} · ${ccrOk ? '🟢' : '🔴'} CCR2004: ${ccrOk ? `OK (CPU ${snap.routers.ccr2004.cpuPct}%)` : 'DOWN'}`,
+      ].filter(Boolean),
     };
   }
 
