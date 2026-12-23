@@ -572,8 +572,8 @@ export function saveNetworkConfig(input: {
       ),
       ispLossDelaySeconds: clampNum(
         al.ispLossDelaySeconds ?? cur.alerts.ispLossDelaySeconds,
-        10,
-        300,
+        5,
+        600,
         cur.alerts.ispLossDelaySeconds,
       ),
       ispReminderMinutes: clampNum(
@@ -585,7 +585,7 @@ export function saveNetworkConfig(input: {
       offlineDelayMinutes: clampNum(
         al.offlineDelayMinutes ?? cur.alerts.offlineDelayMinutes,
         1,
-        60,
+        120,
         cur.alerts.offlineDelayMinutes,
       ),
       massOutageThreshold: clampNum(
@@ -918,7 +918,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
             alertKey: `${key}:rec`,
             severity: 'info',
             category: 'router',
-            title: `Router Pulih — ${router.name}`,
+            title: `🟢 Router Pulih — ${router.name}`,
             lines: [`IP: ${router.host}`, `Durasi gangguan: ${formatDurationMinutes(downMin)}`, `CPU ${router.cpuPct}% · Memori ${router.memoryPct}%`],
             targetTab: 'overview',
             bypassQuietHours: true,
@@ -944,7 +944,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
             alertKey: key,
             severity: 'critical',
             category: 'olt',
-            title: `OLT Tidak Terjangkau — ${olt.name}`,
+            title: `🔴 OLT Tidak Terjangkau — ${olt.name}`,
             lines: [
               `IP: ${olt.host} (Web:${olt.webPort} / SNMP:${olt.snmpPort})`,
               `Detail: ${olt.error || 'Timeout'}`,
@@ -964,7 +964,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
             alertKey: `${key}:rec`,
             severity: 'info',
             category: 'olt',
-            title: `OLT Pulih — ${olt.name}`,
+            title: `🟢 OLT Pulih — ${olt.name}`,
             lines: [
               `IP: ${olt.host} · Latensi: ${olt.latencyMs} ms`,
               `Durasi gangguan: ${formatDurationMinutes(downMin)}`,
@@ -1000,13 +1000,13 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
             alertKey: key,
             severity: 'critical',
             category: 'isp',
-            title: `Packet Loss ISP — ${isp.name}`,
+            title: `🔴 Packet Loss ISP — ${isp.name}`,
             lines: [
               `Interface: ${isp.iface} · Loss: ${isp.packetLossPct}% (ambang ${cfg.alerts.ispLossPercentThreshold}%)`,
               `Host cek: ${isp.checkHosts}`,
               otherHealthy
-                ? `Failover: trafik aktif di ${otherHealthy.name} (${otherHealthy.rxMbps.toFixed(1).replace('.', ',')} Mbps)`
-                : 'KRITIS: kedua ISP sedang bermasalah!',
+                ? `🟡 Failover: trafik aktif di ${otherHealthy.name} (${otherHealthy.rxMbps.toFixed(1).replace('.', ',')} Mbps)`
+                : '🔴 KRITIS: kedua ISP sedang bermasalah!',
             ],
             targetTab: 'overview',
             bypassQuietHours: true,
@@ -1018,7 +1018,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
             alertKey: `${key}:rem`,
             severity: 'critical',
             category: 'isp',
-            title: `Pengingat ISP Masih Gangguan — ${isp.name}`,
+            title: `🔴 Pengingat ISP Masih Gangguan — ${isp.name}`,
             lines: [`Sudah berlangsung: ${formatDurationMinutes(downMin)}`, `Packet loss saat ini: ${isp.packetLossPct}%`],
             targetTab: 'overview',
             bypassQuietHours: true,
@@ -1035,7 +1035,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
             alertKey: `${key}:rec`,
             severity: 'info',
             category: 'isp',
-            title: `ISP Pulih — ${isp.name}`,
+            title: `🟢 ISP Pulih — ${isp.name}`,
             lines: [
               `Interface: ${isp.iface} · Loss: ${isp.packetLossPct}% · ${isp.latencyMs} ms`,
               `Durasi gangguan: ${formatDurationMinutes(downMin)}`,
@@ -1077,7 +1077,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
               alertKey: `pppoe:${s.username}:rec`,
               severity: 'info',
               category: 'pppoe',
-              title: `Pelanggan Kembali Online`,
+              title: `🟢 Pelanggan Kembali Online`,
               lines: [`PPPoE: ${s.username}`, `IP baru: ${s.ipAddress || '—'}`, `Durasi offline: ${formatDurationMinutes(downMin)}`],
               targetTab: 'overview',
             });
@@ -1094,7 +1094,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
         alertKey: `mass:${Date.now()}`,
         severity: 'critical',
         category: 'mass-outage',
-        title: `Gangguan Massal PPPoE (${newlyOffline.length} pelanggan)`,
+        title: `🔴 Gangguan Massal PPPoE (${newlyOffline.length} pelanggan)`,
         lines: [`Melewati ambang ${cfg.alerts.offlineDelayMinutes} menit`, `Akun: ${sampleNames}${newlyOffline.length > 6 ? '...' : ''}`],
         targetTab: 'overview',
         bypassQuietHours: true,
@@ -1105,7 +1105,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
           alertKey: `pppoe:${s.username}`,
           severity: 'warning',
           category: 'pppoe',
-          title: `Pelanggan Offline`,
+          title: `🔴 Pelanggan Offline`,
           lines: [`PPPoE: ${s.username}${s.comment ? ` (${s.comment})` : ''}`, `Durasi: > ${cfg.alerts.offlineDelayMinutes} menit`],
           targetTab: 'overview',
         });
@@ -1131,11 +1131,14 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
       if (hm === cfg.alerts.dailyDigestTime && lastDigestDateKey !== dateKey) {
         lastDigestDateKey = dateKey;
         await alertSender({
-          title: 'Rekap Monitoring Harian',
+          title: '📊 Rekap Monitoring Harian',
           lines: [
-            ...snap.ispUplinks.map((u) => `${u.name}: ${u.rxMbps.toFixed(1).replace('.', ',')} Mbps (loss ${u.packetLossPct}%)`),
+            ...snap.ispUplinks.map((u) => {
+              const dot = u.status !== 'normal' || u.packetLossPct >= 50 ? '🔴' : u.packetLossPct > 0 ? '🟡' : '🟢';
+              return `${dot} ${u.name}: ${u.rxMbps.toFixed(1).replace('.', ',')} Mbps (loss ${u.packetLossPct}%)`;
+            }),
             `RB4011 → CCR: ${snap.rbToCcrDownMbps.toFixed(1).replace('.', ',')} Mbps · Terpakai: ${snap.ccrUsedDownMbps.toFixed(1).replace('.', ',')} Mbps`,
-            `PPPoE Online: ${snap.pppoe.online}/${snap.pppoe.totalConfigured} · Offline: ${snap.pppoe.offline} · Isolir: ${snap.pppoe.isolir}`,
+            `🟢 Online: ${snap.pppoe.online}/${snap.pppoe.totalConfigured} · 🔴 Offline: ${snap.pppoe.offline} · 🟡 Isolir: ${snap.pppoe.isolir}`,
           ],
         });
       }
@@ -1604,28 +1607,37 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
         lines: ['Belum ada OLT yang diaktifkan. Atur IP & community SNMP read-only di menu Monitoring → Sinkron & Tunnel → Koneksi Server.'],
       };
     }
+    const onlineCount = enabledOlts.filter((o) => o.reachable).length;
+    const hdrDot = onlineCount === enabledOlts.length ? '🟢' : onlineCount === 0 ? '🔴' : '🟡';
     return {
-      title: `Status OLT (${enabledOlts.filter((o) => o.reachable).length}/${enabledOlts.length} Online)`,
+      title: `${hdrDot} Status OLT (${onlineCount}/${enabledOlts.length} Online)`,
       lines: enabledOlts.map((o) =>
         o.reachable
-          ? `• ${o.name} (${o.host}): OK · ${o.latencyMs} ms · Web:${o.webPortOpen ? 'OK' : '—'} · SNMP:${o.snmpOk ? `OK (up ${o.uptime})` : '—'}`
-          : `• ${o.name} (${o.host}): DOWN (${o.error || 'Timeout'})`,
+          ? `${o.snmpOk ? '🟢' : '🟡'} ${o.name} (${o.host}): NYALA · ${o.latencyMs} ms · Web:${o.webPortOpen ? 'OK' : '—'} · SNMP:${o.snmpOk ? `OK (up ${o.uptime})` : '—'}`
+          : `🔴 ${o.name} (${o.host}): DOWN (${o.error || 'Timeout'})`,
       ),
     };
   }
 
   if (command === '/isp') {
     const downList = snap.ispUplinks.filter((u) => u.status !== 'normal');
+    const warnList = snap.ispUplinks.filter((u) => u.status === 'normal' && u.packetLossPct > 0);
+    const hdr =
+      downList.length > 0
+        ? `🔴 Status 2 ISP (Gangguan: ${downList.map((d) => d.name).join(', ')})`
+        : warnList.length > 0
+        ? `🟡 Status 2 ISP (Loss Ringan)`
+        : '🟢 Status 2 ISP & CCR2004 (Normal)';
     return {
-      title: downList.length === 0 ? 'Status 2 ISP & CCR2004 (Normal)' : `Status 2 ISP (Ada Gangguan: ${downList.map((d) => d.name).join(', ')})`,
+      title: hdr,
       lines: [
-        ...snap.ispUplinks.map(
-          (u) =>
-            `• ${u.name}: ${u.rxMbps.toFixed(1).replace('.', ',')} ↓ / ${u.txMbps.toFixed(1).replace('.', ',')} ↑ Mbps · loss ${u.packetLossPct}% · ${u.latencyMs} ms`,
-        ),
+        ...snap.ispUplinks.map((u) => {
+          const dot = u.status !== 'normal' || u.packetLossPct >= 50 ? '🔴' : u.packetLossPct > 0 ? '🟡' : '🟢';
+          return `${dot} ${u.name}: ${u.rxMbps.toFixed(1).replace('.', ',')} ↓ / ${u.txMbps.toFixed(1).replace('.', ',')} ↑ Mbps · loss ${u.packetLossPct}% · ${u.latencyMs} ms`;
+        }),
         `Kirim RB4011 → CCR2004: ${snap.rbToCcrDownMbps.toFixed(1).replace('.', ',')} Mbps`,
         `Terpakai CCR2004: ${snap.ccrUsedDownMbps.toFixed(1).replace('.', ',')} Mbps`,
-        `WireGuard: ${snap.wgTunnel.status} (${snap.wgTunnel.handshakeSecondsAgo >= 0 ? `${snap.wgTunnel.handshakeSecondsAgo} dtk lalu` : '—'})`,
+        `${snap.wgTunnel.status === 'terhubung' ? '🟢' : '🔴'} WireGuard: ${snap.wgTunnel.status} (${snap.wgTunnel.handshakeSecondsAgo >= 0 ? `${snap.wgTunnel.handshakeSecondsAgo} dtk lalu` : '—'})`,
       ],
     };
   }
@@ -1633,19 +1645,19 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
   if (command === '/offline') {
     const off = snap.pppoe.sessions.filter((s) => s.status === 'offline');
     return {
-      title: `PPPoE Offline (${off.length} pelanggan)`,
+      title: off.length === 0 ? '🟢 PPPoE Offline (0)' : `🔴 PPPoE Offline (${off.length} pelanggan)`,
       lines:
         off.length === 0
-          ? ['Semua sesi PPPoE aktif!']
-          : off.slice(0, 20).map((s) => `• ${s.username}${s.comment ? ` (${s.comment})` : ''}`),
+          ? ['🟢 Semua sesi PPPoE aktif!']
+          : off.slice(0, 20).map((s) => `🔴 ${s.username}${s.comment ? ` (${s.comment})` : ''}`),
     };
   }
 
   if (command === '/isolir') {
     const iso = snap.pppoe.sessions.filter((s) => s.status === 'isolir');
     return {
-      title: `Akun Profil Isolir (${iso.length})`,
-      lines: iso.length === 0 ? ['Tidak ada akun isolir saat ini.'] : iso.slice(0, 20).map((s) => `• ${s.username} (${s.profile})`),
+      title: iso.length === 0 ? '🟢 Akun Profil Isolir (0)' : `🟡 Akun Profil Isolir (${iso.length})`,
+      lines: iso.length === 0 ? ['🟢 Tidak ada akun isolir saat ini.'] : iso.slice(0, 20).map((s) => `🟡 ${s.username} (${s.profile})`),
     };
   }
 
@@ -1660,10 +1672,11 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
     if (!found) {
       return { title: 'Tidak ditemukan', lines: [`Akun PPPoE "${arg.trim()}" tidak ditemukan di CCR2004.`] };
     }
+    const dot = found.status === 'online' ? '🟢' : found.status === 'isolir' ? '🟡' : '🔴';
     return {
-      title: `Status PPPoE: ${found.username}`,
+      title: `${dot} Status PPPoE: ${found.username}`,
       lines: [
-        `Status: ${found.status.toUpperCase()} (${found.uptime})`,
+        `${dot} Status: ${found.status.toUpperCase()} (${found.uptime})`,
         `IP: ${found.ipAddress} · Profil: ${found.profile}`,
         found.comment ? `Keterangan: ${found.comment}` : '',
       ].filter(Boolean),
@@ -1672,12 +1685,15 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
 
   if (command === '/rekap') {
     return {
-      title: 'Rekap Monitoring Real-Time',
+      title: '📊 Rekap Monitoring Real-Time',
       lines: [
-        ...snap.ispUplinks.map((u) => `• ${u.name}: ${u.rxMbps.toFixed(1).replace('.', ',')} Mbps (loss ${u.packetLossPct}%)`),
+        ...snap.ispUplinks.map((u) => {
+          const dot = u.status !== 'normal' || u.packetLossPct >= 50 ? '🔴' : u.packetLossPct > 0 ? '🟡' : '🟢';
+          return `${dot} ${u.name}: ${u.rxMbps.toFixed(1).replace('.', ',')} Mbps (loss ${u.packetLossPct}%)`;
+        }),
         `Kirim → CCR: ${snap.rbToCcrDownMbps.toFixed(1).replace('.', ',')} Mbps · Terpakai: ${snap.ccrUsedDownMbps.toFixed(1).replace('.', ',')} Mbps`,
-        `PPPoE Online: ${snap.pppoe.online}/${snap.pppoe.totalConfigured} · Offline: ${snap.pppoe.offline} · Isolir: ${snap.pppoe.isolir}`,
-        `RB4011: ${snap.routers.rb4011.reachable ? `OK (CPU ${snap.routers.rb4011.cpuPct}%)` : 'DOWN'} · CCR2004: ${snap.routers.ccr2004.reachable ? `OK (CPU ${snap.routers.ccr2004.cpuPct}%)` : 'DOWN'}`,
+        `🟢 Online: ${snap.pppoe.online}/${snap.pppoe.totalConfigured} · 🔴 Offline: ${snap.pppoe.offline} · 🟡 Isolir: ${snap.pppoe.isolir}`,
+        `${snap.routers.rb4011.reachable ? '🟢' : '🔴'} RB4011: ${snap.routers.rb4011.reachable ? `OK (CPU ${snap.routers.rb4011.cpuPct}%)` : 'DOWN'} · ${snap.routers.ccr2004.reachable ? '🟢' : '🔴'} CCR2004: ${snap.routers.ccr2004.reachable ? `OK (CPU ${snap.routers.ccr2004.cpuPct}%)` : 'DOWN'}`,
       ],
     };
   }
