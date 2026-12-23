@@ -1054,6 +1054,7 @@ async function handleIncomingMessage(token: string, message: any) {
       '<b>Perintah Jaringan:</b>',
       '/set_jaringan — Tetapkan topic aktif sebagai bot_jaringan',
       '/isp — Status 2 ISP, packet loss &amp; CCR2004',
+      '/olt — Status 3 OLT (C-Data, HiOSO, VSOL)',
       '/offline — Daftar PPPoE offline',
       '/isolir — Daftar akun profil isolir',
       '/cek &lt;nama&gt; — Cek status pelanggan PPPoE',
@@ -1146,7 +1147,7 @@ async function handleIncomingMessage(token: string, message: any) {
   }
 
   // Network monitoring commands (work in bot_jaringan topic or private chat)
-  if (['/isp', '/offline', '/rekap', '/isolir', '/cek'].includes(lowerCmd)) {
+  if (['/isp', '/olt', '/offline', '/rekap', '/isolir', '/cek'].includes(lowerCmd)) {
     const arg = rawText.replace(/^\/\S+\s*/, '');
     const reply = formatNetworkBotReply(lowerCmd, arg);
     if (reply) {

@@ -3,6 +3,11 @@ import http from 'http';
 import https from 'https';
 import { getDb } from '../db.ts';
 import { decryptSecret, encryptSecret } from '../security.ts';
+import { probeOltDevice, type LiveOltStatus, type OltProbeTarget } from './oltProbe.ts';
+
+export type { LiveOltStatus };
+
+export interface OltTargetConfig extends OltProbeTarget {}
 
 export interface NetworkMonitorConfig {
   enabled: boolean;
@@ -35,6 +40,7 @@ export interface NetworkMonitorConfig {
     distriIface: string;
     isolirProfileKeyword: string;
   };
+  olts: OltTargetConfig[];
   alerts: {
     telegramEnabled: boolean;
     ispLossPercentThreshold: number;
@@ -117,6 +123,7 @@ export interface LiveNetworkSnapshot {
     rb4011: LiveRouterStatus;
     ccr2004: LiveRouterStatus;
   };
+  olts: LiveOltStatus[];
   wgTunnel: LiveWgStatus;
   pppoe: {
     totalConfigured: number;
@@ -158,6 +165,35 @@ const DEFAULT_CONFIG: NetworkMonitorConfig = {
     distriIface: 'OLT-Distri',
     isolirProfileKeyword: 'isolir',
   },
+  olts: [
+    {
+      id: 'olt-cdata',
+      name: 'OLT C-Data GPON',
+      vendor: 'C-Data',
+      host: process.env.OLT_CDATA_HOST || '11.11.11.2',
+      webPort: 80,
+      snmpPort: 161,
+      enabled: false,
+    },
+    {
+      id: 'olt-hioso',
+      name: 'OLT HiOSO EPON',
+      vendor: 'HiOSO',
+      host: process.env.OLT_HIOSO_HOST || '192.168.0.2',
+      webPort: 80,
+      snmpPort: 161,
+      enabled: false,
+    },
+    {
+      id: 'olt-vsol',
+      name: 'OLT VSOL EPON',
+      vendor: 'VSOL',
+      host: process.env.OLT_VSOL_HOST || '192.168.0.3',
+      webPort: 80,
+      snmpPort: 161,
+      enabled: false,
+    },
+  ],
   alerts: {
     telegramEnabled: true,
     ispLossPercentThreshold: 20,
@@ -183,6 +219,12 @@ const SETTING_RB_PASS = 'network_rb4011_password';
 const SETTING_CCR_PASS = 'network_ccr2004_password';
 const SETTING_TG_NET_CHAT = 'telegram_network_chat_id';
 const SETTING_TG_NET_TOPIC = 'telegram_network_topic_id';
+const OLT_COMM_PREFIX = 'network_olt_community_';
+
+function oltCommKey(id: string): string {
+  const safe = id.replace(/[^a-zA-Z0-9_-]/g, '');
+  return `${OLT_COMM_PREFIX}${safe}`;
+}
 
 type AlertSenderFn = (params: {
   title: string;
@@ -386,6 +428,22 @@ export function getNetworkConfig(): NetworkMonitorConfig {
         ...(parsed.ccr2004 || {}),
         port: clampNum(parsed.ccr2004?.port, 1, 65535, DEFAULT_CONFIG.ccr2004.port),
       },
+      olts:
+        Array.isArray(parsed.olts) && parsed.olts.length > 0
+          ? DEFAULT_CONFIG.olts.map((def) => {
+              const found = parsed.olts!.find((o) => o && o.id === def.id);
+              if (!found) return def;
+              return {
+                id: def.id,
+                name: sanitizeIface(found.name ?? def.name, def.name),
+                vendor: def.vendor,
+                host: sanitizeHost(found.host ?? def.host, def.host),
+                webPort: clampNum(found.webPort ?? def.webPort, 1, 65535, def.webPort),
+                snmpPort: clampNum(found.snmpPort ?? def.snmpPort, 1, 65535, def.snmpPort),
+                enabled: Boolean(found.enabled),
+              };
+            })
+          : DEFAULT_CONFIG.olts,
       alerts: {
         ...DEFAULT_CONFIG.alerts,
         ...(parsed.alerts || {}),
@@ -407,10 +465,15 @@ export function getPublicNetworkConfig() {
   const rbSecret = getSettingRow(SETTING_RB_PASS).secret;
   const ccrSecret = getSettingRow(SETTING_CCR_PASS).secret;
   const tgTarget = getNetworkBotTarget();
+  const oltCommunityConfigured: Record<string, boolean> = {};
+  for (const olt of cfg.olts) {
+    oltCommunityConfigured[olt.id] = Boolean(getSettingRow(oltCommKey(olt.id)).secret);
+  }
   return {
     config: cfg,
     hasRb4011Password: Boolean(rbSecret),
     hasCcr2004Password: Boolean(ccrSecret),
+    oltCommunityConfigured,
     telegramNetworkChatId: tgTarget.chatId,
     telegramNetworkTopicId: tgTarget.topicId,
   };
@@ -420,6 +483,7 @@ export function saveNetworkConfig(input: {
   config?: Partial<NetworkMonitorConfig>;
   rb4011Password?: string;
   ccr2004Password?: string;
+  oltCommunities?: Record<string, string>;
   telegramNetworkChatId?: string;
   telegramNetworkTopicId?: string;
   actorId: number;
@@ -468,6 +532,19 @@ export function saveNetworkConfig(input: {
         cur.ccr2004.isolirProfileKeyword,
       ),
     },
+    olts: cur.olts.map((def) => {
+      const incoming = Array.isArray(nextRaw.olts) ? nextRaw.olts.find((o) => o && o.id === def.id) : undefined;
+      if (!incoming) return def;
+      return {
+        id: def.id,
+        name: sanitizeIface(incoming.name ?? def.name, def.name),
+        vendor: def.vendor,
+        host: sanitizeHost(incoming.host ?? def.host, def.host),
+        webPort: clampNum(incoming.webPort ?? def.webPort, 1, 65535, def.webPort),
+        snmpPort: clampNum(incoming.snmpPort ?? def.snmpPort, 1, 65535, def.snmpPort),
+        enabled: incoming.enabled !== undefined ? Boolean(incoming.enabled) : def.enabled,
+      };
+    }),
     alerts: {
       telegramEnabled: al.telegramEnabled !== undefined ? Boolean(al.telegramEnabled) : cur.alerts.telegramEnabled,
       ispLossPercentThreshold: clampNum(
@@ -533,6 +610,14 @@ export function saveNetworkConfig(input: {
   if (typeof input.ccr2004Password === 'string' && input.ccr2004Password.length > 0) {
     upsertSecretSetting(SETTING_CCR_PASS, input.ccr2004Password, input.actorId);
   }
+  if (input.oltCommunities && typeof input.oltCommunities === 'object') {
+    const allowedIds = new Set(next.olts.map((o) => o.id));
+    for (const [id, comm] of Object.entries(input.oltCommunities)) {
+      if (allowedIds.has(id) && typeof comm === 'string' && comm.trim().length > 0) {
+        upsertSecretSetting(oltCommKey(id), comm.trim(), input.actorId);
+      }
+    }
+  }
   if (typeof input.telegramNetworkChatId === 'string') {
     upsertPlainSetting(SETTING_TG_NET_CHAT, input.telegramNetworkChatId.trim(), input.actorId);
   }
@@ -540,17 +625,23 @@ export function saveNetworkConfig(input: {
     upsertPlainSetting(SETTING_TG_NET_TOPIC, input.telegramNetworkTopicId.trim(), input.actorId);
   }
 
+  const enabledOlts = next.olts.filter((o) => o.enabled).length;
   logNetworkAudit({
     actorId: input.actorId,
     actorName: input.actorName,
     action: 'UPDATE_CONFIG',
     target: 'network_monitoring_config',
     ipAddress: input.ipAddress,
-    note: `Mode live: ${next.enabled ? 'AKTIF' : 'NONAKTIF'} · RB4011 ${next.rb4011.host} · CCR2004 ${next.ccr2004.host}`,
+    note: `Mode live: ${next.enabled ? 'AKTIF' : 'NONAKTIF'} · RB4011 ${next.rb4011.host} · CCR2004 ${next.ccr2004.host} · OLT aktif: ${enabledOlts}`,
   });
 
   startNetworkMonitorScheduler();
   return getPublicNetworkConfig();
+}
+
+function getOltCommunity(id: string): string {
+  const secret = getSettingRow(oltCommKey(id)).secret;
+  return secret ? decryptSecret(secret) : '';
 }
 
 function getRouterPassword(which: 'rb4011' | 'ccr2004'): string {
@@ -808,6 +899,56 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
             title: `Router Pulih — ${router.name}`,
             lines: [`IP: ${router.host}`, `Durasi gangguan: ${formatDurationMinutes(downMin)}`, `CPU ${router.cpuPct}% · Memori ${router.memoryPct}%`],
             targetTab: 'overview',
+            bypassQuietHours: true,
+          });
+        }
+      } else {
+        alertState.routerDownSince.delete(key);
+      }
+    }
+  }
+
+  // 1b) OLT reachability alerts
+  if (cfg.alerts.notifyRouterDown && Array.isArray(snap.olts)) {
+    for (const olt of snap.olts) {
+      if (!olt.enabled) continue;
+      const key = `olt:${olt.id}`;
+      if (!olt.reachable) {
+        if (!alertState.routerDownSince.has(key)) alertState.routerDownSince.set(key, nowMs);
+        const downSec = (nowMs - (alertState.routerDownSince.get(key) || nowMs)) / 1000;
+        if (!alertState.routerAlerted.has(key) && downSec >= 25) {
+          alertState.routerAlerted.add(key);
+          await emitAlert({
+            alertKey: key,
+            severity: 'critical',
+            category: 'olt',
+            title: `OLT Tidak Terjangkau — ${olt.name}`,
+            lines: [
+              `IP: ${olt.host} (Web:${olt.webPort} / SNMP:${olt.snmpPort})`,
+              `Detail: ${olt.error || 'Timeout'}`,
+              'Cek listrik OLT, kabel uplink ke CCR2004, atau route WireGuard.',
+            ],
+            targetTab: 'olt',
+            bypassQuietHours: true,
+          });
+        }
+      } else if (alertState.routerAlerted.has(key)) {
+        const downMin = (nowMs - (alertState.routerDownSince.get(key) || nowMs)) / 60000;
+        alertState.routerAlerted.delete(key);
+        alertState.routerDownSince.delete(key);
+        resolveAlertByKey(key);
+        if (cfg.alerts.notifyRecovery) {
+          await emitAlert({
+            alertKey: `${key}:rec`,
+            severity: 'info',
+            category: 'olt',
+            title: `OLT Pulih — ${olt.name}`,
+            lines: [
+              `IP: ${olt.host} · Latensi: ${olt.latencyMs} ms`,
+              `Durasi gangguan: ${formatDurationMinutes(downMin)}`,
+              olt.snmpOk ? `SNMP OK · Uptime: ${olt.uptime}` : `Web Port ${olt.webPort} aktif`,
+            ],
+            targetTab: 'olt',
             bypassQuietHours: true,
           });
         }
@@ -1193,6 +1334,11 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
   isp1Hist.push(Math.round(isp1Rx));
   isp2Hist.push(Math.round(isp2Rx));
 
+  // Probe all configured OLTs in parallel (TCP web port + SNMPv2c read-only sys info)
+  const oltStatuses = await Promise.all(
+    (cfg.olts || []).map((olt) => probeOltDevice(olt, getOltCommunity(olt.id))),
+  );
+
   const snapshot: LiveNetworkSnapshot = {
     updatedAt: new Date().toISOString(),
     lastError: [rbStatus.error, ccrStatus.error].filter(Boolean).join(' | '),
@@ -1236,6 +1382,7 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
       rb4011: rbStatus,
       ccr2004: ccrStatus,
     },
+    olts: oltStatuses,
     wgTunnel,
     pppoe: {
       totalConfigured: sessions.length,
@@ -1296,10 +1443,16 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
 
 export async function testNetworkConnections() {
   const snap = await pollNetworkNow(false);
+  const anyOltOk = snap.olts.some((o) => o.enabled && o.reachable);
   return {
-    ok: snap.routers.rb4011.reachable || snap.routers.ccr2004.reachable || snap.wgTunnel.status === 'terhubung',
+    ok:
+      snap.routers.rb4011.reachable ||
+      snap.routers.ccr2004.reachable ||
+      anyOltOk ||
+      snap.wgTunnel.status === 'terhubung',
     rb4011: snap.routers.rb4011,
     ccr2004: snap.routers.ccr2004,
+    olts: snap.olts,
     wgTunnel: snap.wgTunnel,
     updatedAt: snap.updatedAt,
   };
@@ -1328,7 +1481,10 @@ export function getNetworkStatusPayload() {
     )
     .all();
 
-  const isLive = pub.config.enabled && Boolean(lastSnapshot && (lastSnapshot.routers.rb4011.reachable || lastSnapshot.routers.ccr2004.reachable));
+  const anyOltReachable = Boolean(lastSnapshot?.olts?.some((o) => o.enabled && o.reachable));
+  const isLive =
+    pub.config.enabled &&
+    Boolean(lastSnapshot && (lastSnapshot.routers.rb4011.reachable || lastSnapshot.routers.ccr2004.reachable || anyOltReachable));
 
   return {
     mode: isLive ? 'live' : 'preview',
@@ -1350,16 +1506,34 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
   const snap = lastSnapshot;
   const cfg = getNetworkConfig();
   if (!cfg.enabled || !snap) {
-    if (['/isp', '/offline', '/rekap', '/isolir', '/cek'].includes(command)) {
+    if (['/isp', '/olt', '/offline', '/rekap', '/isolir', '/cek'].includes(command)) {
       return {
         title: 'Monitoring Jaringan Belum Aktif',
         lines: [
-          'Koneksi live RB4011/CCR2004 belum diaktifkan.',
-          'Buka menu Jaringan → Sinkron & Tunnel → Koneksi Server untuk mengisi IP/user/password API read-only lalu aktifkan monitoring.',
+          'Koneksi live RB4011/CCR2004/OLT belum diaktifkan.',
+          'Buka menu Jaringan → Sinkron & Tunnel → Koneksi Server untuk mengisi IP/user/password API read-only & SNMP lalu aktifkan monitoring.',
         ],
       };
     }
     return null;
+  }
+
+  if (command === '/olt') {
+    const enabledOlts = (snap.olts || []).filter((o) => o.enabled);
+    if (enabledOlts.length === 0) {
+      return {
+        title: 'Status 3 OLT',
+        lines: ['Belum ada OLT yang diaktifkan. Atur IP & community SNMP read-only di menu Jaringan → Sinkron & Tunnel → Koneksi Server.'],
+      };
+    }
+    return {
+      title: `Status OLT (${enabledOlts.filter((o) => o.reachable).length}/${enabledOlts.length} Online)`,
+      lines: enabledOlts.map((o) =>
+        o.reachable
+          ? `• ${o.name} (${o.host}): OK · ${o.latencyMs} ms · Web:${o.webPortOpen ? 'OK' : '—'} · SNMP:${o.snmpOk ? `OK (up ${o.uptime})` : '—'}`
+          : `• ${o.name} (${o.host}): DOWN (${o.error || 'Timeout'})`,
+      ),
+    };
   }
 
   if (command === '/isp') {

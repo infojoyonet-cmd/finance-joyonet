@@ -103,6 +103,15 @@ interface LiveServerConfig {
     distriIface: string;
     isolirProfileKeyword: string;
   };
+  olts: Array<{
+    id: string;
+    name: string;
+    vendor: string;
+    host: string;
+    webPort: number;
+    snmpPort: number;
+    enabled: boolean;
+  }>;
   alerts: {
     telegramEnabled: boolean;
     ispLossPercentThreshold: number;
@@ -148,6 +157,23 @@ interface LiveNetworkSnapshot {
     rb4011: LiveRouterStatus;
     ccr2004: LiveRouterStatus;
   };
+  olts: Array<{
+    id: string;
+    name: string;
+    vendor: string;
+    host: string;
+    webPort: number;
+    snmpPort: number;
+    enabled: boolean;
+    reachable: boolean;
+    webPortOpen: boolean;
+    snmpOk: boolean;
+    latencyMs: number;
+    sysName: string;
+    sysDescr: string;
+    uptime: string;
+    error: string;
+  }>;
   wgTunnel: {
     available: boolean;
     interfaceName: string;
@@ -216,6 +242,7 @@ interface NetworkStatusResponse {
   config: LiveServerConfig;
   hasRb4011Password: boolean;
   hasCcr2004Password: boolean;
+  oltCommunityConfigured: Record<string, boolean>;
   telegramNetworkChatId: string;
   telegramNetworkTopicId: string;
   snapshot: LiveNetworkSnapshot | null;
@@ -228,6 +255,7 @@ interface ConnectionTestResult {
   ok: boolean;
   rb4011: LiveRouterStatus;
   ccr2004: LiveRouterStatus;
+  olts: LiveNetworkSnapshot['olts'];
   wgTunnel: LiveNetworkSnapshot['wgTunnel'];
   updatedAt: string;
 }
@@ -316,6 +344,268 @@ function copyText(value: string): boolean {
   return false;
 }
 
+type ChartSeriesDef = {
+  id: string;
+  label: string;
+  values: number[];
+  stroke: string;
+  fill: string;
+  dot: string;
+  dashed?: boolean;
+};
+
+function buildSmoothPath(points: Array<{ x: number; y: number }>): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+  let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const p0 = points[i === 0 ? i : i - 1];
+    const p1 = points[i];
+    const p2 = points[i + 1];
+    const p3 = points[i + 2 < points.length ? i + 2 : i + 1];
+    const cp1x = p1.x + (p2.x - p0.x) / 6;
+    const cp1y = p1.y + (p2.y - p0.y) / 6;
+    const cp2x = p2.x - (p3.x - p1.x) / 6;
+    const cp2y = p2.y - (p3.y - p1.y) / 6;
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+function TrafficAreaChart({
+  series,
+  labels,
+  maxValue,
+  height = 84,
+  showGrid = false,
+  ariaLabel,
+}: {
+  series: ChartSeriesDef[];
+  labels: string[];
+  maxValue?: number;
+  height?: number;
+  showGrid?: boolean;
+  ariaLabel: string;
+}) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const uid = React.useId().replace(/[^a-zA-Z0-9]/g, '');
+
+  const visibleSeries = series.filter((s) => s.values.length > 0);
+  const len = Math.max(...visibleSeries.map((s) => s.values.length), labels.length, 1);
+  const rawMax = Math.max(
+    maxValue ?? 0,
+    ...visibleSeries.flatMap((s) => s.values),
+    10,
+  );
+  // Nice rounded ceiling for cleaner Y-axis labels
+  const niceStep = rawMax <= 100 ? 25 : rawMax <= 300 ? 50 : rawMax <= 600 ? 100 : 200;
+  const safeMax = showGrid ? Math.ceil(rawMax / niceStep) * niceStep : Math.max(rawMax * 1.1, 1);
+
+  const vw = 600;
+  const vh = height;
+  const padLeft = 2;
+  const padRight = showGrid ? 46 : 2;
+  const padTop = 8;
+  const padBottom = 6;
+  const plotW = Math.max(1, vw - padLeft - padRight);
+  const plotH = Math.max(1, vh - padTop - padBottom);
+
+  const xAt = (i: number) => (len <= 1 ? padLeft + plotW / 2 : padLeft + (i / (len - 1)) * plotW);
+  const yAt = (v: number) => {
+    const clamped = Math.max(0, Math.min(safeMax, v));
+    return padTop + plotH - (clamped / safeMax) * plotH;
+  };
+
+  const handlePointer = (clientX: number, rect: DOMRect) => {
+    if (len <= 1 || rect.width <= 0) return;
+    const rel = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const plotRatio = Math.max(0, Math.min(1, (rel * vw - padLeft) / plotW));
+    const idx = Math.round(plotRatio * (len - 1));
+    setHoverIdx(Math.max(0, Math.min(len - 1, idx)));
+  };
+
+  const yTicks = showGrid ? [0, safeMax * 0.5, safeMax] : [];
+  const xTickIndices =
+    len <= 1
+      ? [0]
+      : len <= 3
+      ? [0, len - 1]
+      : [0, Math.floor((len - 1) / 3), Math.floor(((len - 1) * 2) / 3), len - 1];
+
+  const hoverLeftPct = hoverIdx !== null ? (xAt(hoverIdx) / vw) * 100 : 0;
+  const activeLabel = hoverIdx !== null ? labels[hoverIdx] || `#${hoverIdx + 1}` : '';
+
+  return (
+    <div className="space-y-1.5 select-none" aria-label={ariaLabel}>
+      <div
+        className="relative w-full"
+        onMouseLeave={() => setHoverIdx(null)}
+        onMouseMove={(e) => handlePointer(e.clientX, e.currentTarget.getBoundingClientRect())}
+        onTouchStart={(e) => {
+          if (e.touches[0]) handlePointer(e.touches[0].clientX, e.currentTarget.getBoundingClientRect());
+        }}
+        onTouchMove={(e) => {
+          if (e.touches[0]) handlePointer(e.touches[0].clientX, e.currentTarget.getBoundingClientRect());
+        }}
+        onTouchEnd={() => setHoverIdx(null)}
+      >
+        <svg viewBox={`0 0 ${vw} ${vh}`} className="w-full block overflow-visible" style={{ height }}>
+          <defs>
+            {visibleSeries.map((s) => (
+              <linearGradient key={s.id} id={`grad-${uid}-${s.id}`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={s.fill} stopOpacity={showGrid ? 0.22 : 0.26} />
+                <stop offset="100%" stopColor={s.fill} stopOpacity={0.01} />
+              </linearGradient>
+            ))}
+          </defs>
+
+          {/* Gridlines */}
+          {showGrid &&
+            yTicks.map((tv) => {
+              const y = yAt(tv);
+              return (
+                <g key={tv}>
+                  <line
+                    x1={padLeft}
+                    y1={y}
+                    x2={padLeft + plotW}
+                    y2={y}
+                    stroke="currentColor"
+                    strokeDasharray={tv === 0 ? undefined : '3 4'}
+                    strokeWidth={1}
+                    className="text-slate-200 dark:text-slate-800"
+                  />
+                  <text
+                    x={padLeft + plotW + 6}
+                    y={y + 3.5}
+                    fontSize={10}
+                    className="fill-slate-400 dark:fill-slate-500 font-mono"
+                  >
+                    {Math.round(tv)}M
+                  </text>
+                </g>
+              );
+            })}
+
+          {/* Baseline for compact sparkline */}
+          {!showGrid && (
+            <line
+              x1={padLeft}
+              y1={padTop + plotH}
+              x2={padLeft + plotW}
+              y2={padTop + plotH}
+              stroke="currentColor"
+              strokeWidth={1}
+              className="text-slate-200 dark:text-slate-800"
+            />
+          )}
+
+          {/* Area fills + smooth curves */}
+          {visibleSeries.map((s) => {
+            const pts = s.values.map((v, i) => ({ x: xAt(i), y: yAt(v) }));
+            const linePath = buildSmoothPath(pts);
+            const areaPath =
+              pts.length >= 2
+                ? `${linePath} L ${pts[pts.length - 1].x.toFixed(1)} ${(padTop + plotH).toFixed(1)} L ${pts[0].x.toFixed(1)} ${(padTop + plotH).toFixed(1)} Z`
+                : '';
+            return (
+              <g key={s.id}>
+                {areaPath && !s.dashed && <path d={areaPath} fill={`url(#grad-${uid}-${s.id})`} />}
+                {pts.length >= 2 ? (
+                  <path
+                    d={linePath}
+                    fill="none"
+                    stroke={s.stroke}
+                    strokeWidth={showGrid ? 2.2 : 1.9}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeDasharray={s.dashed ? '5 4' : undefined}
+                  />
+                ) : (
+                  <circle cx={pts[0].x} cy={pts[0].y} r={3.5} fill={s.stroke} />
+                )}
+              </g>
+            );
+          })}
+
+          {/* Hover Crosshair & Active Dots */}
+          {hoverIdx !== null && (
+            <g>
+              <line
+                x1={xAt(hoverIdx)}
+                y1={padTop}
+                x2={xAt(hoverIdx)}
+                y2={padTop + plotH}
+                stroke="currentColor"
+                strokeWidth={1}
+                strokeDasharray="3 3"
+                className="text-slate-400 dark:text-slate-600"
+              />
+              {visibleSeries.map((s) => {
+                const val = s.values[hoverIdx];
+                if (val === undefined) return null;
+                return (
+                  <circle
+                    key={s.id}
+                    cx={xAt(hoverIdx)}
+                    cy={yAt(val)}
+                    r={showGrid ? 4 : 3}
+                    fill={s.stroke}
+                    stroke="#ffffff"
+                    strokeWidth={1.5}
+                    className="dark:stroke-slate-900"
+                  />
+                );
+              })}
+            </g>
+          )}
+        </svg>
+
+        {/* Floating Tooltip */}
+        {hoverIdx !== null && (
+          <div
+            style={{
+              left: hoverLeftPct > 62 ? undefined : `${Math.min(72, hoverLeftPct + 2)}%`,
+              right: hoverLeftPct > 62 ? `${Math.max(2, 100 - hoverLeftPct + 2)}%` : undefined,
+            }}
+            className="pointer-events-none absolute top-1 z-20 min-w-[138px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur px-2.5 py-1.5 shadow-sm text-[11px]"
+          >
+            <div className="font-mono text-[10px] text-slate-400 mb-1">{activeLabel}</div>
+            <div className="space-y-0.5">
+              {visibleSeries.map((s) => {
+                const v = s.values[hoverIdx];
+                if (v === undefined) return null;
+                return (
+                  <div key={s.id} className="flex items-center justify-between gap-3">
+                    <span className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 truncate">
+                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.dot }} />
+                      {s.label}
+                    </span>
+                    <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                      {formatMbps(v)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* X-axis Labels */}
+      <div
+        className={`flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 ${
+          showGrid ? 'pr-10' : ''
+        }`}
+      >
+        {(showGrid ? xTickIndices : [0, Math.floor((len - 1) / 2), len - 1]).map((ti, idx) => (
+          <span key={`${ti}-${idx}`}>{labels[ti] || (idx === 2 || idx === xTickIndices.length - 1 ? 'Kini' : '')}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function BandwidthBars({
   values,
   secondaryValues,
@@ -331,51 +621,37 @@ function BandwidthBars({
   tone?: 'emerald' | 'sky' | 'rose' | 'slate';
   ariaLabel: string;
 }) {
-  const safeMax = Math.max(maxValue, ...values, ...(secondaryValues || []), 1);
-  const primaryBar =
+  const palette =
     tone === 'rose'
-      ? 'bg-rose-500/85 dark:bg-rose-400'
+      ? { stroke: '#e11d48', fill: '#f43f5e', dot: '#e11d48' }
       : tone === 'sky'
-      ? 'bg-sky-500/85 dark:bg-sky-400'
+      ? { stroke: '#0284c7', fill: '#38bdf8', dot: '#0284c7' }
       : tone === 'slate'
-      ? 'bg-slate-700/80 dark:bg-slate-300'
-      : 'bg-emerald-500/85 dark:bg-emerald-400';
+      ? { stroke: '#475569', fill: '#64748b', dot: '#475569' }
+      : { stroke: '#059669', fill: '#10b981', dot: '#059669' };
 
-  return (
-    <div className="space-y-1" aria-label={ariaLabel}>
-      <div className="flex items-end gap-1.5 h-14">
-        {values.map((v, idx) => {
-          const pct = v <= 0 ? 4 : Math.max(10, Math.round((v / safeMax) * 100));
-          const sec = secondaryValues?.[idx];
-          const secPct = sec !== undefined ? (sec <= 0 ? 4 : Math.max(10, Math.round((sec / safeMax) * 100))) : 0;
-          const lbl = labels[idx] || '';
-          return (
-            <div key={idx} className="flex-1 h-full flex items-end justify-center gap-[2px] min-w-0">
-              <div
-                style={{ height: `${pct}%` }}
-                title={`${lbl}: ${formatMbps(v)}${sec !== undefined ? ` (kirim)` : ''}`}
-                className={`${secondaryValues ? 'w-1/2' : 'w-full'} rounded-t-[2px] transition-opacity ${
-                  v <= 0 ? 'bg-rose-300 dark:bg-rose-900/70' : primaryBar
-                }`}
-              />
-              {secondaryValues && sec !== undefined && (
-                <div
-                  style={{ height: `${secPct}%` }}
-                  title={`${lbl}: ${formatMbps(sec)} (terpakai)`}
-                  className="w-1/2 rounded-t-[2px] bg-sky-500/85 dark:bg-sky-400 transition-opacity"
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
-      <div className="flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
-        <span>{labels[0] || ''}</span>
-        <span>{labels[Math.floor(labels.length / 2)] || ''}</span>
-        <span>{labels[labels.length - 1] || 'Kini'}</span>
-      </div>
-    </div>
-  );
+  const series: ChartSeriesDef[] = [
+    {
+      id: 'primary',
+      label: secondaryValues ? 'Kirim' : 'Trafik',
+      values,
+      stroke: palette.stroke,
+      fill: palette.fill,
+      dot: palette.dot,
+    },
+  ];
+  if (secondaryValues) {
+    series.push({
+      id: 'secondary',
+      label: 'Terpakai',
+      values: secondaryValues,
+      stroke: '#0284c7',
+      fill: '#38bdf8',
+      dot: '#0284c7',
+    });
+  }
+
+  return <TrafficAreaChart series={series} labels={labels} maxValue={maxValue} height={74} ariaLabel={ariaLabel} />;
 }
 
 function SignalSparkline({ values, threshold }: { values: number[]; threshold: number }) {
@@ -421,12 +697,19 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
   const [autoPollSec, setAutoPollSec] = useState<0 | 3 | 5>(0);
   const [lastRefreshed, setLastRefreshed] = useState<string>(() => formatNowTime());
   const [timeframe, setTimeframe] = useState<BandwidthTimeframe>('1h');
+  const [chartVisible, setChartVisible] = useState<{ isp1: boolean; isp2: boolean; sent: boolean; used: boolean }>({
+    isp1: true,
+    isp2: true,
+    sent: true,
+    used: true,
+  });
 
   // Live backend status & server config form
   const [serverStatus, setServerStatus] = useState<NetworkStatusResponse | null>(null);
   const [liveCfgForm, setLiveCfgForm] = useState<LiveServerConfig | null>(null);
   const [rb4011Password, setRb4011Password] = useState('');
   const [ccr2004Password, setCcr2004Password] = useState('');
+  const [oltCommunities, setOltCommunities] = useState<Record<string, string>>({});
   const [tgNetChatId, setTgNetChatId] = useState('');
   const [tgNetTopicId, setTgNetTopicId] = useState('');
   const [savingCfg, setSavingCfg] = useState(false);
@@ -799,14 +1082,19 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
       };
       if (rb4011Password.trim()) payload.rb4011Password = rb4011Password;
       if (ccr2004Password.trim()) payload.ccr2004Password = ccr2004Password;
+      const commEntries = Object.entries(oltCommunities).filter(([, v]) => v.trim().length > 0);
+      if (commEntries.length > 0) {
+        payload.oltCommunities = Object.fromEntries(commEntries.map(([k, v]) => [k, v.trim()]));
+      }
       await apiFetch('/api/network/config', {
         method: 'PUT',
         body: JSON.stringify(payload),
       });
       setRb4011Password('');
       setCcr2004Password('');
+      setOltCommunities({});
       await loadNetworkStatus(true);
-      setCfgNotice({ kind: 'ok', text: 'Konfigurasi server & topic bot_jaringan berhasil disimpan terenkripsi.' });
+      setCfgNotice({ kind: 'ok', text: 'Konfigurasi router, 3 OLT & topic bot_jaringan berhasil disimpan terenkripsi.' });
     } catch (err: any) {
       setCfgNotice({ kind: 'err', text: err?.message || 'Gagal menyimpan konfigurasi server.' });
     } finally {
@@ -1648,7 +1936,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                         values={chartValues}
                         labels={activeSeries.labels}
                         maxValue={isp.capacityMbps}
-                        tone={isDown ? 'rose' : 'emerald'}
+                        tone={isDown ? 'rose' : idx === 0 ? 'emerald' : 'sky'}
                         ariaLabel={`Grafik trafik ${isp.name}`}
                       />
 
@@ -1777,6 +2065,124 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 );
               })()}
             </div>
+
+            {/* Wide Combined Real-Time Traffic Graph (NOC-style, interactive hover/touch tooltip) */}
+            {(() => {
+              const isp1Name = displayIspUplinks[0]?.name || 'ISP 1';
+              const isp2Name = displayIspUplinks[1]?.name || 'ISP 2';
+              const combinedSeries: ChartSeriesDef[] = [];
+              if (chartVisible.isp1) {
+                combinedSeries.push({
+                  id: 'isp1',
+                  label: isp1Name,
+                  values: activeSeries.isp1,
+                  stroke: '#059669',
+                  fill: '#10b981',
+                  dot: '#059669',
+                });
+              }
+              if (chartVisible.isp2) {
+                combinedSeries.push({
+                  id: 'isp2',
+                  label: isp2Name,
+                  values: activeSeries.isp2,
+                  stroke: '#0284c7',
+                  fill: '#38bdf8',
+                  dot: '#0284c7',
+                });
+              }
+              if (chartVisible.sent) {
+                combinedSeries.push({
+                  id: 'sent',
+                  label: 'Kirim → CCR',
+                  values: activeSeries.sent,
+                  stroke: '#64748b',
+                  fill: '#94a3b8',
+                  dot: '#64748b',
+                  dashed: true,
+                });
+              }
+              if (chartVisible.used) {
+                combinedSeries.push({
+                  id: 'used',
+                  label: 'Terpakai CCR',
+                  values: activeSeries.used,
+                  stroke: '#d97706',
+                  fill: '#f59e0b',
+                  dot: '#d97706',
+                });
+              }
+
+              const avgSent =
+                activeSeries.sent.length > 0
+                  ? activeSeries.sent.reduce((a, b) => a + b, 0) / activeSeries.sent.length
+                  : 0;
+              const peakSent = activeSeries.sent.length > 0 ? Math.max(...activeSeries.sent) : 0;
+
+              return (
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 sm:p-4 space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        Grafik Tren Gabungan (Mbps)
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        Rata-rata {avgSent.toFixed(1).replace('.', ',')} Mbps · Puncak {peakSent.toFixed(1).replace('.', ',')} Mbps · Arahkan kursor / sentuh grafik untuk detail
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {(
+                        [
+                          { key: 'isp1', label: isp1Name.replace('ISP 1 — ', 'ISP 1 '), color: '#059669' },
+                          { key: 'isp2', label: isp2Name.replace('ISP 2 — ', 'ISP 2 '), color: '#0284c7' },
+                          { key: 'sent', label: 'Kirim CCR', color: '#64748b' },
+                          { key: 'used', label: 'Terpakai CCR', color: '#d97706' },
+                        ] as const
+                      ).map((item) => {
+                        const on = chartVisible[item.key];
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() =>
+                              setChartVisible((prev) => ({
+                                ...prev,
+                                [item.key]: !prev[item.key],
+                              }))
+                            }
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border whitespace-nowrap transition-colors ${
+                              on
+                                ? 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-medium'
+                                : 'border-slate-200 dark:border-slate-800 text-slate-400 opacity-60'
+                            }`}
+                          >
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: item.color }}
+                            />
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {combinedSeries.length === 0 ? (
+                    <div className="py-12 text-center text-xs text-slate-400">
+                      Pilih minimal satu jalur pada legenda di atas untuk menampilkan grafik.
+                    </div>
+                  ) : (
+                    <TrafficAreaChart
+                      series={combinedSeries}
+                      labels={activeSeries.labels}
+                      height={200}
+                      showGrid
+                      ariaLabel="Grafik tren gabungan 2 ISP dan transit CCR2004"
+                    />
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Row 2: Single Hairline KPI Strip (cuts visual clutter, clean 2x2 on mobile) */}
@@ -1867,15 +2273,34 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       : liveSnap && dev.id === 'ccr2004'
                       ? liveSnap.routers.ccr2004
                       : null;
+                  const liveOlt = liveSnap?.olts?.find((o) => o.id === dev.id && o.enabled) || null;
+                  const hasLive = Boolean(liveRouter || liveOlt);
                   const statusText = liveRouter
                     ? liveRouter.reachable
                       ? `Normal · CPU ${liveRouter.cpuPct}%`
                       : 'Tidak terjangkau'
+                    : liveOlt
+                    ? liveOlt.reachable
+                      ? liveOlt.snmpOk
+                        ? `SNMP OK · ${liveOlt.uptime}`
+                        : `Web:${liveOlt.webPort} OK`
+                      : 'Tidak terjangkau'
                     : dev.status === 'siap'
                     ? 'Normal'
                     : 'Perlu cek';
-                  const isOk = liveRouter ? liveRouter.reachable : dev.status === 'siap';
-                  const metricText = liveRouter ? `${liveRouter.latencyMs} ms` : devicePing[dev.id];
+                  const isOk = liveRouter
+                    ? liveRouter.reachable
+                    : liveOlt
+                    ? liveOlt.reachable
+                    : dev.status === 'siap';
+                  const metricText = liveRouter
+                    ? `${liveRouter.latencyMs} ms`
+                    : liveOlt
+                    ? liveOlt.reachable
+                      ? `${liveOlt.latencyMs} ms`
+                      : '—'
+                    : devicePing[dev.id];
+                  const addrText = liveRouter ? liveRouter.host : liveOlt ? liveOlt.host : dev.address;
 
                   return (
                     <button
@@ -1889,7 +2314,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           {dev.name}
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {dev.role} · <span className="font-mono">{liveRouter ? liveRouter.host : dev.address}</span>
+                          {dev.role} · <span className="font-mono">{addrText}</span>
                         </div>
                       </div>
                       <div className="flex items-center gap-2.5 shrink-0">
@@ -1900,7 +2325,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           className={`text-xs font-medium whitespace-nowrap ${
                             isOk
                               ? 'text-emerald-700 dark:text-emerald-400'
-                              : liveRouter
+                              : hasLive
                               ? 'text-rose-700 dark:text-rose-400'
                               : 'text-amber-700 dark:text-amber-400'
                           }`}
@@ -2516,68 +2941,129 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
       {/* ==================== TAB 3: OLT & REDAMAN ==================== */}
       {activeTab === 'olt' && (
         <div className="space-y-5">
+          {canEditServer && !serverStatus?.config.olts?.some((o) => o.enabled) && (
+            <div className="px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <span className="text-slate-600 dark:text-slate-300">
+                Monitoring live 3 OLT (TCP Web + SNMPv2c uptime/status) siap diaktifkan. Isi IP privat &amp; community SNMP read-only OLT Anda.
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('sync')}
+                className="px-3 py-1.5 font-medium rounded-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 whitespace-nowrap"
+              >
+                Atur OLT &amp; SNMP
+              </button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
             {INITIAL_OLTS.map((olt) => {
               const isSelected = selectedOltId === olt.id;
-              const bw = ccrBw.ccrByLink.find((l) => l.oltId === olt.id);
+              const liveOlt = liveSnap?.olts?.find((o) => o.id === olt.id && o.enabled) || null;
+              const bw = displayCcrBw.ccrByLink.find((l) => l.oltId === olt.id);
               return (
                 <div
                   key={olt.id}
                   className={`bg-white dark:bg-slate-900 border rounded-xl p-4 flex flex-col justify-between gap-4 transition-colors ${
-                    isSelected ? 'border-slate-900 dark:border-sky-400' : 'border-slate-200 dark:border-slate-800'
+                    liveOlt && !liveOlt.reachable
+                      ? 'border-rose-300 dark:border-rose-800'
+                      : isSelected
+                      ? 'border-slate-900 dark:border-sky-400'
+                      : 'border-slate-200 dark:border-slate-800'
                   }`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
-                      <div>
+                      <div className="min-w-0">
                         <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{olt.name}</h3>
-                        <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                          {olt.tech} · {olt.ponCount} port PON · <span className="font-mono">{olt.subnet}</span>
+                        <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                          {olt.tech} ·{' '}
+                          <span className="font-mono">{liveOlt ? `${liveOlt.host}:${liveOlt.webPort}` : olt.subnet}</span>
                         </div>
                       </div>
                       <span
-                        className={`text-xs font-medium whitespace-nowrap ${
-                          olt.condition === 'warning'
+                        className={`text-xs font-medium whitespace-nowrap shrink-0 ${
+                          liveOlt
+                            ? liveOlt.reachable
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-rose-700 dark:text-rose-400'
+                            : olt.condition === 'warning'
                             ? 'text-amber-700 dark:text-amber-400'
                             : 'text-emerald-700 dark:text-emerald-400'
                         }`}
                       >
-                        {olt.condition === 'warning' ? 'Perlu cek' : 'Normal'}
+                        {liveOlt ? (liveOlt.reachable ? 'Online (Live)' : 'Down (Live)') : olt.condition === 'warning' ? 'Perlu cek' : 'Normal'}
                       </span>
                     </div>
 
-                    <div className="mt-4 grid grid-cols-4 gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-                      <div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">ONU</div>
-                        <div className="text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                          {olt.activeOnu}/{olt.totalOnu}
+                    {liveOlt ? (
+                      <div className="mt-4 space-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+                        <div className="grid grid-cols-3 gap-2">
+                          <div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">Latensi</div>
+                            <div className="font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                              {liveOlt.reachable ? `${liveOlt.latencyMs} ms` : '—'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">Web Port</div>
+                            <div className={`font-semibold ${liveOlt.webPortOpen ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
+                              {liveOlt.webPortOpen ? 'Terbuka' : 'Tutup'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">SNMP</div>
+                            <div className={`font-semibold ${liveOlt.snmpOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400'}`}>
+                              {liveOlt.snmpOk ? 'OK' : '—'}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
+                          <div className="truncate">
+                            Uptime: <span className="font-mono text-slate-700 dark:text-slate-200">{liveOlt.uptime}</span>
+                            {liveOlt.sysName ? ` · ${liveOlt.sysName}` : ''}
+                          </div>
+                          {(liveOlt.sysDescr || liveOlt.error) && (
+                            <div className="truncate text-[10px] font-mono">
+                              {liveOlt.sysDescr || liveOlt.error}
+                            </div>
+                          )}
                         </div>
                       </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">Terlemah</div>
-                        <div
-                          className={`text-xs font-semibold font-mono tabular-nums ${
-                            olt.worstRxDbm <= tgConfig.weakSignalDbm
-                              ? 'text-amber-700 dark:text-amber-400'
-                              : 'text-emerald-700 dark:text-emerald-400'
-                          }`}
-                        >
-                          {olt.worstRxDbm.toFixed(1).replace('.', ',')}
+                    ) : (
+                      <div className="mt-4 grid grid-cols-4 gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                        <div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">ONU</div>
+                          <div className="text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                            {olt.activeOnu}/{olt.totalOnu}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">Terlemah</div>
+                          <div
+                            className={`text-xs font-semibold font-mono tabular-nums ${
+                              olt.worstRxDbm <= tgConfig.weakSignalDbm
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-emerald-700 dark:text-emerald-400'
+                            }`}
+                          >
+                            {olt.worstRxDbm.toFixed(1).replace('.', ',')}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">Trafik</div>
+                          <div className="text-xs font-semibold font-mono tabular-nums text-sky-700 dark:text-sky-400">
+                            {bw ? `${bw.downMbps.toFixed(0)}M` : '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400">Suhu</div>
+                          <div className="text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                            {olt.tempC}°C
+                          </div>
                         </div>
                       </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">Trafik</div>
-                        <div className="text-xs font-semibold font-mono tabular-nums text-sky-700 dark:text-sky-400">
-                          {bw ? `${bw.downMbps.toFixed(0)}M` : '—'}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-slate-500 dark:text-slate-400">Suhu</div>
-                        <div className="text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                          {olt.tempC}°C
-                        </div>
-                      </div>
-                    </div>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between gap-2 text-xs">
@@ -3147,6 +3633,107 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   </p>
                 </div>
 
+                {/* Section 4: 3 OLT Monitoring (TCP Web Port + SNMPv2c Read-Only) */}
+                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      4. Monitoring 3 OLT (C-Data, HiOSO, VSOL)
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Pantau status hidup/mati, latensi, port Web, dan SNMPv2c read-only (uptime &amp; info perangkat). Community SNMP disimpan terenkripsi.
+                    </p>
+                  </div>
+                  <div className="space-y-2.5">
+                    {(liveCfgForm.olts || []).map((olt, idx) => (
+                      <div
+                        key={olt.id}
+                        className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+                      >
+                        <div className="sm:col-span-3 flex items-center gap-2 pb-1">
+                          <input
+                            type="checkbox"
+                            disabled={!canEditServer}
+                            checked={olt.enabled}
+                            onChange={(e) => {
+                              const nextOlts = [...liveCfgForm.olts];
+                              nextOlts[idx] = { ...olt, enabled: e.target.checked };
+                              setLiveCfgForm({ ...liveCfgForm, olts: nextOlts });
+                            }}
+                            className="w-4 h-4 rounded accent-emerald-600 disabled:opacity-50"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {olt.name}
+                            </div>
+                            <div className="text-[10px] text-slate-400">{olt.vendor}</div>
+                          </div>
+                        </div>
+                        <div className="sm:col-span-3">
+                          <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">IP / Host OLT</label>
+                          <input
+                            type="text"
+                            disabled={!canEditServer}
+                            value={olt.host}
+                            onChange={(e) => {
+                              const nextOlts = [...liveCfgForm.olts];
+                              nextOlts[idx] = { ...olt, host: e.target.value };
+                              setLiveCfgForm({ ...liveCfgForm, olts: nextOlts });
+                            }}
+                            className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 sm:col-span-2 gap-2">
+                          <div>
+                            <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">Web</label>
+                            <input
+                              type="number"
+                              disabled={!canEditServer}
+                              value={olt.webPort}
+                              onChange={(e) => {
+                                const nextOlts = [...liveCfgForm.olts];
+                                nextOlts[idx] = { ...olt, webPort: Number(e.target.value) || 80 };
+                                setLiveCfgForm({ ...liveCfgForm, olts: nextOlts });
+                              }}
+                              className="w-full px-2 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">SNMP</label>
+                            <input
+                              type="number"
+                              disabled={!canEditServer}
+                              value={olt.snmpPort}
+                              onChange={(e) => {
+                                const nextOlts = [...liveCfgForm.olts];
+                                nextOlts[idx] = { ...olt, snmpPort: Number(e.target.value) || 161 };
+                                setLiveCfgForm({ ...liveCfgForm, olts: nextOlts });
+                              }}
+                              className="w-full px-2 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                            />
+                          </div>
+                        </div>
+                        <div className="sm:col-span-4">
+                          <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">
+                            Community SNMP (Read-Only)
+                          </label>
+                          <input
+                            type="password"
+                            disabled={!canEditServer}
+                            value={oltCommunities[olt.id] || ''}
+                            onChange={(e) => setOltCommunities((prev) => ({ ...prev, [olt.id]: e.target.value }))}
+                            placeholder={
+                              serverStatus?.oltCommunityConfigured?.[olt.id]
+                                ? 'Tersimpan terenkripsi'
+                                : 'Mis. public (opsional)'
+                            }
+                            className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
                 {cfgNotice && (
                   <div
                     className={`px-3 py-2 rounded-lg border text-xs ${
@@ -3160,7 +3747,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 )}
 
                 {testConnResult && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-[11px]">
                     <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">RB4011</div>
                       <div className={testConnResult.rb4011.reachable ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}>
@@ -3185,6 +3772,18 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           : testConnResult.wgTunnel.error || 'Tidak tersedia'}
                       </div>
                     </div>
+                    {(testConnResult.olts || [])
+                      .filter((o) => o.enabled)
+                      .map((olt) => (
+                        <div key={olt.id} className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                          <div className="font-semibold text-slate-900 dark:text-slate-100">{olt.name}</div>
+                          <div className={olt.reachable ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}>
+                            {olt.reachable
+                              ? `OK · ${olt.latencyMs} ms · Web:${olt.webPortOpen ? 'OK' : '—'} · SNMP:${olt.snmpOk ? 'OK' : '—'}`
+                              : olt.error || 'Tidak terjangkau'}
+                          </div>
+                        </div>
+                      ))}
                   </div>
                 )}
 

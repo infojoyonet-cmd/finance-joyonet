@@ -51,6 +51,8 @@ networkRouter.put('/network/config', requireAuth, ensureNetworkAdmin, (req: Auth
       config: body.config,
       rb4011Password: typeof body.rb4011Password === 'string' ? body.rb4011Password : undefined,
       ccr2004Password: typeof body.ccr2004Password === 'string' ? body.ccr2004Password : undefined,
+      oltCommunities:
+        body.oltCommunities && typeof body.oltCommunities === 'object' ? body.oltCommunities : undefined,
       telegramNetworkChatId:
         typeof body.telegramNetworkChatId === 'string' ? body.telegramNetworkChatId : undefined,
       telegramNetworkTopicId:
@@ -68,13 +70,15 @@ networkRouter.put('/network/config', requireAuth, ensureNetworkAdmin, (req: Auth
 networkRouter.post('/network/test-connection', requireAuth, ensureNetworkAdmin, async (req: AuthenticatedRequest, res) => {
   try {
     const result = await testNetworkConnections();
+    const enabledOlts = (result.olts || []).filter((o) => o.enabled);
+    const oltOkCount = enabledOlts.filter((o) => o.reachable).length;
     logNetworkAudit({
       actorId: req.user!.id,
       actorName: req.user!.username,
       action: 'TEST_CONNECTION',
-      target: 'RB4011 / CCR2004 / wg0',
+      target: 'RB4011 / CCR2004 / OLT / wg0',
       ipAddress: req.ip,
-      note: `RB4011: ${result.rb4011.reachable ? 'OK' : 'Gagal'} · CCR2004: ${result.ccr2004.reachable ? 'OK' : 'Gagal'}`,
+      note: `RB4011: ${result.rb4011.reachable ? 'OK' : 'Gagal'} · CCR2004: ${result.ccr2004.reachable ? 'OK' : 'Gagal'} · OLT: ${oltOkCount}/${enabledOlts.length}`,
     });
     res.json(result);
   } catch (err: any) {
