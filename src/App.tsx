@@ -1767,6 +1767,7 @@ export default function App() {
             <NetworkMonitoringView
               onNavigate={(tab, ctx) => navigateTo(tab, ctx)}
               isDarkMode={isDarkMode}
+              userRole={user.role}
             />
           )}
 

@@ -433,6 +433,54 @@ export function initializeSchema(database: Database.Database) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS network_traffic_samples (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      recorded_at TEXT NOT NULL DEFAULT (datetime('now')),
+      isp1_rx_mbps REAL NOT NULL DEFAULT 0,
+      isp1_tx_mbps REAL NOT NULL DEFAULT 0,
+      isp1_loss_pct REAL NOT NULL DEFAULT 0,
+      isp1_latency_ms REAL NOT NULL DEFAULT 0,
+      isp1_status TEXT NOT NULL DEFAULT 'normal',
+      isp2_rx_mbps REAL NOT NULL DEFAULT 0,
+      isp2_tx_mbps REAL NOT NULL DEFAULT 0,
+      isp2_loss_pct REAL NOT NULL DEFAULT 0,
+      isp2_latency_ms REAL NOT NULL DEFAULT 0,
+      isp2_status TEXT NOT NULL DEFAULT 'normal',
+      rb_to_ccr_down_mbps REAL NOT NULL DEFAULT 0,
+      rb_to_ccr_up_mbps REAL NOT NULL DEFAULT 0,
+      ccr_used_down_mbps REAL NOT NULL DEFAULT 0,
+      ccr_used_up_mbps REAL NOT NULL DEFAULT 0,
+      pppoe_online INTEGER NOT NULL DEFAULT 0,
+      pppoe_offline INTEGER NOT NULL DEFAULT 0,
+      pppoe_isolir INTEGER NOT NULL DEFAULT 0,
+      wg_handshake_sec INTEGER NOT NULL DEFAULT -1
+    );
+
+    CREATE TABLE IF NOT EXISTS network_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      alert_key TEXT NOT NULL DEFAULT '',
+      severity TEXT NOT NULL CHECK (severity IN ('critical', 'warning', 'info')),
+      category TEXT NOT NULL DEFAULT 'system',
+      title TEXT NOT NULL,
+      detail TEXT NOT NULL DEFAULT '',
+      target_tab TEXT NOT NULL DEFAULT 'overview',
+      is_resolved INTEGER NOT NULL DEFAULT 0,
+      notified_telegram INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      resolved_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS network_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_id INTEGER REFERENCES users(id),
+      actor_name TEXT NOT NULL DEFAULT 'SYSTEM',
+      action TEXT NOT NULL,
+      target TEXT NOT NULL DEFAULT '',
+      ip_address TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_invoices_customer ON invoices(customer_id);
     CREATE INDEX IF NOT EXISTS idx_invoices_status ON invoices(status);
     CREATE INDEX IF NOT EXISTS idx_tripay_status ON tripay_transactions(status, reconciliation_status);
@@ -443,6 +491,9 @@ export function initializeSchema(database: Database.Database) {
     CREATE INDEX IF NOT EXISTS idx_group_fee_payouts ON customer_group_fee_payouts(group_id, billing_period);
     CREATE INDEX IF NOT EXISTS idx_other_incomes_period ON other_incomes(accounting_period, transaction_date DESC);
     CREATE INDEX IF NOT EXISTS idx_telegram_logs_created ON telegram_bot_logs(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_network_samples_time ON network_traffic_samples(recorded_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_network_alerts_created ON network_alerts(is_resolved, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_network_audit_created ON network_audit_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_ai_entry_logs_created ON ai_entry_logs(created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_customer_balances_customer ON customer_balances(customer_id);
     CREATE INDEX IF NOT EXISTS idx_invoices_billing_period ON invoices(billing_period);

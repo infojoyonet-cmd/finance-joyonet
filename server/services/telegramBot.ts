@@ -9,6 +9,12 @@ import {
   type AiTopicMode,
   type ParsedTransactionDraft,
 } from './aiTransactionEntry.ts';
+import {
+  bindNetworkBotTopic,
+  formatNetworkBotReply,
+  getNetworkBotTarget,
+  registerNetworkAlertSender,
+} from './networkMonitor.ts';
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
 const MAX_TELEGRAM_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -328,6 +334,42 @@ export async function testTelegramBotConnection(overrideToken?: string) {
     firstName: me?.first_name || '',
   };
 }
+
+export async function sendTelegramNetworkAlert(params: {
+  title: string;
+  lines: string[];
+  chatIdOverride?: string;
+  topicIdOverride?: string;
+}): Promise<boolean> {
+  const { token } = getRawTelegramToken();
+  if (!token) return false;
+  const target = getNetworkBotTarget();
+  const allowed = parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain);
+  const chatId = String(params.chatIdOverride || '').trim() || target.chatId || allowed[0] || '';
+  if (!chatId) return false;
+  const rawTopic = String(params.topicIdOverride ?? '').trim() || target.topicId;
+  const topicNum = Number(rawTopic || 0);
+  const threadProps = Number.isInteger(topicNum) && topicNum > 0 ? { message_thread_id: topicNum } : {};
+
+  const body = [`<b>${escapeHtml(params.title)}</b>`, ...params.lines.map((l) => escapeHtml(l))].join('\n');
+  await callTelegramApi(token, 'sendMessage', {
+    chat_id: chatId,
+    ...threadProps,
+    text: body,
+    parse_mode: 'HTML',
+  });
+  logTelegramActivity({
+    chatId,
+    topicThreadId: rawTopic,
+    topicLabel: 'bot_jaringan',
+    actionTaken: 'NETWORK_ALERT',
+    status: 'OK',
+    detail: params.title,
+  });
+  return true;
+}
+
+registerNetworkAlertSender(sendTelegramNetworkAlert);
 
 export async function sendTelegramBackupDocument(params: {
   filename: string;
@@ -862,6 +904,31 @@ async function handleIncomingMessage(token: string, message: any) {
         }).catch(() => {});
         return;
       }
+    } else if (
+      ['bot_jaringan', 'jaringan', 'monitoring', 'noc', 'bot_monitoring'].includes(normTopic) &&
+      getNetworkBotTarget().topicId !== threadId
+    ) {
+      bindNetworkBotTopic(chatId, threadId);
+      logTelegramActivity({
+        chatId,
+        topicThreadId: threadId,
+        topicLabel: 'bot_jaringan',
+        userId: fromId,
+        username,
+        messageText: detectedTopicName,
+        actionTaken: 'AUTO_BIND_TOPIC',
+        status: 'OK',
+        detail: `Otomatis menetapkan Thread ID ${threadId} sebagai bot_jaringan`,
+      });
+      if (message?.forum_topic_created) {
+        await callTelegramApi(token, 'sendMessage', {
+          chat_id: chatId,
+          ...threadProps,
+          text: `✅ Topic <b>${escapeHtml(detectedTopicName)}</b> (ID: <code>${escapeHtml(threadId)}</code>) otomatis terhubung sebagai kanal <b>bot_jaringan</b> (alert ISP/router/PPPoE &amp; perintah /isp, /offline, /rekap).`,
+          parse_mode: 'HTML',
+        }).catch(() => {});
+        return;
+      }
     }
   }
 
@@ -929,11 +996,45 @@ async function handleIncomingMessage(token: string, message: any) {
     return;
   }
 
+  if (lowerCmd === '/set_jaringan') {
+    if (!threadId) {
+      await callTelegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        ...threadProps,
+        text: '⚠️ Jalankan perintah <code>/set_jaringan</code> di dalam topic khusus monitoring jaringan (mis. <b>bot_jaringan</b>) pada grup Telegram Anda.',
+        parse_mode: 'HTML',
+      });
+      return;
+    }
+    bindNetworkBotTopic(chatId, threadId);
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: 'bot_jaringan',
+      userId: fromId,
+      username,
+      messageText: rawText,
+      actionTaken: 'BIND_NETWORK_TOPIC',
+      status: 'OK',
+      detail: `Chat ${chatId} Thread ID ${threadId} ditetapkan sebagai bot_jaringan`,
+    });
+    await callTelegramApi(token, 'sendMessage', {
+      chat_id: chatId,
+      ...threadProps,
+      text: `✅ Topic ini (Thread ID: <code>${escapeHtml(threadId)}</code>) berhasil ditetapkan sebagai <b>bot_jaringan</b>.\nSemua peringatan ISP loss, router down, PPPoE offline &amp; perintah <code>/isp</code>, <code>/offline</code>, <code>/isolir</code>, <code>/cek</code>, <code>/rekap</code> diarahkan ke topic ini.`,
+      parse_mode: 'HTML',
+    });
+    return;
+  }
+
   const incomeTopicId = getSettingRow('telegram_income_topic_id').plain.trim();
   const expenseTopicId = getSettingRow('telegram_expense_topic_id').plain.trim();
+  const networkTopicId = getNetworkBotTarget().topicId;
   const topicStrict = getSettingRow('telegram_topic_strict').plain !== 'false';
   const currentTopicRole =
-    threadId && incomeTopicId && threadId === incomeTopicId
+    threadId && networkTopicId && threadId === networkTopicId
+      ? 'bot_jaringan'
+      : threadId && incomeTopicId && threadId === incomeTopicId
       ? 'bot_pemasukan'
       : threadId && expenseTopicId && threadId === expenseTopicId
       ? 'bot_pengeluaran'
@@ -941,24 +1042,25 @@ async function handleIncomingMessage(token: string, message: any) {
 
   if (lowerCmd === '/start' || lowerCmd === '/help') {
     const helpText = [
-      `<b>Asisten Pembukuan Joyonet Ledger</b>`,
+      `<b>Asisten Pembukuan &amp; Jaringan Joyonet Ledger</b>`,
       '',
-      'Kirim pesan teks atau <b>foto nota/bukti transfer</b>, AI akan menganalisis lalu menampilkan tombol konfirmasi sebelum disimpan ke jurnal.',
+      'Kirim pesan teks atau <b>foto nota/bukti transfer</b> di topic keuangan, atau pantau jaringan di topic <b>bot_jaringan</b>.',
       '',
       '<b>Mode Topic Grup Terpisah:</b>',
-      `• Topic <b>bot_pemasukan</b>${incomeTopicId ? ` (ID <code>${escapeHtml(incomeTopicId)}</code>)` : ' (belum diset — ketik /set_pemasukan di topic)'}: khusus input <i>Pemasukan Umum &amp; Bayar Pelanggan</i>`,
-      `• Topic <b>bot_pengeluaran</b>${expenseTopicId ? ` (ID <code>${escapeHtml(expenseTopicId)}</code>)` : ' (belum diset — ketik /set_pengeluaran di topic)'}: khusus input <i>Pengeluaran &amp; Hutang Vendor</i>`,
+      `• Topic <b>bot_pemasukan</b>${incomeTopicId ? ` (ID <code>${escapeHtml(incomeTopicId)}</code>)` : ' (belum diset — ketik /set_pemasukan)'}: input Pemasukan`,
+      `• Topic <b>bot_pengeluaran</b>${expenseTopicId ? ` (ID <code>${escapeHtml(expenseTopicId)}</code>)` : ' (belum diset — ketik /set_pengeluaran)'}: input Pengeluaran`,
+      `• Topic <b>bot_jaringan</b>${networkTopicId ? ` (ID <code>${escapeHtml(networkTopicId)}</code>)` : ' (belum diset — ketik /set_jaringan)'}: alert &amp; cek jaringan`,
       '',
-      '<b>Contoh Input:</b>',
-      '• Di <b>bot_pemasukan</b>: <i>Pasang baru Budi 250rb kas tunai</i> / <i>Andi bayar tagihan 185rb BCA</i>',
-      '• Di <b>bot_pengeluaran</b>: <i>Bayar listrik 350rb dari BCA</i> / <i>Beli kabel FO 1,2jt belum bayar</i>',
+      '<b>Perintah Jaringan:</b>',
+      '/set_jaringan — Tetapkan topic aktif sebagai bot_jaringan',
+      '/isp — Status 2 ISP, packet loss &amp; CCR2004',
+      '/offline — Daftar PPPoE offline',
+      '/isolir — Daftar akun profil isolir',
+      '/cek &lt;nama&gt; — Cek status pelanggan PPPoE',
+      '/rekap — Ringkasan jaringan saat ini',
       '',
-      '<b>Perintah Cepat:</b>',
-      '/set_pemasukan — Tetapkan topic aktif sebagai bot_pemasukan',
-      '/set_pengeluaran — Tetapkan topic aktif sebagai bot_pengeluaran',
-      '/saldo — Cek saldo Kas &amp; Bank (110x)',
-      '/ringkasan — Ringkasan pemasukan &amp; pengeluaran',
-      '/myid — Tampilkan Chat ID &amp; Topic Thread ID',
+      '<b>Perintah Keuangan:</b>',
+      '/set_pemasukan · /set_pengeluaran · /saldo · /ringkasan · /myid',
     ].join('\n');
     await callTelegramApi(token, 'sendMessage', { chat_id: chatId, ...threadProps, text: helpText, parse_mode: 'HTML' });
     logTelegramActivity({
@@ -1043,7 +1145,38 @@ async function handleIncomingMessage(token: string, message: any) {
     return;
   }
 
+  // Network monitoring commands (work in bot_jaringan topic or private chat)
+  if (['/isp', '/offline', '/rekap', '/isolir', '/cek'].includes(lowerCmd)) {
+    const arg = rawText.replace(/^\/\S+\s*/, '');
+    const reply = formatNetworkBotReply(lowerCmd, arg);
+    if (reply) {
+      const targetChat = currentTopicRole === 'bot_jaringan' ? chatId : chatId;
+      await callTelegramApi(token, 'sendMessage', {
+        chat_id: targetChat,
+        ...threadProps,
+        text: [`<b>${escapeHtml(reply.title)}</b>`, ...reply.lines.map((l) => escapeHtml(l))].join('\n'),
+        parse_mode: 'HTML',
+      });
+      logTelegramActivity({
+        chatId,
+        topicThreadId: threadId,
+        topicLabel: currentTopicRole || 'bot_jaringan',
+        userId: fromId,
+        username,
+        messageText: rawText,
+        actionTaken: `COMMAND_${lowerCmd.slice(1).toUpperCase()}`,
+        status: 'OK',
+      });
+      return;
+    }
+  }
+
   if (!rawText && photos.length === 0) return;
+
+  // Never send chatter inside bot_jaringan topic to the AI accounting parser
+  if (currentTopicRole === 'bot_jaringan') {
+    return;
+  }
 
   // Determine topic mode (bot_pemasukan vs bot_pengeluaran)
   let topicMode: AiTopicMode = 'AUTO';
@@ -1055,8 +1188,8 @@ async function handleIncomingMessage(token: string, message: any) {
   } else if (currentTopicRole === 'bot_pengeluaran') {
     topicMode = 'EXPENSE_ONLY';
     topicLabel = 'bot_pengeluaran';
-  } else if (isGroup && topicStrict && (incomeTopicId || expenseTopicId)) {
-    // Ignore unrelated group chatter outside bot_pemasukan and bot_pengeluaran topics
+  } else if (isGroup && topicStrict && (incomeTopicId || expenseTopicId || networkTopicId)) {
+    // Ignore unrelated group chatter outside designated topics
     return;
   }
 

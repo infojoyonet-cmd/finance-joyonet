@@ -4,7 +4,9 @@ import path from 'path';
 import { getDb } from './server/db.ts';
 import { coreRouter } from './server/routes/coreRoutes.ts';
 import { financeRouter } from './server/routes/financeRoutes.ts';
+import { networkRouter } from './server/routes/networkRoutes.ts';
 import { rescheduleAutomationSchedulers } from './server/services/automationAndSettingsBackup.ts';
+import { startNetworkMonitorScheduler } from './server/services/networkMonitor.ts';
 import { restartTelegramBotPolling } from './server/services/telegramBot.ts';
 import { rescheduleTripayPolling } from './server/services/tripay.ts';
 
@@ -30,6 +32,7 @@ async function startServer() {
   // Mount API routes
   app.use('/api', coreRouter);
   app.use('/api', financeRouter);
+  app.use('/api', networkRouter);
 
   // Healthcheck
   app.get('/api/health', (_req, res) => {
@@ -76,6 +79,7 @@ async function startServer() {
     rescheduleTripayPolling();
     restartTelegramBotPolling();
     rescheduleAutomationSchedulers();
+    startNetworkMonitorScheduler();
   });
 }
 
