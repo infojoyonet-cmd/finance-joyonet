@@ -1131,7 +1131,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
       if (hm === cfg.alerts.dailyDigestTime && lastDigestDateKey !== dateKey) {
         lastDigestDateKey = dateKey;
         await alertSender({
-          title: 'Rekap Jaringan Harian',
+          title: 'Rekap Monitoring Harian',
           lines: [
             ...snap.ispUplinks.map((u) => `${u.name}: ${u.rxMbps.toFixed(1).replace('.', ',')} Mbps (loss ${u.packetLossPct}%)`),
             `RB4011 → CCR: ${snap.rbToCcrDownMbps.toFixed(1).replace('.', ',')} Mbps · Terpakai: ${snap.ccrUsedDownMbps.toFixed(1).replace('.', ',')} Mbps`,
@@ -1586,10 +1586,10 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
   if (!cfg.enabled || !snap) {
     if (['/isp', '/olt', '/offline', '/rekap', '/isolir', '/cek'].includes(command)) {
       return {
-        title: 'Monitoring Jaringan Belum Aktif',
+        title: 'Monitoring Belum Aktif',
         lines: [
           'Koneksi live RB4011/CCR2004/OLT belum diaktifkan.',
-          'Buka menu Jaringan → Sinkron & Tunnel → Koneksi Server untuk mengisi IP/user/password API read-only & SNMP lalu aktifkan monitoring.',
+          'Buka menu Monitoring → Sinkron & Tunnel → Koneksi Server untuk mengisi IP/user/password API read-only & SNMP lalu aktifkan monitoring.',
         ],
       };
     }
@@ -1601,7 +1601,7 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
     if (enabledOlts.length === 0) {
       return {
         title: 'Status 3 OLT',
-        lines: ['Belum ada OLT yang diaktifkan. Atur IP & community SNMP read-only di menu Jaringan → Sinkron & Tunnel → Koneksi Server.'],
+        lines: ['Belum ada OLT yang diaktifkan. Atur IP & community SNMP read-only di menu Monitoring → Sinkron & Tunnel → Koneksi Server.'],
       };
     }
     return {
@@ -1672,7 +1672,7 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
 
   if (command === '/rekap') {
     return {
-      title: 'Rekap Jaringan Real-Time',
+      title: 'Rekap Monitoring Real-Time',
       lines: [
         ...snap.ispUplinks.map((u) => `• ${u.name}: ${u.rxMbps.toFixed(1).replace('.', ',')} Mbps (loss ${u.packetLossPct}%)`),
         `Kirim → CCR: ${snap.rbToCcrDownMbps.toFixed(1).replace('.', ',')} Mbps · Terpakai: ${snap.ccrUsedDownMbps.toFixed(1).replace('.', ',')} Mbps`,

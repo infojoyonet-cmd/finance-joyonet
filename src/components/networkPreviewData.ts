@@ -834,7 +834,7 @@ export const INITIAL_TELEGRAM_MESSAGES: TelegramChatMessage[] = [
     id: 'm1',
     from: 'bot',
     time: '07:00',
-    title: 'Rekap Jaringan Harian',
+    title: 'Rekap Monitoring Harian',
     lines: [
       'ISP 1 ION: 168,4 Mbps (loss 0%) · ISP 2 BB: 194,6 Mbps (loss 0%)',
       'Kirim ke CCR: 363,0 Mbps · Terpakai CCR: 356,2 Mbps',

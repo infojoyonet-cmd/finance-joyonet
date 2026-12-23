@@ -282,6 +282,12 @@ function formatWibClock(iso: string): string {
   }
 }
 
+function parseQuietHoursRange(raw: string): { start: string; end: string } {
+  const m = String(raw || '').match(/(\d{2}:\d{2})\s*[–\-]\s*(\d{2}:\d{2})/);
+  if (m) return { start: m[1], end: m[2] };
+  return { start: '23:00', end: '05:30' };
+}
+
 const TG_STORAGE_KEY = 'joyonet_network_tg_preview_v1';
 const AUTOPOLL_STORAGE_KEY = 'joyonet_net_autopoll_sec';
 type AutoPollOption = 0 | 1 | 2 | 3 | 5;
@@ -500,7 +506,7 @@ function TrafficAreaChart({
                     x={padLeft + plotW + 6}
                     y={y + 3.5}
                     fontSize={10}
-                    className="fill-slate-400 dark:fill-slate-500 font-mono"
+                    className="fill-slate-600 dark:fill-slate-300 font-mono"
                   >
                     {Math.round(tv)}M
                   </text>
@@ -560,7 +566,7 @@ function TrafficAreaChart({
                 stroke="currentColor"
                 strokeWidth={1}
                 strokeDasharray="3 3"
-                className="text-slate-400 dark:text-slate-600"
+                className="text-slate-600 dark:text-slate-300"
               />
               {visibleSeries.map((s) => {
                 const val = s.values[hoverIdx];
@@ -589,9 +595,9 @@ function TrafficAreaChart({
               left: hoverLeftPct > 62 ? undefined : `${Math.min(72, hoverLeftPct + 2)}%`,
               right: hoverLeftPct > 62 ? `${Math.max(2, 100 - hoverLeftPct + 2)}%` : undefined,
             }}
-            className="pointer-events-none absolute top-1 z-20 min-w-[138px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur px-2.5 py-1.5 shadow-sm text-[11px]"
+            className="pointer-events-none absolute top-1 z-20 min-w-[138px] rounded-lg border border-slate-300 dark:border-slate-600 bg-white/95 dark:bg-slate-900/95 backdrop-blur px-2.5 py-1.5 shadow-sm text-[11px]"
           >
-            <div className="font-mono text-[10px] text-slate-400 mb-1">{activeLabel}</div>
+            <div className="font-mono text-[10px] text-slate-600 dark:text-slate-300 mb-1">{activeLabel}</div>
             <div className="space-y-0.5">
               {visibleSeries.map((s) => {
                 const v = s.values[hoverIdx];
@@ -615,7 +621,7 @@ function TrafficAreaChart({
 
       {/* X-axis Labels */}
       <div
-        className={`flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 ${
+        className={`flex items-center justify-between text-[10px] font-mono tabular-nums text-slate-600 dark:text-slate-300 ${
           showGrid ? 'pr-10' : ''
         }`}
       >
@@ -701,7 +707,7 @@ function SignalSparkline({ values, threshold }: { values: number[]; threshold: n
                 }`}
               />
             </div>
-            <span className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+            <span className="text-[10px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
               {idx === values.length - 1 ? 'Kini' : `-${values.length - 1 - idx}j`}
             </span>
           </div>
@@ -933,6 +939,13 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
         setLiveCfgForm(data.config);
         setTgNetChatId(data.telegramNetworkChatId || '');
         setTgNetTopicId(data.telegramNetworkTopicId || '');
+        if (data.config?.alerts) {
+          setTgConfig((prev) => ({
+            ...prev,
+            quietHoursEnabled: data.config.alerts.quietHoursEnabled,
+            quietHoursRange: `${data.config.alerts.quietHoursStart}–${data.config.alerts.quietHoursEnd}`,
+          }));
+        }
       }
       if (data.mode === 'live' && data.snapshot?.updatedAt) {
         setLastRefreshed(formatWibClock(data.snapshot.updatedAt));
@@ -1138,7 +1151,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
       setCcr2004Password('');
       setOltCommunities({});
       await loadNetworkStatus(true);
-      setCfgNotice({ kind: 'ok', text: 'Konfigurasi router, 3 OLT & topic bot_jaringan berhasil disimpan terenkripsi.' });
+      setCfgNotice({ kind: 'ok', text: 'Konfigurasi router, 3 OLT & topic bot_monitoring berhasil disimpan terenkripsi.' });
     } catch (err: any) {
       setCfgNotice({ kind: 'err', text: err?.message || 'Gagal menyimpan konfigurasi server.' });
     } finally {
@@ -1178,7 +1191,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
           topicId: tgNetTopicId.trim() || undefined,
         }),
       });
-      setCfgNotice({ kind: 'ok', text: 'Pesan tes berhasil dikirim ke topic Telegram bot_jaringan!' });
+      setCfgNotice({ kind: 'ok', text: 'Pesan tes berhasil dikirim ke topic Telegram bot_monitoring!' });
     } catch (err: any) {
       setCfgNotice({ kind: 'err', text: err?.message || 'Gagal mengirim tes ke Telegram.' });
     } finally {
@@ -1677,7 +1690,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
         (c) => `• ${c.customerName} (${c.area}) — ${c.durationLabel} · ${formatCauseLabel(c.disconnectCause) || 'Putus'}`,
       );
     } else if (lower.startsWith('/rekap')) {
-      botTitle = 'Rekap Jaringan Saat Ini (Simulasi)';
+      botTitle = 'Rekap Monitoring Saat Ini (Simulasi)';
       botLines = [
         `ISP 1 ION: ${ispUplinks[0].status === 'normal' ? formatMbps(ispUplinks[0].rxMbps) : 'DOWN'} (loss ${ispUplinks[0].packetLossPct}%)`,
         `ISP 2 BB: ${ispUplinks[1].status === 'normal' ? formatMbps(ispUplinks[1].rxMbps) : 'DOWN'} (loss ${ispUplinks[1].packetLossPct}%)`,
@@ -1712,7 +1725,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
         '/isolir — daftar akun isolir & status bayar',
         '/offline — daftar offline + penyebab (LOS / mati lampu)',
         '/cek <nama> — cek detail pelanggan',
-        '/rekap — ringkasan jaringan saat ini',
+        '/rekap — ringkasan monitoring saat ini',
       ];
     }
 
@@ -1730,7 +1743,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
   const renderStatusLabel = (status: PppoeStatus, cause?: DisconnectCause) => {
     if (status === 'online') {
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
           <Wifi className="w-3.5 h-3.5 shrink-0" />
           Online
         </span>
@@ -1738,7 +1751,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
     }
     if (status === 'isolir') {
       return (
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-700 dark:text-amber-400 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-300 whitespace-nowrap">
           <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
           Isolir
         </span>
@@ -1746,12 +1759,12 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
     }
     return (
       <div className="space-y-0.5">
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-700 dark:text-rose-400 whitespace-nowrap">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-800 dark:text-rose-300 whitespace-nowrap">
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
           Offline
         </span>
         {cause && (
-          <div className="text-[10px] text-slate-500 dark:text-slate-400 whitespace-nowrap">
+          <div className="text-[10px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
             {formatCauseLabel(cause)}
           </div>
         )}
@@ -1775,20 +1788,20 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
         <div className="min-w-0">
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-xl sm:text-2xl font-semibold text-slate-900 dark:text-slate-100 tracking-tight">
-              Jaringan &amp; Monitoring
+              Monitoring
             </h1>
             {isLiveMode ? (
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                 LIVE
               </span>
             ) : (
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap">
+              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap">
                 Pratinjau UI
               </span>
             )}
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-600 dark:text-slate-300">
             {isLiveMode ? (
               <span>RB4011 &amp; CCR2004 via WireGuard</span>
             ) : (
@@ -1863,7 +1876,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               <Icon className="w-3.5 h-3.5 shrink-0" />
               <span>{tab.label}</span>
               {tab.key === 'sync' && syncStats.totalIssues > 0 && (
-                <span className="text-[10px] font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                <span className="text-[10px] font-mono tabular-nums text-amber-800 dark:text-amber-300">
                   ({syncStats.totalIssues})
                 </span>
               )}
@@ -1890,7 +1903,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Bandwidth 2 ISP &amp; Transit CCR2004
                 </h2>
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                <span className="text-xs text-slate-600 dark:text-slate-300 font-mono tabular-nums">
                   {activeSeries.peakNote}
                 </span>
               </div>
@@ -1962,10 +1975,10 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       <span
                         className={`text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1 ${
                           isDown
-                            ? 'text-rose-700 dark:text-rose-400'
+                            ? 'text-rose-800 dark:text-rose-300'
                             : carryingFailover
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : 'text-emerald-700 dark:text-emerald-400'
+                            ? 'text-amber-800 dark:text-amber-300'
+                            : 'text-emerald-800 dark:text-emerald-300'
                         }`}
                       >
                         {isDown ? (
@@ -1986,15 +1999,15 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       <div className="flex items-baseline justify-between gap-2">
                         <div
                           className={`text-2xl font-semibold font-mono tabular-nums ${
-                            isDown ? 'text-rose-700 dark:text-rose-400' : 'text-slate-900 dark:text-slate-100'
+                            isDown ? 'text-rose-800 dark:text-rose-300' : 'text-slate-900 dark:text-slate-100'
                           }`}
                         >
                           {isp.rxMbps.toFixed(1).replace('.', ',')}
-                          <span className="text-xs font-normal text-slate-500 dark:text-slate-400"> Mbps</span>
+                          <span className="text-xs font-normal text-slate-600 dark:text-slate-300"> Mbps</span>
                         </div>
                         <div className="flex items-center gap-2.5 text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
                           <span className="inline-flex items-center gap-0.5">
-                            <ArrowDown className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                            <ArrowDown className="w-3 h-3 text-emerald-800 dark:text-emerald-300" />
                             {isp.rxMbps.toFixed(1).replace('.', ',')}
                           </span>
                           <span className="inline-flex items-center gap-0.5">
@@ -2021,11 +2034,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                             }`}
                           />
                         </div>
-                        <div className="flex items-center justify-between text-[11px] text-slate-600 dark:text-slate-400 font-mono tabular-nums">
+                        <div className="flex items-center justify-between text-[11px] text-slate-700 dark:text-slate-300 font-mono tabular-nums">
                           <span>
                             {utilPct}% dari {isp.capacityMbps}M · {isDown ? 'Timeout' : `${isp.latencyMs} ms`}
                           </span>
-                          <span className={isDown ? 'text-rose-700 dark:text-rose-400 font-medium' : ''}>
+                          <span className={isDown ? 'text-rose-800 dark:text-rose-300 font-medium' : ''}>
                             Loss {isp.packetLossPct}%
                           </span>
                         </div>
@@ -2033,11 +2046,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     </div>
 
                     <div className="px-3.5 sm:px-4 py-2.5 border-t border-slate-200/70 dark:border-slate-800/80 bg-slate-100/50 dark:bg-slate-900/40 flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate font-mono">
+                      <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate font-mono">
                         Cek: {isp.checkHosts}
                       </span>
                       {isLiveMode ? (
-                        <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 whitespace-nowrap shrink-0">
+                        <span className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300 whitespace-nowrap shrink-0">
                           Sensor Live
                         </span>
                       ) : (
@@ -2092,22 +2105,22 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     <div className="p-3.5 sm:p-4 space-y-3 flex-1">
                       <div className="grid grid-cols-2 gap-3">
                         <div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">Dikirim ke CCR</div>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300">Dikirim ke CCR</div>
                           <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                             {displayCcrBw.rbToCcrDownMbps.toFixed(1).replace('.', ',')}
-                            <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400"> Mbps</span>
+                            <span className="text-[11px] font-normal text-slate-600 dark:text-slate-300"> Mbps</span>
                           </div>
-                          <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          <div className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
                             Up {displayCcrBw.rbToCcrUpMbps.toFixed(1).replace('.', ',')} · dr 1.000M
                           </div>
                         </div>
                         <div>
-                          <div className="text-[11px] text-slate-500 dark:text-slate-400">Terpakai di CCR</div>
-                          <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-sky-700 dark:text-sky-400">
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300">Terpakai di CCR</div>
+                          <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-sky-800 dark:text-sky-300">
                             {displayCcrBw.ccrUsedDownMbps.toFixed(1).replace('.', ',')}
-                            <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400"> Mbps</span>
+                            <span className="text-[11px] font-normal text-slate-600 dark:text-slate-300"> Mbps</span>
                           </div>
-                          <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          <div className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300">
                             Selisih {overheadDown.toFixed(1).replace('.', ',')}M ({overheadPct}%)
                           </div>
                         </div>
@@ -2198,7 +2211,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                         Grafik Tren Gabungan (Mbps)
                       </h3>
-                      <p className="text-[11px] text-slate-600 dark:text-slate-400 font-mono tabular-nums">
+                      <p className="text-[11px] text-slate-700 dark:text-slate-300 font-mono tabular-nums">
                         Rata-rata {avgSent.toFixed(1).replace('.', ',')} Mbps · Puncak {peakSent.toFixed(1).replace('.', ',')} Mbps · Arahkan kursor / sentuh grafik untuk detail
                       </p>
                     </div>
@@ -2225,7 +2238,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border whitespace-nowrap transition-colors ${
                               on
                                 ? 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-medium'
-                                : 'border-slate-300/60 dark:border-slate-700 text-slate-400 opacity-60'
+                                : 'border-slate-300/60 dark:border-slate-700 text-slate-600 dark:text-slate-300 opacity-60'
                             }`}
                           >
                             <span
@@ -2241,7 +2254,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
 
                   <div className="p-3.5 sm:p-4 bg-slate-50/70 dark:bg-slate-950/35">
                     {combinedSeries.length === 0 ? (
-                      <div className="py-12 text-center text-xs text-slate-400">
+                      <div className="py-12 text-center text-xs text-slate-600 dark:text-slate-300">
                         Pilih minimal satu jalur pada legenda di atas untuk menampilkan grafik.
                       </div>
                     ) : (
@@ -2269,15 +2282,15 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               }}
               className="p-3 sm:p-4 text-left hover:bg-slate-200/60 dark:hover:bg-slate-800/60 transition-colors border-r border-b lg:border-b-0 border-slate-300/60 dark:border-slate-800"
             >
-              <div className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 flex items-center justify-between gap-1">
+              <div className="text-[11px] sm:text-xs text-slate-700 dark:text-slate-300 flex items-center justify-between gap-1">
                 <span className="truncate">{isLiveMode ? 'PPPoE Online' : 'PPPoE Online (Sampel)'}</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
               </div>
               <div className="mt-1 text-lg sm:text-xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                 {counts.online}
-                <span className="text-xs font-normal text-slate-500"> / {counts.total}</span>
+                <span className="text-xs font-normal text-slate-600 dark:text-slate-300"> / {counts.total}</span>
               </div>
-              <div className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-400 tabular-nums">
+              <div className="mt-0.5 text-[11px] text-emerald-800 dark:text-emerald-300 tabular-nums">
                 {counts.total > 0 ? Math.round((counts.online / counts.total) * 100) : 0}% aktif · {counts.isolir} isolir
               </div>
             </button>
@@ -2290,14 +2303,14 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               }}
               className="p-3 sm:p-4 text-left hover:bg-rose-50/70 dark:hover:bg-rose-950/30 transition-colors border-b lg:border-b-0 lg:border-r border-slate-300/60 dark:border-slate-800"
             >
-              <div className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 flex items-center justify-between gap-1">
+              <div className="text-[11px] sm:text-xs text-slate-700 dark:text-slate-300 flex items-center justify-between gap-1">
                 <span className="truncate">Pelanggan Offline</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
               </div>
-              <div className="mt-1 text-lg sm:text-xl font-semibold font-mono tabular-nums text-rose-700 dark:text-rose-400">
+              <div className="mt-1 text-lg sm:text-xl font-semibold font-mono tabular-nums text-rose-800 dark:text-rose-300">
                 {counts.offline}
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+              <div className="mt-0.5 text-[11px] text-slate-700 dark:text-slate-300 tabular-nums">
                 {isLiveMode ? `Ambang alert ${serverStatus?.config.alerts.offlineDelayMinutes ?? 3} mnt` : `${counts.losCount} LOS · ${counts.powerOffCount} mati lampu`}
               </div>
             </button>
@@ -2307,14 +2320,14 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               onClick={() => setActiveTab('olt')}
               className="p-3 sm:p-4 text-left hover:bg-slate-200/60 dark:hover:bg-slate-800/60 transition-colors border-r border-slate-300/60 dark:border-slate-800"
             >
-              <div className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 flex items-center justify-between gap-1">
+              <div className="text-[11px] sm:text-xs text-slate-700 dark:text-slate-300 flex items-center justify-between gap-1">
                 <span className="truncate">{isLiveMode ? 'Router Inti Online' : 'Redaman Perlu Cek'}</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
               </div>
-              <div className={`mt-1 text-lg sm:text-xl font-semibold font-mono tabular-nums ${isLiveMode ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>
+              <div className={`mt-1 text-lg sm:text-xl font-semibold font-mono tabular-nums ${isLiveMode ? 'text-emerald-800 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-300'}`}>
                 {isLiveMode ? `${counts.devicesReady}/${counts.devicesTotal}` : counts.weak}
               </div>
-              <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
+              <div className="mt-0.5 text-[11px] text-slate-700 dark:text-slate-300 tabular-nums">
                 {isLiveMode ? 'RB4011 & CCR2004' : `≤ ${tgConfig.weakSignalDbm} dBm · ${counts.devicesReady}/${counts.devicesTotal} alat`}
               </div>
             </button>
@@ -2324,9 +2337,9 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               onClick={() => setActiveTab('sync')}
               className="p-3 sm:p-4 text-left hover:bg-slate-200/60 dark:hover:bg-slate-800/60 transition-colors"
             >
-              <div className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 flex items-center justify-between gap-1">
+              <div className="text-[11px] sm:text-xs text-slate-700 dark:text-slate-300 flex items-center justify-between gap-1">
                 <span className="truncate">{isLiveMode ? 'Status WireGuard' : 'Selisih Finance'}</span>
-                <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <ArrowUpRight className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 shrink-0" />
               </div>
               <div className="mt-1 text-lg sm:text-xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                 {isLiveMode
@@ -2337,7 +2350,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     : 'Cek'
                   : syncStats.totalIssues}
               </div>
-              <div className="mt-0.5 text-[11px] text-amber-700 dark:text-amber-400 tabular-nums truncate">
+              <div className="mt-0.5 text-[11px] text-amber-800 dark:text-amber-300 tabular-nums truncate">
                 {isLiveMode
                   ? liveSnap?.wgTunnel.available
                     ? formatHandshake(Math.max(0, liveSnap.wgTunnel.handshakeSecondsAgo))
@@ -2362,7 +2375,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   Cek wg-vps
                 </button>
               </div>
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 flex-1">
+              <div className="divide-y divide-slate-200 dark:divide-slate-700 flex-1">
                 {INITIAL_DEVICES.map((dev) => {
                   const liveRouter =
                     liveSnap && dev.id === 'rb4011'
@@ -2410,26 +2423,26 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                         <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                           {dev.name}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 truncate">
                           {dev.role} · <span className="font-mono">{addrText}</span>
                         </div>
                       </div>
                       <div className="flex items-center gap-2.5 shrink-0">
-                        <span className="text-[11px] font-mono tabular-nums text-slate-400 whitespace-nowrap">
+                        <span className="text-[11px] font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
                           {metricText}
                         </span>
                         <span
                           className={`text-xs font-medium whitespace-nowrap ${
                             isOk
-                              ? 'text-emerald-700 dark:text-emerald-400'
+                              ? 'text-emerald-800 dark:text-emerald-300'
                               : hasLive
-                              ? 'text-rose-700 dark:text-rose-400'
-                              : 'text-amber-700 dark:text-amber-400'
+                              ? 'text-rose-800 dark:text-rose-300'
+                              : 'text-amber-800 dark:text-amber-300'
                           }`}
                         >
                           {statusText}
                         </span>
-                        <ArrowUpRight className="w-3.5 h-3.5 text-slate-400" />
+                        <ArrowUpRight className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
                       </div>
                     </button>
                   );
@@ -2456,14 +2469,14 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   Atur Bot
                 </button>
               </div>
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 flex-1">
+              <div className="divide-y divide-slate-200 dark:divide-slate-700 flex-1">
                 {!isLiveMode &&
                   ispUplinks
                     .filter((u) => u.status !== 'normal')
                     .map((downIsp) => (
                       <div key={downIsp.id} className="px-4 py-3 flex items-start justify-between gap-3">
                         <div className="space-y-0.5 min-w-0">
-                          <div className="text-xs font-semibold text-rose-700 dark:text-rose-400">
+                          <div className="text-xs font-semibold text-rose-800 dark:text-rose-300">
                             {downIsp.name} Packet Loss 100%
                           </div>
                           <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -2483,7 +2496,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     ))}
 
                 {visibleAlerts.length === 0 && (isLiveMode || ispUplinks.every((u) => u.status === 'normal')) ? (
-                  <div className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
+                  <div className="px-4 py-8 text-center text-xs text-slate-600 dark:text-slate-300 space-y-2">
                     <div>
                       {isLiveMode
                         ? 'Tidak ada peringatan aktif — jaringan terpantau normal.'
@@ -2507,15 +2520,15 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           <span
                             className={`font-semibold truncate ${
                               alt.severity === 'critical'
-                                ? 'text-rose-700 dark:text-rose-400'
+                                ? 'text-rose-800 dark:text-rose-300'
                                 : alt.severity === 'warning'
-                                ? 'text-amber-700 dark:text-amber-400'
+                                ? 'text-amber-800 dark:text-amber-300'
                                 : 'text-slate-800 dark:text-slate-200'
                             }`}
                           >
                             {alt.title}
                           </span>
-                          <span className="font-mono tabular-nums text-[11px] text-slate-400 shrink-0">{alt.time}</span>
+                          <span className="font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300 shrink-0">{alt.time}</span>
                         </div>
                         <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">{alt.detail}</p>
                       </div>
@@ -2538,7 +2551,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                         <button
                           type="button"
                           onClick={() => void handleResolveAlert(alt.id)}
-                          className="px-2 py-1 text-[11px] font-medium text-slate-400 hover:text-emerald-700 dark:hover:text-emerald-400 rounded whitespace-nowrap"
+                          className="px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400 rounded whitespace-nowrap"
                         >
                           Selesai
                         </button>
@@ -2570,7 +2583,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
 
               <div className="divide-y divide-slate-200/80 dark:divide-slate-800 flex-1 text-xs">
                 {syncStats.totalIssues === 0 && (
-                  <div className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                  <div className="px-4 py-10 text-center text-slate-600 dark:text-slate-300">
                     Semua status tagihan Finance dan sesi PPPoE sudah selaras.
                   </div>
                 )}
@@ -2578,13 +2591,13 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 {syncStats.paidButIsolir.map((c) => (
                   <div key={c.id} className="p-4 flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-0.5 min-w-0">
-                      <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                      <div className="font-semibold text-emerald-800 dark:text-emerald-300">
                         Lunas tapi masih Isolir
                       </div>
                       <div className="text-slate-900 dark:text-slate-100 font-medium">
-                        {c.customerName} <span className="font-mono text-slate-500">({c.pppoeUser})</span>
+                        {c.customerName} <span className="font-mono text-slate-600 dark:text-slate-300">({c.pppoeUser})</span>
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">{c.dueDateLabel}</div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300">{c.dueDateLabel}</div>
                     </div>
                     <button
                       type="button"
@@ -2599,13 +2612,13 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 {syncStats.overdueButActive.map((c) => (
                   <div key={c.id} className="p-4 flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-0.5 min-w-0">
-                      <div className="font-semibold text-amber-700 dark:text-amber-400">
+                      <div className="font-semibold text-amber-800 dark:text-amber-300">
                         Belum lunas tapi masih Aktif
                       </div>
                       <div className="text-slate-900 dark:text-slate-100 font-medium">
-                        {c.customerName} <span className="font-mono text-slate-500">({c.pppoeUser})</span>
+                        {c.customerName} <span className="font-mono text-slate-600 dark:text-slate-300">({c.pppoeUser})</span>
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300">
                         {c.dueDateLabel} · sedang memakai {formatMbps(c.downMbps)}
                       </div>
                     </div>
@@ -2630,7 +2643,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       <div className="font-mono text-slate-900 dark:text-slate-100">
                         {u.pppoeUser} · {u.ipAddress}
                       </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300">
                         {u.oltName} {u.ponPort} · {formatMbps(u.downMbps)} · {u.durationLabel}
                       </div>
                     </div>
@@ -2657,7 +2670,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 <button
                   type="button"
                   onClick={() => setActiveTab('pppoe')}
-                  className="text-xs font-medium text-sky-700 dark:text-sky-400 hover:underline whitespace-nowrap shrink-0"
+                  className="text-xs font-medium text-sky-800 dark:text-sky-300 hover:underline whitespace-nowrap shrink-0"
                 >
                   Lihat Semua PPPoE
                 </button>
@@ -2665,7 +2678,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               <div className="overflow-x-auto flex-1">
                 <table className="w-full text-xs text-left">
                   <thead>
-                    <tr className="text-slate-600 dark:text-slate-400">
+                    <tr className="text-slate-700 dark:text-slate-300">
                       <th className="px-4 py-2 font-semibold whitespace-nowrap">Pelanggan</th>
                       <th className="px-4 py-2 font-semibold text-right whitespace-nowrap">Down / Up</th>
                       <th className="px-4 py-2 font-semibold whitespace-nowrap">Porsi</th>
@@ -2679,7 +2692,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                         <tr key={c.id}>
                           <td className="px-4 py-2.5">
                             <div className="font-medium text-slate-900 dark:text-slate-100">{c.customerName}</div>
-                            <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                            <div className="text-[10px] font-mono text-slate-600 dark:text-slate-300">
                               {c.packageName} · {c.area}
                             </div>
                           </td>
@@ -2687,7 +2700,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                             <div className="font-semibold text-slate-900 dark:text-slate-100">
                               {c.downMbps.toFixed(1).replace('.', ',')} Mbps
                             </div>
-                            <div className="text-[10px] text-slate-500">
+                            <div className="text-[10px] text-slate-600 dark:text-slate-300">
                               Up {c.upMbps.toFixed(1).replace('.', ',')} Mbps
                             </div>
                           </td>
@@ -2730,11 +2743,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 statusFilter === 'online' ? 'bg-emerald-100/60 dark:bg-emerald-950/35' : 'hover:bg-slate-200/50 dark:hover:bg-slate-800/50'
               }`}
             >
-              <div className="text-slate-600 dark:text-slate-400">Online</div>
-              <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+              <div className="text-slate-700 dark:text-slate-300">Online</div>
+              <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-emerald-800 dark:text-emerald-300">
                 {counts.online}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">dari {counts.total} akun</div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">dari {counts.total} akun</div>
             </button>
             <button
               type="button"
@@ -2743,11 +2756,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 statusFilter === 'offline' ? 'bg-rose-100/60 dark:bg-rose-950/35' : 'hover:bg-slate-200/50 dark:hover:bg-slate-800/50'
               }`}
             >
-              <div className="text-slate-600 dark:text-slate-400">Offline</div>
-              <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-rose-700 dark:text-rose-400">
+              <div className="text-slate-700 dark:text-slate-300">Offline</div>
+              <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-rose-800 dark:text-rose-300">
                 {counts.offline}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              <div className="text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
                 {isLiveMode ? 'Menunggu sesi aktif' : `${counts.losCount} LOS · ${counts.powerOffCount} mati lampu`}
               </div>
             </button>
@@ -2758,11 +2771,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 statusFilter === 'isolir' ? 'bg-amber-100/60 dark:bg-amber-950/35' : 'hover:bg-slate-200/50 dark:hover:bg-slate-800/50'
               }`}
             >
-              <div className="text-slate-600 dark:text-slate-400">Profil Isolir</div>
-              <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-amber-700 dark:text-amber-400">
+              <div className="text-slate-700 dark:text-slate-300">Profil Isolir</div>
+              <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-amber-800 dark:text-amber-300">
                 {counts.isolir}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">Terbaca dari CCR2004</div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-300">Terbaca dari CCR2004</div>
             </button>
             <button
               type="button"
@@ -2771,11 +2784,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 statusFilter === 'weak' ? 'bg-amber-100/60 dark:bg-amber-950/35' : 'hover:bg-slate-200/50 dark:hover:bg-slate-800/50'
               }`}
             >
-              <div className="text-slate-600 dark:text-slate-400">Redaman Lemah</div>
+              <div className="text-slate-700 dark:text-slate-300">Redaman Lemah</div>
               <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                 {counts.weak}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">≤ {tgConfig.weakSignalDbm} dBm</div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-300">≤ {tgConfig.weakSignalDbm} dBm</div>
             </button>
           </div>
 
@@ -2783,13 +2796,13 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
           <div className="bg-slate-50/95 dark:bg-slate-900 border border-slate-300/80 dark:border-slate-700/80 rounded-xl overflow-hidden">
             <div className="p-4 bg-slate-200/55 dark:bg-slate-800/75 border-b border-slate-300/70 dark:border-slate-700/80 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
               <div className="relative flex-1 max-w-md">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Cari nama, username PPPoE, IP, area, OLT..."
-                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-400/40"
+                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-slate-400/40"
                 />
               </div>
 
@@ -2822,7 +2835,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   <select
                     value={oltFilter}
                     onChange={(e) => setOltFilter(e.target.value)}
-                    className="px-2.5 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200"
+                    className="px-2.5 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200"
                   >
                     <option value="ALL">Semua OLT</option>
                     {INITIAL_OLTS.map((o) => (
@@ -2836,9 +2849,9 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
             </div>
 
             {/* Mobile Card List View (zero horizontal scroll on iPhone/small screens) */}
-            <div className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+            <div className="md:hidden divide-y divide-slate-200 dark:divide-slate-700">
               {paginatedClients.length === 0 ? (
-                <div className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                <div className="px-4 py-8 text-center text-xs text-slate-600 dark:text-slate-300">
                   Tidak ada data yang cocok dengan filter saat ini.
                 </div>
               ) : (
@@ -2851,22 +2864,22 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           <div className="font-semibold text-slate-900 dark:text-slate-100 truncate">
                             {c.customerName}
                           </div>
-                          <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                          <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate">
                             {c.pppoeUser} · {c.packageName}
                           </div>
                         </div>
                         <div className="shrink-0">{renderStatusLabel(c.status, c.disconnectCause)}</div>
                       </div>
 
-                      <div className="grid grid-cols-3 gap-2 py-2 border-y border-slate-100 dark:border-slate-800/80 text-[11px]">
+                      <div className="grid grid-cols-3 gap-2 py-2 border-y border-slate-300 dark:border-slate-600/80 text-[11px]">
                         <div>
-                          <div className="text-slate-400">OLT / IP</div>
+                          <div className="text-slate-600 dark:text-slate-300">OLT / IP</div>
                           <div className="font-mono text-slate-700 dark:text-slate-200 truncate">
                             {isLiveMode ? c.ipAddress : `${c.oltName.replace('OLT ', '')} ${c.ponPort}`}
                           </div>
                         </div>
                         <div>
-                          <div className="text-slate-400">{isLiveMode ? 'Durasi' : 'Trafik ↓/↑'}</div>
+                          <div className="text-slate-600 dark:text-slate-300">{isLiveMode ? 'Durasi' : 'Trafik ↓/↑'}</div>
                           <div className="font-mono tabular-nums text-slate-700 dark:text-slate-200 truncate">
                             {isLiveMode
                               ? c.durationLabel
@@ -2876,14 +2889,14 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           </div>
                         </div>
                         <div className="text-right">
-                          <div className="text-slate-400">Redaman</div>
+                          <div className="text-slate-600 dark:text-slate-300">Redaman</div>
                           <div
                             className={`font-mono tabular-nums font-medium ${
                               c.rxDbm === null
-                                ? 'text-slate-400'
+                                ? 'text-slate-600 dark:text-slate-300'
                                 : isWeak
-                                ? 'text-amber-700 dark:text-amber-400'
-                                : 'text-emerald-700 dark:text-emerald-400'
+                                ? 'text-amber-800 dark:text-amber-300'
+                                : 'text-emerald-800 dark:text-emerald-300'
                             }`}
                           >
                             {formatDbm(c.rxDbm)}
@@ -2896,7 +2909,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           type="button"
                           onClick={() => openModemPreview(c)}
                           disabled={c.status === 'offline'}
-                          className="py-1.5 px-2.5 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 disabled:opacity-40 whitespace-nowrap"
+                          className="py-1.5 px-2.5 text-[11px] font-medium rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 disabled:opacity-40 whitespace-nowrap"
                         >
                           Buka Modem
                         </button>
@@ -2918,7 +2931,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
             <div className="hidden md:block overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
-                  <tr className="text-slate-500 dark:text-slate-400">
+                  <tr className="text-slate-600 dark:text-slate-300">
                     <th className="px-4 py-2.5 font-semibold whitespace-nowrap">
                       <button
                         type="button"
@@ -2967,7 +2980,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 <tbody>
                   {paginatedClients.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                      <td colSpan={7} className="px-4 py-8 text-center text-slate-600 dark:text-slate-300">
                         Tidak ada data yang cocok dengan filter saat ini.
                       </td>
                     </tr>
@@ -2984,40 +2997,40 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                               <span>{c.customerName}</span>
                               {isSyncIssue && (
                                 <span
-                                  className="text-[10px] font-medium text-amber-700 dark:text-amber-400"
+                                  className="text-[10px] font-medium text-amber-800 dark:text-amber-300"
                                   title="Ada selisih status antara Finance dan PPPoE"
                                 >
                                   · Cek Finance
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                            <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
                               {c.pppoeUser} · {c.packageName}
                             </div>
                           </td>
                           <td className="px-4 py-2.5 whitespace-nowrap text-slate-700 dark:text-slate-300">
                             <div>{c.oltName.replace('OLT ', '')}</div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300">
                               {c.ponPort} · {c.area}
                             </div>
                           </td>
                           <td className="px-4 py-2.5 font-mono tabular-nums text-right whitespace-nowrap text-slate-700 dark:text-slate-300">
                             {c.status === 'offline' ? (
-                              <span className="text-slate-400">—</span>
+                              <span className="text-slate-600 dark:text-slate-300">—</span>
                             ) : (
                               <>
                                 <div>{c.downMbps.toFixed(1).replace('.', ',')} ↓</div>
-                                <div className="text-[10px] text-slate-400">{c.upMbps.toFixed(1).replace('.', ',')} ↑</div>
+                                <div className="text-[10px] text-slate-600 dark:text-slate-300">{c.upMbps.toFixed(1).replace('.', ',')} ↑</div>
                               </>
                             )}
                           </td>
                           <td
                             className={`px-4 py-2.5 font-mono tabular-nums text-right whitespace-nowrap font-medium ${
                               c.rxDbm === null
-                                ? 'text-slate-400 dark:text-slate-500'
+                                ? 'text-slate-600 dark:text-slate-300'
                                 : isWeak
-                                ? 'text-amber-700 dark:text-amber-400'
-                                : 'text-emerald-700 dark:text-emerald-400'
+                                ? 'text-amber-800 dark:text-amber-300'
+                                : 'text-emerald-800 dark:text-emerald-300'
                             }`}
                           >
                             {formatDbm(c.rxDbm)}
@@ -3035,7 +3048,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                                 onClick={() => openModemPreview(c)}
                                 disabled={c.status === 'offline'}
                                 title={c.status === 'offline' ? 'Modem offline — tidak bisa diremote' : 'Buka pratinjau modem'}
-                                className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                                className="px-2.5 py-1 text-[11px] font-medium rounded-md border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                               >
                                 Buka Modem
                               </button>
@@ -3057,7 +3070,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
             </div>
 
             {/* Pagination Footer */}
-            <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <div className="px-4 py-2.5 border-t border-slate-300 dark:border-slate-600 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300">
               <div className="tabular-nums">
                 Menampilkan {filteredClients.length === 0 ? 0 : (page - 1) * pageSize + 1}–
                 {Math.min(page * pageSize, filteredClients.length)} dari {filteredClients.length}{' '}
@@ -3068,7 +3081,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   aria-label="Baris per halaman"
                   value={pageSize}
                   onChange={(e) => setPageSize(Number(e.target.value) as 6 | 12)}
-                  className="px-2 py-1 text-xs border border-slate-200 dark:border-slate-700 rounded bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200"
+                  className="px-2 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-200"
                 >
                   <option value={6}>6 / hal</option>
                   <option value={12}>12 / hal</option>
@@ -3078,7 +3091,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     type="button"
                     disabled={page <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="p-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    className="p-1 rounded border border-slate-300 dark:border-slate-600 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
                     aria-label="Halaman sebelumnya"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
@@ -3090,7 +3103,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     type="button"
                     disabled={page >= totalPages}
                     onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    className="p-1 rounded border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                    className="p-1 rounded border border-slate-300 dark:border-slate-600 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
                     aria-label="Halaman berikutnya"
                   >
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -3107,7 +3120,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
         <div className="space-y-5">
           <div className="bg-emerald-50/55 dark:bg-emerald-950/20 border border-emerald-200/90 dark:border-emerald-800/70 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
-              <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              <ShieldCheck className="w-5 h-5 text-emerald-800 dark:text-emerald-300 shrink-0 mt-0.5" />
               <div>
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Akses Modem &amp; Web OLT Privat (via WireGuard)
@@ -3124,7 +3137,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   key={olt.id}
                   type="button"
                   onClick={() => openOltWebPreview(olt.name, olt.subnet)}
-                  className="px-2.5 py-1.5 text-[11px] font-medium border border-slate-200 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
+                  className="px-2.5 py-1.5 text-[11px] font-medium border border-slate-300 dark:border-slate-600 rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
                 >
                   <ExternalLink className="w-3 h-3" />
                   Web {olt.vendor}
@@ -3136,13 +3149,13 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
           <div className="bg-slate-50/95 dark:bg-slate-900 border border-slate-300/80 dark:border-slate-700/80 rounded-xl overflow-hidden">
             <div className="p-4 bg-slate-200/55 dark:bg-slate-800/75 border-b border-slate-300/70 dark:border-slate-700/80 flex flex-wrap items-center justify-between gap-3">
               <div className="relative flex-1 min-w-[220px] max-w-md">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <Search className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
                   value={remoteSearch}
                   onChange={(e) => setRemoteSearch(e.target.value)}
                   placeholder="Cari nama pelanggan, IP, atau tipe modem..."
-                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="w-full pl-8 pr-3 py-2 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
               </div>
               <div className="flex items-center gap-0.5 p-0.5 bg-slate-100 dark:bg-slate-800 rounded-lg">
@@ -3170,7 +3183,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
-                  <tr className="text-slate-500 dark:text-slate-400">
+                  <tr className="text-slate-600 dark:text-slate-300">
                     <th className="px-4 py-2.5 font-semibold whitespace-nowrap">Pelanggan</th>
                     <th className="px-4 py-2.5 font-semibold whitespace-nowrap">Perangkat ONT</th>
                     <th className="px-4 py-2.5 font-semibold whitespace-nowrap">IP Privat PPPoE</th>
@@ -3184,13 +3197,13 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     <tr key={c.id}>
                       <td className="px-4 py-2.5 min-w-[190px]">
                         <div className="font-medium text-slate-900 dark:text-slate-100">{c.customerName}</div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300">
                           {c.pppoeUser} · {c.area}
                         </div>
                       </td>
                       <td className="px-4 py-2.5 whitespace-nowrap text-slate-700 dark:text-slate-300">
                         <div>{c.ontVendor}</div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">SSID: {c.wifiSsid}</div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300">SSID: {c.wifiSsid}</div>
                       </td>
                       <td className="px-4 py-2.5 font-mono tabular-nums whitespace-nowrap text-slate-700 dark:text-slate-300">
                         {c.ipAddress}:80
@@ -3198,8 +3211,8 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       <td
                         className={`px-4 py-2.5 font-mono tabular-nums text-right whitespace-nowrap font-medium ${
                           c.rxDbm !== null && c.rxDbm <= tgConfig.weakSignalDbm
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : 'text-emerald-700 dark:text-emerald-400'
+                            ? 'text-amber-800 dark:text-amber-300'
+                            : 'text-emerald-800 dark:text-emerald-300'
                         }`}
                       >
                         {formatDbm(c.rxDbm)}
@@ -3229,14 +3242,14 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Riwayat Akses Modem &amp; OLT (Audit Log)
               </h3>
-              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              <span className="text-xs text-slate-600 dark:text-slate-300 tabular-nums">
                 {modemAudit.length} aktivitas tercatat
               </span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
-                  <tr className="text-slate-500 dark:text-slate-400">
+                  <tr className="text-slate-600 dark:text-slate-300">
                     <th className="px-4 py-2.5 font-semibold whitespace-nowrap">Waktu</th>
                     <th className="px-4 py-2.5 font-semibold whitespace-nowrap">Petugas</th>
                     <th className="px-4 py-2.5 font-semibold whitespace-nowrap">Target</th>
@@ -3254,13 +3267,13 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       <td className="px-4 py-2 whitespace-nowrap text-slate-700 dark:text-slate-200">{row.actor}</td>
                       <td className="px-4 py-2 whitespace-nowrap">
                         <span className="font-medium text-slate-900 dark:text-slate-100">{row.customerName}</span>
-                        <span className="text-slate-400 ml-1.5 font-mono text-[11px]">{row.pppoeUser}</span>
+                        <span className="text-slate-600 dark:text-slate-300 ml-1.5 font-mono text-[11px]">{row.pppoeUser}</span>
                       </td>
                       <td className="px-4 py-2 font-mono tabular-nums whitespace-nowrap text-slate-600 dark:text-slate-300">
                         {row.targetIp}
                       </td>
                       <td className="px-4 py-2 whitespace-nowrap text-slate-800 dark:text-slate-200">{row.action}</td>
-                      <td className="px-4 py-2 text-slate-500 dark:text-slate-400">{row.note || row.via}</td>
+                      <td className="px-4 py-2 text-slate-600 dark:text-slate-300">{row.note || row.via}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -3308,7 +3321,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{olt.name}</h3>
-                        <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                        <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-300 truncate">
                           {olt.tech} ·{' '}
                           <span className="font-mono">{liveOlt ? `${liveOlt.host}:${liveOlt.webPort}` : olt.subnet}</span>
                         </div>
@@ -3317,11 +3330,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                         className={`text-xs font-medium whitespace-nowrap shrink-0 ${
                           liveOlt
                             ? liveOlt.reachable
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-rose-700 dark:text-rose-400'
+                              ? 'text-emerald-800 dark:text-emerald-300'
+                              : 'text-rose-800 dark:text-rose-300'
                             : olt.condition === 'warning'
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : 'text-emerald-700 dark:text-emerald-400'
+                            ? 'text-amber-800 dark:text-amber-300'
+                            : 'text-emerald-800 dark:text-emerald-300'
                         }`}
                       >
                         {liveOlt ? (liveOlt.reachable ? 'Online (Live)' : 'Down (Live)') : olt.condition === 'warning' ? 'Perlu cek' : 'Normal'}
@@ -3329,28 +3342,28 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     </div>
 
                     {liveOlt ? (
-                      <div className="mt-4 space-y-2.5 pt-3 border-t border-slate-100 dark:border-slate-800 text-xs">
+                      <div className="mt-4 space-y-2.5 pt-3 border-t border-slate-300 dark:border-slate-600 text-xs">
                         <div className="grid grid-cols-3 gap-2">
                           <div>
-                            <div className="text-[10px] text-slate-500 dark:text-slate-400">Latensi</div>
+                            <div className="text-[10px] text-slate-600 dark:text-slate-300">Latensi</div>
                             <div className="font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                               {liveOlt.reachable ? `${liveOlt.latencyMs} ms` : '—'}
                             </div>
                           </div>
                           <div>
-                            <div className="text-[10px] text-slate-500 dark:text-slate-400">Web Port</div>
-                            <div className={`font-semibold ${liveOlt.webPortOpen ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}`}>
+                            <div className="text-[10px] text-slate-600 dark:text-slate-300">Web Port</div>
+                            <div className={`font-semibold ${liveOlt.webPortOpen ? 'text-emerald-800 dark:text-emerald-300' : 'text-rose-800 dark:text-rose-300'}`}>
                               {liveOlt.webPortOpen ? 'Terbuka' : 'Tutup'}
                             </div>
                           </div>
                           <div>
-                            <div className="text-[10px] text-slate-500 dark:text-slate-400">SNMP</div>
-                            <div className={`font-semibold ${liveOlt.snmpOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400'}`}>
+                            <div className="text-[10px] text-slate-600 dark:text-slate-300">SNMP</div>
+                            <div className={`font-semibold ${liveOlt.snmpOk ? 'text-emerald-800 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}`}>
                               {liveOlt.snmpOk ? 'OK' : '—'}
                             </div>
                           </div>
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
                           <div className="truncate">
                             Uptime: <span className="font-mono text-slate-700 dark:text-slate-200">{liveOlt.uptime}</span>
                             {liveOlt.sysName ? ` · ${liveOlt.sysName}` : ''}
@@ -3363,33 +3376,33 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                         </div>
                       </div>
                     ) : (
-                      <div className="mt-4 grid grid-cols-4 gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+                      <div className="mt-4 grid grid-cols-4 gap-2 pt-3 border-t border-slate-300 dark:border-slate-600">
                         <div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">ONU</div>
+                          <div className="text-[10px] text-slate-600 dark:text-slate-300">ONU</div>
                           <div className="text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                             {olt.activeOnu}/{olt.totalOnu}
                           </div>
                         </div>
                         <div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">Terlemah</div>
+                          <div className="text-[10px] text-slate-600 dark:text-slate-300">Terlemah</div>
                           <div
                             className={`text-xs font-semibold font-mono tabular-nums ${
                               olt.worstRxDbm <= tgConfig.weakSignalDbm
-                                ? 'text-amber-700 dark:text-amber-400'
-                                : 'text-emerald-700 dark:text-emerald-400'
+                                ? 'text-amber-800 dark:text-amber-300'
+                                : 'text-emerald-800 dark:text-emerald-300'
                             }`}
                           >
                             {olt.worstRxDbm.toFixed(1).replace('.', ',')}
                           </div>
                         </div>
                         <div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">Trafik</div>
-                          <div className="text-xs font-semibold font-mono tabular-nums text-sky-700 dark:text-sky-400">
+                          <div className="text-[10px] text-slate-600 dark:text-slate-300">Trafik</div>
+                          <div className="text-xs font-semibold font-mono tabular-nums text-sky-800 dark:text-sky-300">
                             {bw ? `${bw.downMbps.toFixed(0)}M` : '—'}
                           </div>
                         </div>
                         <div>
-                          <div className="text-[10px] text-slate-500 dark:text-slate-400">Suhu</div>
+                          <div className="text-[10px] text-slate-600 dark:text-slate-300">Suhu</div>
                           <div className="text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                             {olt.tempC}°C
                           </div>
@@ -3409,7 +3422,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     <button
                       type="button"
                       onClick={() => setSelectedOltId(isSelected ? 'ALL' : olt.id)}
-                      className="px-2.5 py-1 text-[11px] font-medium border border-slate-200 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
+                      className="px-2.5 py-1 text-[11px] font-medium border border-slate-300 dark:border-slate-600 rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap shrink-0"
                     >
                       {isSelected ? 'Semua OLT' : 'Filter Port'}
                     </button>
@@ -3424,14 +3437,14 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Status Port PON ({filteredPorts.length} port)
               </h2>
-              <span className="text-xs text-slate-500 dark:text-slate-400">
+              <span className="text-xs text-slate-600 dark:text-slate-300">
                 Klik baris port untuk melihat pelanggan di jalur tersebut
               </span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
-                  <tr className="text-slate-500 dark:text-slate-400">
+                  <tr className="text-slate-600 dark:text-slate-300">
                     <th className="px-4 py-2.5 font-semibold whitespace-nowrap">OLT</th>
                     <th className="px-4 py-2.5 font-semibold whitespace-nowrap">Port PON</th>
                     <th className="px-4 py-2.5 font-semibold text-right whitespace-nowrap">ONU Online</th>
@@ -3459,8 +3472,8 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       <td
                         className={`px-4 py-2.5 font-mono tabular-nums text-right whitespace-nowrap font-medium ${
                           p.worstRxDbm !== null && p.worstRxDbm <= tgConfig.weakSignalDbm
-                            ? 'text-amber-700 dark:text-amber-400'
-                            : 'text-emerald-700 dark:text-emerald-400'
+                            ? 'text-amber-800 dark:text-amber-300'
+                            : 'text-emerald-800 dark:text-emerald-300'
                         }`}
                       >
                         {formatDbm(p.worstRxDbm)}
@@ -3469,10 +3482,10 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                         <span
                           className={`font-medium ${
                             p.condition === 'warning'
-                              ? 'text-amber-700 dark:text-amber-400'
+                              ? 'text-amber-800 dark:text-amber-300'
                               : p.condition === 'los'
-                              ? 'text-rose-700 dark:text-rose-400'
-                              : 'text-emerald-700 dark:text-emerald-400'
+                              ? 'text-rose-800 dark:text-rose-300'
+                              : 'text-emerald-800 dark:text-emerald-300'
                           }`}
                         >
                           {p.condition === 'warning' ? 'Perlu cek' : p.condition === 'los' ? 'LOS' : 'Normal'}
@@ -3498,7 +3511,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   Kesehatan Tunnel WireGuard ({liveSnap ? liveSnap.wgTunnel.interfaceName : wgTunnel.interfaceName})
                 </h2>
-                <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
                   VPS {wgTunnel.vpsEndpoint} ({wgTunnel.vpsTunnelIp}) ↔ RB4011 ({serverStatus?.config.rb4011.host || wgTunnel.rbTunnelIp})
                 </div>
               </div>
@@ -3506,11 +3519,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 className={`text-xs font-medium ${
                   liveSnap
                     ? liveSnap.wgTunnel.status === 'terhubung'
-                      ? 'text-emerald-700 dark:text-emerald-400'
+                      ? 'text-emerald-800 dark:text-emerald-300'
                       : liveSnap.wgTunnel.status === 'tidak-tersedia'
-                      ? 'text-slate-500 dark:text-slate-400'
-                      : 'text-rose-700 dark:text-rose-400'
-                    : 'text-emerald-700 dark:text-emerald-400'
+                      ? 'text-slate-600 dark:text-slate-300'
+                      : 'text-rose-800 dark:text-rose-300'
+                    : 'text-emerald-800 dark:text-emerald-300'
                 }`}
               >
                 {liveSnap
@@ -3524,8 +3537,8 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 text-xs">
-              <div className="p-3 sm:p-4 border-r border-b lg:border-b-0 border-slate-100 dark:border-slate-800">
-                <div className="text-slate-500 dark:text-slate-400">Handshake Terakhir</div>
+              <div className="p-3 sm:p-4 border-r border-b lg:border-b-0 border-slate-300 dark:border-slate-600">
+                <div className="text-slate-600 dark:text-slate-300">Handshake Terakhir</div>
                 <div className="mt-1 text-sm sm:text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                   {liveSnap
                     ? liveSnap.wgTunnel.available && liveSnap.wgTunnel.handshakeSecondsAgo >= 0
@@ -3534,32 +3547,32 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     : formatHandshake(wgTunnel.handshakeSecondsAgo)}
                 </div>
               </div>
-              <div className="p-3 sm:p-4 border-b lg:border-b-0 lg:border-r border-slate-100 dark:border-slate-800">
-                <div className="text-slate-500 dark:text-slate-400">
+              <div className="p-3 sm:p-4 border-b lg:border-b-0 lg:border-r border-slate-300 dark:border-slate-600">
+                <div className="text-slate-600 dark:text-slate-300">
                   {liveSnap ? 'Peer Aktif' : 'Latensi Tunnel'}
                 </div>
                 <div className="mt-1 text-sm sm:text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                   {liveSnap ? liveSnap.wgTunnel.peerCount : `${wgTunnel.pingMs} ms`}
                 </div>
               </div>
-              <div className="p-3 sm:p-4 border-r border-slate-100 dark:border-slate-800">
-                <div className="text-slate-500 dark:text-slate-400">Transfer Masuk (RX)</div>
+              <div className="p-3 sm:p-4 border-r border-slate-300 dark:border-slate-600">
+                <div className="text-slate-600 dark:text-slate-300">Transfer Masuk (RX)</div>
                 <div className="mt-1 text-sm sm:text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                   {liveSnap ? liveSnap.wgTunnel.rxLabel : wgTunnel.rxLabel}
                 </div>
               </div>
               <div className="p-3 sm:p-4">
-                <div className="text-slate-500 dark:text-slate-400">Transfer Keluar (TX)</div>
+                <div className="text-slate-600 dark:text-slate-300">Transfer Keluar (TX)</div>
                 <div className="mt-1 text-sm sm:text-base font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                   {liveSnap ? liveSnap.wgTunnel.txLabel : wgTunnel.txLabel}
                 </div>
               </div>
             </div>
 
-            <div className="overflow-x-auto border-t border-slate-100 dark:border-slate-800">
+            <div className="overflow-x-auto border-t border-slate-300 dark:border-slate-600">
               <table className="w-full text-xs text-left">
                 <thead>
-                  <tr className="text-slate-500 dark:text-slate-400">
+                  <tr className="text-slate-600 dark:text-slate-300">
                     <th className="px-4 py-2 font-semibold whitespace-nowrap">Perangkat</th>
                     <th className="px-4 py-2 font-semibold whitespace-nowrap">Alamat</th>
                     <th className="px-4 py-2 font-semibold whitespace-nowrap">Jalur</th>
@@ -3576,15 +3589,15 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       <td className="px-4 py-2 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
                         {d.address}
                       </td>
-                      <td className="px-4 py-2 text-slate-500 dark:text-slate-400 whitespace-nowrap">{d.accessPath}</td>
-                      <td className="px-4 py-2 font-mono tabular-nums text-right text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                      <td className="px-4 py-2 text-slate-600 dark:text-slate-300 whitespace-nowrap">{d.accessPath}</td>
+                      <td className="px-4 py-2 font-mono tabular-nums text-right text-emerald-800 dark:text-emerald-300 whitespace-nowrap">
                         {devicePing[d.id]}
                       </td>
                       <td className="px-4 py-2 text-right whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => handlePingDevice(d.id, d.name)}
-                          className="px-2.5 py-1 text-[11px] font-medium border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
+                          className="px-2.5 py-1 text-[11px] font-medium border border-slate-300 dark:border-slate-600 rounded hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200"
                         >
                           Tes Ping
                         </button>
@@ -3604,9 +3617,9 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   <Server className="w-4 h-4 text-slate-600 dark:text-slate-300 shrink-0" />
                   <div className="min-w-0">
                     <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Koneksi Server &amp; Topic Telegram (bot_jaringan)
+                      Koneksi Server &amp; Topic Telegram (bot_monitoring)
                     </h2>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
                       Gunakan user RouterOS v7 REST API khusus read-only (mis. <span className="font-mono">api-monitor</span>). Password disimpan terenkripsi di server.
                     </p>
                   </div>
@@ -3634,12 +3647,12 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                   {/* RB4011 */}
                   <div className="space-y-3">
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 pb-1.5 border-b border-slate-100 dark:border-slate-800">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 pb-1.5 border-b border-slate-300 dark:border-slate-600">
                       1. RB4011 (2 ISP &amp; Failover)
                     </div>
                     <div className="grid grid-cols-3 gap-2.5">
                       <div className="col-span-2">
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Host / IP VPN</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Host / IP VPN</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3647,11 +3660,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           onChange={(e) =>
                             setLiveCfgForm({ ...liveCfgForm, rb4011: { ...liveCfgForm.rb4011, host: e.target.value } })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Port</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Port</label>
                         <input
                           type="number"
                           disabled={!canEditServer}
@@ -3662,13 +3675,13 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                               rb4011: { ...liveCfgForm.rb4011, port: Number(e.target.value) || 80 },
                             })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Username API</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Username API</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3676,11 +3689,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           onChange={(e) =>
                             setLiveCfgForm({ ...liveCfgForm, rb4011: { ...liveCfgForm.rb4011, username: e.target.value } })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Password API</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Password API</label>
                         <input
                           type="password"
                           disabled={!canEditServer}
@@ -3689,13 +3702,13 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           placeholder={
                             serverStatus?.hasRb4011Password ? 'Tersimpan terenkripsi' : 'Masukkan password baru'
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Interface ISP 1</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Interface ISP 1</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3703,11 +3716,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           onChange={(e) =>
                             setLiveCfgForm({ ...liveCfgForm, rb4011: { ...liveCfgForm.rb4011, isp1Iface: e.target.value } })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Host Cek ISP 1</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Host Cek ISP 1</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3718,11 +3731,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                               rb4011: { ...liveCfgForm.rb4011, isp1CheckHost: e.target.value },
                             })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Interface ISP 2</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Interface ISP 2</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3730,11 +3743,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           onChange={(e) =>
                             setLiveCfgForm({ ...liveCfgForm, rb4011: { ...liveCfgForm.rb4011, isp2Iface: e.target.value } })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Host Cek ISP 2</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Host Cek ISP 2</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3745,13 +3758,13 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                               rb4011: { ...liveCfgForm.rb4011, isp2CheckHost: e.target.value },
                             })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2.5 items-end">
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Port → CCR2004</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Port → CCR2004</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3759,7 +3772,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           onChange={(e) =>
                             setLiveCfgForm({ ...liveCfgForm, rb4011: { ...liveCfgForm.rb4011, toCcrIface: e.target.value } })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <label className="inline-flex items-center gap-2 py-1.5 text-slate-700 dark:text-slate-200 cursor-pointer">
@@ -3779,12 +3792,12 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
 
                   {/* CCR2004 */}
                   <div className="space-y-3">
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 pb-1.5 border-b border-slate-100 dark:border-slate-800">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 pb-1.5 border-b border-slate-300 dark:border-slate-600">
                       2. CCR2004 (Distribusi &amp; PPPoE)
                     </div>
                     <div className="grid grid-cols-3 gap-2.5">
                       <div className="col-span-2">
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Host / IP</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Host / IP</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3792,11 +3805,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           onChange={(e) =>
                             setLiveCfgForm({ ...liveCfgForm, ccr2004: { ...liveCfgForm.ccr2004, host: e.target.value } })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Port</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Port</label>
                         <input
                           type="number"
                           disabled={!canEditServer}
@@ -3807,13 +3820,13 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                               ccr2004: { ...liveCfgForm.ccr2004, port: Number(e.target.value) || 80 },
                             })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Username API</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Username API</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3821,11 +3834,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           onChange={(e) =>
                             setLiveCfgForm({ ...liveCfgForm, ccr2004: { ...liveCfgForm.ccr2004, username: e.target.value } })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Password API</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Password API</label>
                         <input
                           type="password"
                           disabled={!canEditServer}
@@ -3834,11 +3847,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           placeholder={
                             serverStatus?.hasCcr2004Password ? 'Tersimpan terenkripsi' : 'Masukkan password baru'
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Interface Uplink</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Interface Uplink</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3846,11 +3859,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           onChange={(e) =>
                             setLiveCfgForm({ ...liveCfgForm, ccr2004: { ...liveCfgForm.ccr2004, uplinkIface: e.target.value } })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Interface C-Data</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Interface C-Data</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3858,11 +3871,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           onChange={(e) =>
                             setLiveCfgForm({ ...liveCfgForm, ccr2004: { ...liveCfgForm.ccr2004, cdataIface: e.target.value } })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Interface Distri OLT</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Interface Distri OLT</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3870,11 +3883,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           onChange={(e) =>
                             setLiveCfgForm({ ...liveCfgForm, ccr2004: { ...liveCfgForm.ccr2004, distriIface: e.target.value } })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Kata Kunci Isolir</label>
+                        <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Kata Kunci Isolir</label>
                         <input
                           type="text"
                           disabled={!canEditServer}
@@ -3885,7 +3898,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                               ccr2004: { ...liveCfgForm.ccr2004, isolirProfileKeyword: e.target.value },
                             })
                           }
-                          className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                          className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                         />
                       </div>
                     </div>
@@ -3904,43 +3917,43 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   </div>
                 </div>
 
-                {/* Telegram Topic (bot_jaringan) + Interval */}
-                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                {/* Telegram Topic (bot_monitoring) + Interval */}
+                <div className="pt-4 border-t border-slate-300 dark:border-slate-600 space-y-3">
                   <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    3. Target Topic Telegram (bot_jaringan) &amp; Polling
+                    3. Target Topic Telegram (bot_monitoring), Polling &amp; Jam Hening
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                     <div>
-                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Chat ID Grup</label>
+                      <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">Chat ID Grup</label>
                       <input
                         type="text"
                         disabled={!canEditServer}
                         value={tgNetChatId}
                         onChange={(e) => setTgNetChatId(e.target.value)}
                         placeholder="-100xxxxxxxxxx"
-                        className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                        className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Topic / Thread ID</label>
+                      <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">Topic / Thread ID</label>
                       <input
                         type="text"
                         disabled={!canEditServer}
                         value={tgNetTopicId}
                         onChange={(e) => setTgNetTopicId(e.target.value)}
-                        placeholder="Otomatis via /set_jaringan"
-                        className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                        placeholder="Otomatis via /set_monitoring"
+                        className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Interval Poll (dtk)</label>
+                      <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">Interval Poll (dtk)</label>
                       <select
                         disabled={!canEditServer}
                         value={liveCfgForm.pollIntervalSeconds}
                         onChange={(e) =>
                           setLiveCfgForm({ ...liveCfgForm, pollIntervalSeconds: Number(e.target.value) || 10 })
                         }
-                        className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                        className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                       >
                         <option value={2}>2 detik</option>
                         <option value={3}>3 detik</option>
@@ -3952,28 +3965,86 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       </select>
                     </div>
                     <div>
-                      <label className="block text-[11px] text-slate-500 dark:text-slate-400 mb-1">Interface WireGuard</label>
+                      <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">Interface WireGuard</label>
                       <input
                         type="text"
                         disabled={!canEditServer}
                         value={liveCfgForm.wgInterface}
                         onChange={(e) => setLiveCfgForm({ ...liveCfgForm, wgInterface: e.target.value })}
-                        className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                        className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                       />
                     </div>
                   </div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Gabung ke bot keuangan yang ada: buat topic baru bernama <span className="font-mono">bot_jaringan</span> di grup Telegram Anda, lalu ketik <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">/set_jaringan</span> di dalam topic tersebut agar Chat ID &amp; Thread ID terisi otomatis.
+                  <div className="p-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/40 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                    <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        disabled={!canEditServer}
+                        checked={liveCfgForm.alerts.quietHoursEnabled}
+                        onChange={(e) => {
+                          const enabled = e.target.checked;
+                          setLiveCfgForm({
+                            ...liveCfgForm,
+                            alerts: { ...liveCfgForm.alerts, quietHoursEnabled: enabled },
+                          });
+                          setTgConfig((prev) => ({ ...prev, quietHoursEnabled: enabled }));
+                        }}
+                        className="w-3.5 h-3.5 rounded accent-slate-900 dark:accent-sky-500 disabled:opacity-50"
+                      />
+                      <span>Jam Hening Alert (WIB)</span>
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                      <label className="inline-flex items-center gap-1.5">
+                        <span className="text-[11px] font-medium">Mulai</span>
+                        <input
+                          type="time"
+                          disabled={!canEditServer || !liveCfgForm.alerts.quietHoursEnabled}
+                          value={liveCfgForm.alerts.quietHoursStart}
+                          onChange={(e) => {
+                            const start = e.target.value || '23:00';
+                            const end = liveCfgForm.alerts.quietHoursEnd;
+                            setLiveCfgForm({
+                              ...liveCfgForm,
+                              alerts: { ...liveCfgForm.alerts, quietHoursStart: start },
+                            });
+                            setTgConfig((prev) => ({ ...prev, quietHoursRange: `${start}–${end}` }));
+                          }}
+                          className="px-2 py-1 font-mono text-xs border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-50"
+                        />
+                      </label>
+                      <span className="text-slate-600 dark:text-slate-300">—</span>
+                      <label className="inline-flex items-center gap-1.5">
+                        <span className="text-[11px] font-medium">Selesai</span>
+                        <input
+                          type="time"
+                          disabled={!canEditServer || !liveCfgForm.alerts.quietHoursEnabled}
+                          value={liveCfgForm.alerts.quietHoursEnd}
+                          onChange={(e) => {
+                            const start = liveCfgForm.alerts.quietHoursStart;
+                            const end = e.target.value || '05:30';
+                            setLiveCfgForm({
+                              ...liveCfgForm,
+                              alerts: { ...liveCfgForm.alerts, quietHoursEnd: end },
+                            });
+                            setTgConfig((prev) => ({ ...prev, quietHoursRange: `${start}–${end}` }));
+                          }}
+                          className="px-2 py-1 font-mono text-xs border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-50"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Gabung ke bot keuangan yang ada: buat topic baru bernama <span className="font-mono font-semibold text-slate-800 dark:text-slate-100">bot_monitoring</span> di grup Telegram Anda, lalu ketik <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">/set_monitoring</span> di dalam topic tersebut agar Chat ID &amp; Thread ID terisi otomatis. (Perintah lama <span className="font-mono">/set_jaringan</span> tetap didukung.)
                   </p>
                 </div>
 
                 {/* Section 4: 3 OLT Monitoring (TCP Web Port + SNMPv2c Read-Only) */}
-                <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                <div className="pt-4 border-t border-slate-300 dark:border-slate-600 space-y-3">
                   <div>
                     <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                       4. Monitoring 3 OLT (C-Data, HiOSO, VSOL)
                     </div>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
                       Pantau status hidup/mati, latensi, port Web, dan SNMPv2c read-only (uptime &amp; info perangkat). Community SNMP disimpan terenkripsi.
                     </p>
                   </div>
@@ -3981,7 +4052,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     {(liveCfgForm.olts || []).map((olt, idx) => (
                       <div
                         key={olt.id}
-                        className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+                        className="p-3 rounded-lg border border-slate-300 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
                       >
                         <div className="sm:col-span-3 flex items-center gap-2 pb-1">
                           <input
@@ -3999,11 +4070,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                             <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                               {olt.name}
                             </div>
-                            <div className="text-[10px] text-slate-400">{olt.vendor}</div>
+                            <div className="text-[10px] text-slate-600 dark:text-slate-300">{olt.vendor}</div>
                           </div>
                         </div>
                         <div className="sm:col-span-3">
-                          <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">IP / Host OLT</label>
+                          <label className="block text-[10px] text-slate-600 dark:text-slate-300 mb-1">IP / Host OLT</label>
                           <input
                             type="text"
                             disabled={!canEditServer}
@@ -4013,12 +4084,12 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                               nextOlts[idx] = { ...olt, host: e.target.value };
                               setLiveCfgForm({ ...liveCfgForm, olts: nextOlts });
                             }}
-                            className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                            className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                           />
                         </div>
                         <div className="grid grid-cols-2 sm:col-span-2 gap-2">
                           <div>
-                            <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">Web</label>
+                            <label className="block text-[10px] text-slate-600 dark:text-slate-300 mb-1">Web</label>
                             <input
                               type="number"
                               disabled={!canEditServer}
@@ -4028,11 +4099,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                                 nextOlts[idx] = { ...olt, webPort: Number(e.target.value) || 80 };
                                 setLiveCfgForm({ ...liveCfgForm, olts: nextOlts });
                               }}
-                              className="w-full px-2 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                              className="w-full px-2 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                             />
                           </div>
                           <div>
-                            <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">SNMP</label>
+                            <label className="block text-[10px] text-slate-600 dark:text-slate-300 mb-1">SNMP</label>
                             <input
                               type="number"
                               disabled={!canEditServer}
@@ -4042,12 +4113,12 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                                 nextOlts[idx] = { ...olt, snmpPort: Number(e.target.value) || 161 };
                                 setLiveCfgForm({ ...liveCfgForm, olts: nextOlts });
                               }}
-                              className="w-full px-2 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                              className="w-full px-2 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                             />
                           </div>
                         </div>
                         <div className="sm:col-span-4">
-                          <label className="block text-[10px] text-slate-500 dark:text-slate-400 mb-1">
+                          <label className="block text-[10px] text-slate-600 dark:text-slate-300 mb-1">
                             Community SNMP (Read-Only)
                           </label>
                           <input
@@ -4060,7 +4131,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                                 ? 'Tersimpan terenkripsi'
                                 : 'Mis. public (opsional)'
                             }
-                            className="w-full px-2.5 py-1.5 font-mono border border-slate-200 dark:border-slate-700 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                            className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                           />
                         </div>
                       </div>
@@ -4082,25 +4153,25 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
 
                 {testConnResult && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-[11px]">
-                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                    <div className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">RB4011</div>
-                      <div className={testConnResult.rb4011.reachable ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}>
+                      <div className={testConnResult.rb4011.reachable ? 'text-emerald-800 dark:text-emerald-300' : 'text-rose-800 dark:text-rose-300'}>
                         {testConnResult.rb4011.reachable
                           ? `OK · CPU ${testConnResult.rb4011.cpuPct}% · ${testConnResult.rb4011.latencyMs} ms`
                           : testConnResult.rb4011.error || 'Tidak terjangkau'}
                       </div>
                     </div>
-                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                    <div className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">CCR2004</div>
-                      <div className={testConnResult.ccr2004.reachable ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}>
+                      <div className={testConnResult.ccr2004.reachable ? 'text-emerald-800 dark:text-emerald-300' : 'text-rose-800 dark:text-rose-300'}>
                         {testConnResult.ccr2004.reachable
                           ? `OK · CPU ${testConnResult.ccr2004.cpuPct}% · ${testConnResult.ccr2004.latencyMs} ms`
                           : testConnResult.ccr2004.error || 'Tidak terjangkau'}
                       </div>
                     </div>
-                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                    <div className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600">
                       <div className="font-semibold text-slate-900 dark:text-slate-100">WireGuard ({testConnResult.wgTunnel.interfaceName})</div>
-                      <div className={testConnResult.wgTunnel.status === 'terhubung' ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}>
+                      <div className={testConnResult.wgTunnel.status === 'terhubung' ? 'text-emerald-800 dark:text-emerald-300' : 'text-slate-600 dark:text-slate-300'}>
                         {testConnResult.wgTunnel.status === 'terhubung'
                           ? `Terhubung · ${testConnResult.wgTunnel.peerCount} peer`
                           : testConnResult.wgTunnel.error || 'Tidak tersedia'}
@@ -4109,9 +4180,9 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     {(testConnResult.olts || [])
                       .filter((o) => o.enabled)
                       .map((olt) => (
-                        <div key={olt.id} className="px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700">
+                        <div key={olt.id} className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600">
                           <div className="font-semibold text-slate-900 dark:text-slate-100">{olt.name}</div>
-                          <div className={olt.reachable ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400'}>
+                          <div className={olt.reachable ? 'text-emerald-800 dark:text-emerald-300' : 'text-rose-800 dark:text-rose-300'}>
                             {olt.reachable
                               ? `OK · ${olt.latencyMs} ms · Web:${olt.webPortOpen ? 'OK' : '—'} · SNMP:${olt.snmpOk ? 'OK' : '—'}`
                               : olt.error || 'Tidak terjangkau'}
@@ -4135,7 +4206,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       type="button"
                       disabled={testingConn}
                       onClick={() => void handleTestServerConnection()}
-                      className="px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
+                      className="px-3.5 py-2 text-xs font-medium border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
                     >
                       {testingConn ? 'Menguji...' : 'Tes Koneksi'}
                     </button>
@@ -4143,7 +4214,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       type="button"
                       disabled={testingTg}
                       onClick={() => void handleTestTelegramNetwork()}
-                      className="px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap"
+                      className="px-3.5 py-2 text-xs font-medium border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 disabled:opacity-60 whitespace-nowrap"
                     >
                       <Send className="w-3.5 h-3.5" />
                       {testingTg ? 'Mengirim...' : 'Kirim Tes ke Telegram'}
@@ -4168,7 +4239,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               <div className="overflow-x-auto">
                 <table className="w-full text-xs text-left">
                   <thead>
-                    <tr className="text-slate-600 dark:text-slate-400">
+                    <tr className="text-slate-700 dark:text-slate-300">
                       <th className="px-4 py-2 font-semibold whitespace-nowrap">Waktu</th>
                       <th className="px-4 py-2 font-semibold whitespace-nowrap">Petugas</th>
                       <th className="px-4 py-2 font-semibold whitespace-nowrap">Aksi</th>
@@ -4208,12 +4279,12 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
           {/* Left: Symmetric 3x2 Anti-Spam Rules */}
           <div className="lg:col-span-7 bg-slate-50/95 dark:bg-slate-900 border border-slate-300/80 dark:border-slate-700/80 rounded-xl p-5 flex flex-col justify-between gap-5">
             <div className="space-y-5">
-              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-300 dark:border-slate-600 pb-3.5">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Aturan Alert Anti-Spam
                   </h2>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
                     Atur konsep perilaku bot sebelum dihubungkan ke token Telegram asli.
                   </p>
                 </div>
@@ -4251,11 +4322,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       className={`p-3 rounded-lg border text-left transition-colors ${
                         tgConfig.botMode === m.key
                           ? 'border-slate-900 dark:border-sky-400 bg-slate-50 dark:bg-slate-800/70'
-                          : 'border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                          : 'border-slate-300 dark:border-slate-600 hover:bg-slate-50 dark:hover:bg-slate-800/40'
                       }`}
                     >
                       <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">{m.title}</div>
-                      <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                      <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
                         {m.desc}
                       </div>
                     </button>
@@ -4272,13 +4343,16 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   <select
                     value={tgConfig.offlineDelayMinutes}
                     onChange={(e) => setTgConfig({ ...tgConfig, offlineDelayMinutes: Number(e.target.value) })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   >
                     <option value={1}>1 menit</option>
                     <option value={3}>3 menit (disarankan)</option>
                     <option value={5}>5 menit</option>
                     <option value={10}>10 menit</option>
                   </select>
+                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                    Khusus pelanggan PPPoE putus (menit) agar tidak spam saat modem restart.
+                  </p>
                 </div>
 
                 <div>
@@ -4288,7 +4362,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   <select
                     value={tgConfig.massOutageThreshold}
                     onChange={(e) => setTgConfig({ ...tgConfig, massOutageThreshold: Number(e.target.value) })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   >
                     <option value={3}>≥ 3 pelanggan / mnt</option>
                     <option value={5}>≥ 5 pelanggan / mnt</option>
@@ -4303,7 +4377,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   <select
                     value={tgConfig.weakSignalDbm}
                     onChange={(e) => setTgConfig({ ...tgConfig, weakSignalDbm: Number(e.target.value) })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   >
                     <option value={-25}>-25 dBm</option>
                     <option value={-26}>-26 dBm (disarankan)</option>
@@ -4319,7 +4393,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   <select
                     value={tgConfig.ispLossPercentThreshold}
                     onChange={(e) => setTgConfig({ ...tgConfig, ispLossPercentThreshold: Number(e.target.value) })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   >
                     <option value={20}>≥ 20% loss (disarankan)</option>
                     <option value={50}>≥ 50% loss</option>
@@ -4334,12 +4408,15 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   <select
                     value={tgConfig.ispLossDelaySeconds}
                     onChange={(e) => setTgConfig({ ...tgConfig, ispLossDelaySeconds: Number(e.target.value) })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   >
                     <option value={15}>15 detik</option>
                     <option value={30}>30 detik (disarankan)</option>
                     <option value={60}>60 detik</option>
                   </select>
+                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                    Khusus link utama ISP 1/2 di RB4011 loss/timeout (detik, dampak massal).
+                  </p>
                 </div>
 
                 <div>
@@ -4349,7 +4426,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   <select
                     value={tgConfig.dailyDigestTime}
                     onChange={(e) => setTgConfig({ ...tgConfig, dailyDigestTime: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   >
                     <option value="06:00">06:00 WIB</option>
                     <option value="07:00">07:00 WIB (disarankan)</option>
@@ -4368,7 +4445,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   <select
                     value={tgConfig.ispReminderMinutes}
                     onChange={(e) => setTgConfig({ ...tgConfig, ispReminderMinutes: Number(e.target.value) })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   >
                     <option value={15}>Tiap 15 menit</option>
                     <option value={30}>Tiap 30 menit</option>
@@ -4382,22 +4459,72 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   <select
                     value={tgConfig.flapCooldownMinutes}
                     onChange={(e) => setTgConfig({ ...tgConfig, flapCooldownMinutes: Number(e.target.value) })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                    className="w-full px-3 py-2 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                   >
                     <option value={5}>5 menit</option>
                     <option value={10}>10 menit</option>
                     <option value={15}>15 menit</option>
                   </select>
                 </div>
-                <label className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                  <input
-                    type="checkbox"
-                    checked={tgConfig.quietHoursEnabled}
-                    onChange={(e) => setTgConfig({ ...tgConfig, quietHoursEnabled: e.target.checked })}
-                    className="w-3.5 h-3.5 rounded accent-slate-900 dark:accent-sky-500"
-                  />
-                  <span className="truncate">Hening {tgConfig.quietHoursRange}</span>
-                </label>
+                <div className="p-2.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-100/70 dark:bg-slate-800/40 space-y-2">
+                  <label className="flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-100 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={tgConfig.quietHoursEnabled}
+                      onChange={(e) => {
+                        const enabled = e.target.checked;
+                        setTgConfig({ ...tgConfig, quietHoursEnabled: enabled });
+                        if (liveCfgForm) {
+                          setLiveCfgForm({
+                            ...liveCfgForm,
+                            alerts: { ...liveCfgForm.alerts, quietHoursEnabled: enabled },
+                          });
+                        }
+                      }}
+                      className="w-3.5 h-3.5 rounded accent-slate-900 dark:accent-sky-500"
+                    />
+                    <span>Hening Alert (WIB)</span>
+                  </label>
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-700 dark:text-slate-300">
+                    <input
+                      type="time"
+                      aria-label="Jam mulai hening"
+                      disabled={!tgConfig.quietHoursEnabled}
+                      value={parseQuietHoursRange(tgConfig.quietHoursRange).start}
+                      onChange={(e) => {
+                        const start = e.target.value || '23:00';
+                        const end = parseQuietHoursRange(tgConfig.quietHoursRange).end;
+                        setTgConfig({ ...tgConfig, quietHoursRange: `${start}–${end}` });
+                        if (liveCfgForm) {
+                          setLiveCfgForm({
+                            ...liveCfgForm,
+                            alerts: { ...liveCfgForm.alerts, quietHoursStart: start },
+                          });
+                        }
+                      }}
+                      className="w-full min-w-0 px-2 py-1 font-mono text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-50"
+                    />
+                    <span className="shrink-0 font-medium">–</span>
+                    <input
+                      type="time"
+                      aria-label="Jam selesai hening"
+                      disabled={!tgConfig.quietHoursEnabled}
+                      value={parseQuietHoursRange(tgConfig.quietHoursRange).end}
+                      onChange={(e) => {
+                        const start = parseQuietHoursRange(tgConfig.quietHoursRange).start;
+                        const end = e.target.value || '05:30';
+                        setTgConfig({ ...tgConfig, quietHoursRange: `${start}–${end}` });
+                        if (liveCfgForm) {
+                          setLiveCfgForm({
+                            ...liveCfgForm,
+                            alerts: { ...liveCfgForm.alerts, quietHoursEnd: end },
+                          });
+                        }
+                      }}
+                      className="w-full min-w-0 px-2 py-1 font-mono text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-50"
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Event toggles */}
@@ -4414,7 +4541,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   ].map((opt) => (
                     <label
                       key={opt.key}
-                      className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50"
+                      className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50"
                     >
                       <input
                         type="checkbox"
@@ -4429,19 +4556,19 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs text-slate-500 dark:text-slate-400">
+            <div className="pt-3 border-t border-slate-300 dark:border-slate-600 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs text-slate-600 dark:text-slate-300">
                 {tgSavedNotice ? (
-                  <span className="text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5">
+                  <span className="text-emerald-800 dark:text-emerald-300 inline-flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     {tgSavedNotice}
                   </span>
                 ) : tgNetChatId ? (
-                  <span className="text-emerald-700 dark:text-emerald-400 font-mono text-[11px]">
-                    Topic bot_jaringan terhubung · Thread {tgNetTopicId || 'umum'}
+                  <span className="text-emerald-800 dark:text-emerald-300 font-mono text-[11px]">
+                    Topic bot_monitoring terhubung · Thread {tgNetTopicId || 'umum'}
                   </span>
                 ) : (
-                  'Ketik /set_jaringan di topic bot_jaringan grup Telegram Anda.'
+                  'Ketik /set_monitoring di topic bot_monitoring grup Telegram Anda.'
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -4450,7 +4577,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     type="button"
                     disabled={testingTg}
                     onClick={() => void handleTestTelegramNetwork()}
-                    className="px-3 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+                    className="px-3 py-2 text-xs font-medium border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
                   >
                     <Send className="w-3.5 h-3.5" />
                     {testingTg ? 'Mengirim...' : 'Tes Kirim'}
@@ -4474,14 +4601,14 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                   {tgConfig.botMode === 'separate' ? 'Bot Teknisi Joyonet' : 'Bot Finance Joyonet'}
                 </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
                   Pratinjau chat · {tgConfig.targetLabel}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setTgMessages(INITIAL_TELEGRAM_MESSAGES)}
-                className="text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 whitespace-nowrap"
+                className="text-[11px] text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-200 whitespace-nowrap"
               >
                 Reset chat
               </button>
@@ -4496,9 +4623,9 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
             )}
 
             {/* Grouped Simulation Triggers */}
-            <div className="px-3 py-2.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 space-y-1.5 text-[11px]">
+            <div className="px-3 py-2.5 border-b border-slate-300 dark:border-slate-600 bg-slate-50/70 dark:bg-slate-950/40 space-y-1.5 text-[11px]">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-slate-400 w-16 shrink-0">ISP:</span>
+                <span className="text-slate-600 dark:text-slate-300 w-16 shrink-0">ISP:</span>
                 <button
                   type="button"
                   onClick={() => pushBotSimulation('isp-loss')}
@@ -4515,32 +4642,32 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-slate-400 w-16 shrink-0">Pelanggan:</span>
+                <span className="text-slate-600 dark:text-slate-300 w-16 shrink-0">Pelanggan:</span>
                 <button
                   type="button"
                   onClick={() => pushBotSimulation('offline')}
-                  className="px-2 py-0.5 font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+                  className="px-2 py-0.5 font-medium rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
                 >
                   + Offline
                 </button>
                 <button
                   type="button"
                   onClick={() => pushBotSimulation('mass')}
-                  className="px-2 py-0.5 font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+                  className="px-2 py-0.5 font-medium rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
                 >
                   + Massal
                 </button>
                 <button
                   type="button"
                   onClick={() => pushBotSimulation('weak')}
-                  className="px-2 py-0.5 font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+                  className="px-2 py-0.5 font-medium rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
                 >
                   + Redaman
                 </button>
                 <button
                   type="button"
                   onClick={() => pushBotSimulation('recovery')}
-                  className="px-2 py-0.5 font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
+                  className="px-2 py-0.5 font-medium rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50"
                 >
                   + Online
                 </button>
@@ -4555,7 +4682,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     className={`max-w-[90%] rounded-xl px-3 py-2 text-xs border ${
                       m.from === 'user'
                         ? 'bg-slate-900 dark:bg-sky-600 text-white border-transparent'
-                        : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border-slate-200 dark:border-slate-700'
+                        : 'bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600'
                     }`}
                   >
                     {m.title && <div className="font-semibold mb-1 text-slate-900 dark:text-slate-100">{m.title}</div>}
@@ -4566,7 +4693,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     </div>
                     <div
                       className={`mt-1 text-[10px] font-mono text-right ${
-                        m.from === 'user' ? 'text-white/70' : 'text-slate-400'
+                        m.from === 'user' ? 'text-white/70' : 'text-slate-600 dark:text-slate-300'
                       }`}
                     >
                       {m.time}
@@ -4577,7 +4704,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
             </div>
 
             {/* Command Bar */}
-            <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+            <div className="p-3 border-t border-slate-300 dark:border-slate-600 space-y-2">
               <div className="flex flex-wrap gap-1.5 text-[11px]">
                 {['/isp', '/olt', '/top', '/isolir', '/offline', '/rekap'].map((cmd) => (
                   <button
@@ -4602,7 +4729,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   value={tgInput}
                   onChange={(e) => setTgInput(e.target.value)}
                   placeholder="Ketik /isp, /olt, /top, /cek budi..."
-                  className="flex-1 px-3 py-1.5 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                  className="flex-1 px-3 py-1.5 text-xs border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 />
                 <button
                   type="submit"
@@ -4622,55 +4749,55 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
         <div onClick={() => setDetailDevice(null)} className="fixed inset-0 bg-slate-900/40 z-50 flex justify-end">
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white dark:bg-slate-900 h-full overflow-y-auto border-l border-slate-200 dark:border-slate-800 p-5 space-y-5 shadow-xl"
+            className="w-full max-w-md bg-white dark:bg-slate-900 h-full overflow-y-auto border-l border-slate-300 dark:border-slate-700 p-5 space-y-5 shadow-xl"
           >
-            <div className="flex items-start justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-300 dark:border-slate-600 pb-3">
               <div>
                 <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">{detailDevice.name}</h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{detailDevice.model}</p>
+                <p className="text-xs text-slate-600 dark:text-slate-300">{detailDevice.model}</p>
               </div>
               <button
                 type="button"
                 onClick={() => setDetailDevice(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="p-1 text-slate-600 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="space-y-3 text-xs">
-              <div className="flex justify-between py-2 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400">Alamat IP</span>
+              <div className="flex justify-between py-2 border-b border-slate-300 dark:border-slate-600">
+                <span className="text-slate-600 dark:text-slate-300">Alamat IP</span>
                 <span className="font-mono text-slate-900 dark:text-slate-100">{detailDevice.address}</span>
               </div>
-              <div className="flex justify-between py-2 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400">Jalur Akses</span>
+              <div className="flex justify-between py-2 border-b border-slate-300 dark:border-slate-600">
+                <span className="text-slate-600 dark:text-slate-300">Jalur Akses</span>
                 <span className="text-slate-900 dark:text-slate-100 text-right">{detailDevice.accessPath}</span>
               </div>
-              <div className="flex justify-between py-2 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400">Ping Terakhir (Simulasi)</span>
-                <span className="font-mono text-emerald-700 dark:text-emerald-400">{devicePing[detailDevice.id]}</span>
+              <div className="flex justify-between py-2 border-b border-slate-300 dark:border-slate-600">
+                <span className="text-slate-600 dark:text-slate-300">Ping Terakhir (Simulasi)</span>
+                <span className="font-mono text-emerald-800 dark:text-emerald-300">{devicePing[detailDevice.id]}</span>
               </div>
-              <div className="flex justify-between py-2 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400">Uptime (Simulasi)</span>
+              <div className="flex justify-between py-2 border-b border-slate-300 dark:border-slate-600">
+                <span className="text-slate-600 dark:text-slate-300">Uptime (Simulasi)</span>
                 <span className="font-mono text-slate-900 dark:text-slate-100">{detailDevice.uptime}</span>
               </div>
               {detailDevice.cpuPct !== undefined && (
-                <div className="flex justify-between py-2 border-b border-slate-100 dark:border-slate-800">
-                  <span className="text-slate-500 dark:text-slate-400">CPU / Memori (Simulasi)</span>
+                <div className="flex justify-between py-2 border-b border-slate-300 dark:border-slate-600">
+                  <span className="text-slate-600 dark:text-slate-300">CPU / Memori (Simulasi)</span>
                   <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
                     {detailDevice.cpuPct}% / {detailDevice.memoryPct}%
                   </span>
                 </div>
               )}
-              <div className="flex justify-between py-2 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400">Rencana Metode Koneksi</span>
+              <div className="flex justify-between py-2 border-b border-slate-300 dark:border-slate-600">
+                <span className="text-slate-600 dark:text-slate-300">Rencana Metode Koneksi</span>
                 <span className="text-slate-900 dark:text-slate-100 text-right">{detailDevice.plannedMethod}</span>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 leading-relaxed flex gap-2">
-              <Info className="w-4 h-4 shrink-0 text-slate-400 mt-0.5" />
+            <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-300 dark:border-slate-600 text-xs text-slate-600 dark:text-slate-300 leading-relaxed flex gap-2">
+              <Info className="w-4 h-4 shrink-0 text-slate-600 dark:text-slate-300 mt-0.5" />
               <span>{detailDevice.note}</span>
             </div>
           </div>
@@ -4682,21 +4809,21 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
         <div onClick={() => setDetailClient(null)} className="fixed inset-0 bg-slate-900/40 z-50 flex justify-end">
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md bg-white dark:bg-slate-900 h-full overflow-y-auto border-l border-slate-200 dark:border-slate-800 p-5 space-y-5 shadow-xl"
+            className="w-full max-w-md bg-white dark:bg-slate-900 h-full overflow-y-auto border-l border-slate-300 dark:border-slate-700 p-5 space-y-5 shadow-xl"
           >
-            <div className="flex items-start justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-300 dark:border-slate-600 pb-3">
               <div>
                 <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100">
                   {detailClient.customerName}
                 </h3>
-                <p className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                <p className="text-xs font-mono text-slate-600 dark:text-slate-300">
                   {detailClient.pppoeUser} · {detailClient.packageName}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setDetailClient(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="p-1 text-slate-600 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -4704,12 +4831,12 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
 
             <div className="flex items-center justify-between">
               {renderStatusLabel(detailClient.status, detailClient.disconnectCause)}
-              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              <span className="text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
                 {detailClient.durationLabel}
               </span>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-300 dark:border-slate-600">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5">
                   <Signal className="w-3.5 h-3.5" />
@@ -4723,40 +4850,40 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
             </div>
 
             <div className="space-y-2.5 text-xs">
-              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400">Status Finance</span>
+              <div className="flex justify-between py-1.5 border-b border-slate-300 dark:border-slate-600">
+                <span className="text-slate-600 dark:text-slate-300">Status Finance</span>
                 <span
                   className={`font-medium ${
                     detailClient.billingStatus === 'lunas'
-                      ? 'text-emerald-700 dark:text-emerald-400'
-                      : 'text-amber-700 dark:text-amber-400'
+                      ? 'text-emerald-800 dark:text-emerald-300'
+                      : 'text-amber-800 dark:text-amber-300'
                   }`}
                 >
                   {detailClient.billingStatus === 'lunas' ? 'Lunas' : 'Belum lunas'}
                 </span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400">Trafik Saat Ini</span>
+              <div className="flex justify-between py-1.5 border-b border-slate-300 dark:border-slate-600">
+                <span className="text-slate-600 dark:text-slate-300">Trafik Saat Ini</span>
                 <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
                   {formatMbps(detailClient.downMbps)} ↓ / {formatMbps(detailClient.upMbps)} ↑
                 </span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400">IP Privat</span>
+              <div className="flex justify-between py-1.5 border-b border-slate-300 dark:border-slate-600">
+                <span className="text-slate-600 dark:text-slate-300">IP Privat</span>
                 <span className="font-mono text-slate-900 dark:text-slate-100">{detailClient.ipAddress}</span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400">Modem / ONT</span>
+              <div className="flex justify-between py-1.5 border-b border-slate-300 dark:border-slate-600">
+                <span className="text-slate-600 dark:text-slate-300">Modem / ONT</span>
                 <span className="text-slate-900 dark:text-slate-100">{detailClient.ontVendor}</span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400">OLT / Port</span>
+              <div className="flex justify-between py-1.5 border-b border-slate-300 dark:border-slate-600">
+                <span className="text-slate-600 dark:text-slate-300">OLT / Port</span>
                 <span className="text-slate-900 dark:text-slate-100">
                   {detailClient.oltName} · {detailClient.ponPort}
                 </span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-                <span className="text-slate-500 dark:text-slate-400">Catatan Terakhir</span>
+              <div className="flex justify-between py-1.5 border-b border-slate-300 dark:border-slate-600">
+                <span className="text-slate-600 dark:text-slate-300">Catatan Terakhir</span>
                 <span className="text-slate-900 dark:text-slate-100 text-right max-w-[220px]">
                   {detailClient.lastEvent}
                 </span>
@@ -4785,7 +4912,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     'Info gangguan WA',
                   )
                 }
-                className="px-3 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                className="px-3 py-2 text-xs font-medium border border-slate-300 dark:border-slate-600 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
               >
                 {copiedKey === 'wa-detail' ? 'Tersalin' : 'Salin Info WA'}
               </button>
@@ -4803,7 +4930,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   setActiveTab('telegram');
                   setDetailClient(null);
                 }}
-                className="w-full px-3 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                className="w-full px-3 py-2 text-xs font-medium border border-slate-300 dark:border-slate-600 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 Uji Alert Telegram
               </button>
@@ -4815,7 +4942,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     setDetailClient(null);
                     onNavigate('customers', { search: name, subTab: 'customers' });
                   }}
-                  className="w-full px-3 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                  className="w-full px-3 py-2 text-xs font-medium border border-slate-300 dark:border-slate-600 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
                   Cari di Data Pelanggan
                 </button>
@@ -4833,39 +4960,39 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden"
+            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden"
           >
-            <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2">
+            <div className="px-5 py-3.5 border-b border-slate-300 dark:border-slate-600 flex items-start justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                   {selectedPort.oltName} · {selectedPort.portLabel}
                 </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-300">
                   {selectedPort.onuOnline}/{selectedPort.onuTotal} ONU aktif · Terlemah {formatDbm(selectedPort.worstRxDbm)}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedPort(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="p-1 text-slate-600 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <div className="p-4 space-y-2 max-h-[60dvh] overflow-y-auto">
               {portClients.length === 0 ? (
-                <div className="text-xs text-slate-500 dark:text-slate-400 py-6 text-center">
+                <div className="text-xs text-slate-600 dark:text-slate-300 py-6 text-center">
                   Belum ada sampel pelanggan di port ini (pratinjau UI).
                 </div>
               ) : (
                 portClients.map((c) => (
                   <div
                     key={c.id}
-                    className="flex items-center justify-between gap-3 py-2 border-b border-slate-100 dark:border-slate-800 last:border-b-0 text-xs"
+                    className="flex items-center justify-between gap-3 py-2 border-b border-slate-300 dark:border-slate-600 last:border-b-0 text-xs"
                   >
                     <div className="min-w-0">
                       <div className="font-medium text-slate-900 dark:text-slate-100 truncate">{c.customerName}</div>
-                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                      <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
                         {c.pppoeUser} · {c.area}
                       </div>
                     </div>
@@ -4891,29 +5018,29 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl overflow-hidden max-h-[92dvh] flex flex-col"
+            className="w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden max-h-[92dvh] flex flex-col"
           >
-            <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-start justify-between gap-2">
+            <div className="px-5 py-3.5 border-b border-slate-300 dark:border-slate-600 flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                   Pratinjau Remote Modem — {modemClient.customerName}
                 </h3>
-                <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
+                <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-300 font-mono truncate">
                   http://{modemClient.ipAddress}:80 · {modemClient.ontVendor}
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setModemClient(null)}
-                className="p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                className="p-1 text-slate-600 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-5 space-y-4 overflow-y-auto">
-              <div className="px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 flex items-start gap-2">
-                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+              <div className="px-3.5 py-2.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-600 text-xs text-slate-600 dark:text-slate-300 flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-emerald-800 dark:text-emerald-300 shrink-0 mt-0.5" />
                 <span>
                   Ini adalah <strong>tampilan simulasi UI</strong>. Nantinya tombol ini membuka antarmuka modem privat
                   lewat WireGuard dan mencatat semua tindakan ke Audit Log.
@@ -4921,26 +5048,26 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Status WAN</div>
-                  <div className="mt-1 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                <div className="p-3 rounded-lg border border-slate-300 dark:border-slate-600">
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">Status WAN</div>
+                  <div className="mt-1 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
                     {modemClient.status === 'isolir' ? 'Isolir' : 'Terhubung'}
                   </div>
                 </div>
-                <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Redaman Rx</div>
+                <div className="p-3 rounded-lg border border-slate-300 dark:border-slate-600">
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">Redaman Rx</div>
                   <div className="mt-1 text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                     {formatDbm(modemClient.rxDbm)}
                   </div>
                 </div>
-                <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Nama Wi-Fi</div>
+                <div className="p-3 rounded-lg border border-slate-300 dark:border-slate-600">
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">Nama Wi-Fi</div>
                   <div className="mt-1 text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                     {modemClient.wifiSsid}
                   </div>
                 </div>
-                <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Perangkat Aktif</div>
+                <div className="p-3 rounded-lg border border-slate-300 dark:border-slate-600">
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">Perangkat Aktif</div>
                   <div className="mt-1 text-xs font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
                     {modemClient.connectedDevices} unit
                   </div>
@@ -4955,12 +5082,12 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               )}
 
               {!confirmReboot ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-300 dark:border-slate-600">
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => handleCopy('modem-ip', modemClient.ipAddress, 'IP Modem')}
-                      className="px-2.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                      className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-600 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
                     >
                       {copiedKey === 'modem-ip' ? (
                         <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -4977,7 +5104,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           `Cek sinyal simulasi: Rx ${formatDbm(modemClient.rxDbm)} · Tx ${formatDbm(modemClient.txDbm)}.`,
                         );
                       }}
-                      className="px-2.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                      className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-600 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
                     >
                       <Signal className="w-3.5 h-3.5" />
                       Cek Sinyal
@@ -4988,7 +5115,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                         appendAudit(modemClient, 'Reset Sesi PPPoE');
                         setModemNotice('Simulasi reset sesi PPPoE tercatat (modem tidak reboot).');
                       }}
-                      className="px-2.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+                      className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 dark:border-slate-600 rounded-lg text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       Reset PPPoE

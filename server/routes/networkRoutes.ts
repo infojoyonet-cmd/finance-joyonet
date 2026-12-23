@@ -18,7 +18,7 @@ function ensureNetworkViewer(req: AuthenticatedRequest, res: any, next: any) {
     return;
   }
   if (req.user.role === 'KASIR') {
-    res.status(403).json({ error: 'Akses ditolak. Menu jaringan tidak tersedia untuk Kasir.' });
+    res.status(403).json({ error: 'Akses ditolak. Menu monitoring tidak tersedia untuk Kasir.' });
     return;
   }
   next();
@@ -30,7 +30,7 @@ function ensureNetworkAdmin(req: AuthenticatedRequest, res: any, next: any) {
     return;
   }
   if (!['SUPERADMIN', 'OWNER'].includes(req.user.role)) {
-    res.status(403).json({ error: 'Akses ditolak. Hanya Superadmin/Owner yang dapat mengubah konfigurasi jaringan.' });
+    res.status(403).json({ error: 'Akses ditolak. Hanya Superadmin/Owner yang dapat mengubah konfigurasi monitoring.' });
     return;
   }
   next();
@@ -40,7 +40,7 @@ networkRouter.get('/network/status', requireAuth, ensureNetworkViewer, (_req, re
   try {
     res.json(getNetworkStatusPayload());
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Gagal membaca status jaringan.' });
+    res.status(500).json({ error: err?.message || 'Gagal membaca status monitoring.' });
   }
 });
 
@@ -63,7 +63,7 @@ networkRouter.put('/network/config', requireAuth, ensureNetworkAdmin, (req: Auth
     });
     res.json({ ok: true, ...saved });
   } catch (err: any) {
-    res.status(400).json({ error: err?.message || 'Konfigurasi jaringan tidak valid.' });
+    res.status(400).json({ error: err?.message || 'Konfigurasi monitoring tidak valid.' });
   }
 });
 
@@ -82,7 +82,7 @@ networkRouter.post('/network/test-connection', requireAuth, ensureNetworkAdmin, 
     });
     res.json(result);
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Gagal menguji koneksi jaringan.' });
+    res.status(500).json({ error: err?.message || 'Gagal menguji koneksi monitoring.' });
   }
 });
 
@@ -91,7 +91,7 @@ networkRouter.post('/network/poll-now', requireAuth, ensureNetworkViewer, async 
     await pollNetworkNow(true);
     res.json(getNetworkStatusPayload());
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Gagal menyegarkan data jaringan.' });
+    res.status(500).json({ error: err?.message || 'Gagal menyegarkan data monitoring.' });
   }
 });
 
@@ -108,10 +108,10 @@ networkRouter.post('/network/alerts/:id/resolve', requireAuth, ensureNetworkView
 networkRouter.post('/network/telegram-test', requireAuth, ensureNetworkAdmin, async (req: AuthenticatedRequest, res) => {
   try {
     const sent = await sendTelegramNetworkAlert({
-      title: 'Tes Alert Jaringan — Joyonet',
+      title: 'Tes Alert Monitoring — Joyonet',
       lines: [
         `Dikirim oleh: ${req.user!.username}`,
-        'Koneksi ke topic/thread bot_jaringan berhasil.',
+        'Koneksi ke topic/thread bot_monitoring berhasil.',
         'Alert ISP loss, router down, & PPPoE offline akan dikirim ke topic ini.',
       ],
       chatIdOverride: typeof req.body?.chatId === 'string' ? req.body.chatId : undefined,
@@ -119,7 +119,7 @@ networkRouter.post('/network/telegram-test', requireAuth, ensureNetworkAdmin, as
     });
     if (!sent) {
       res.status(400).json({
-        error: 'Token Bot Telegram atau Chat ID tujuan belum tersedia. Pastikan bot utama aktif & jalankan /set_jaringan di topic Telegram.',
+        error: 'Token Bot Telegram atau Chat ID tujuan belum tersedia. Pastikan bot utama aktif & jalankan /set_monitoring di topic Telegram.',
       });
       return;
     }
@@ -127,7 +127,7 @@ networkRouter.post('/network/telegram-test', requireAuth, ensureNetworkAdmin, as
       actorId: req.user!.id,
       actorName: req.user!.username,
       action: 'TEST_TELEGRAM',
-      target: 'bot_jaringan',
+      target: 'bot_monitoring',
       ipAddress: req.ip,
     });
     res.json({ ok: true });

@@ -768,7 +768,7 @@ export default function App() {
           ? [{ key: 'manual-payments' as NavKey, label: labelFor('manual-payments', 'Pembayaran Manual'), icon: Banknote, visible: true }]
           : [
               { key: 'transactions' as NavKey, label: labelFor('transactions', 'Transaksi'), icon: ArrowLeftRight, visible: isNavVisible('transactions', canViewTransactions) },
-              { key: 'network' as NavKey, label: labelFor('network', 'Jaringan'), icon: Router, visible: isNavVisible('network', !isKasir) },
+              { key: 'network' as NavKey, label: labelFor('network', 'Monitoring'), icon: Router, visible: isNavVisible('network', !isKasir) },
             ]),
       ],
     },
@@ -820,7 +820,7 @@ export default function App() {
     audit: labelFor('audit', 'Audit Log'),
     backups: labelFor('backups', 'Backup & Otomatisasi'),
     appearance: 'Tampilan & Menu',
-    network: labelFor('network', 'Jaringan & Monitoring'),
+    network: labelFor('network', 'Monitoring'),
     qa: labelFor('qa', 'Pengujian Sistem'),
   };
 
