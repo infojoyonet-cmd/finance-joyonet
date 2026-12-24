@@ -1056,10 +1056,11 @@ async function handleIncomingMessage(token: string, message: any) {
       '<b>Perintah Monitoring:</b>',
       '/set_monitoring — Tetapkan topic aktif sebagai bot_monitoring (alias: /set_jaringan)',
       '/isp — Status 2 ISP, packet loss &amp; CCR2004',
-      '/olt — Status 3 OLT (C-Data, HiOSO, VSOL)',
+      '/olt — Status 3 OLT &amp; ringkasan port PON',
+      '/redaman [pon1|nama] — Cek redaman ONU lemah/kritis',
       '/offline — Daftar PPPoE offline',
       '/isolir — Daftar akun profil isolir',
-      '/cek &lt;nama&gt; — Cek status pelanggan PPPoE',
+      '/cek &lt;nama&gt; — Cek status PPPoE &amp; redaman OLT',
       '/rekap — Ringkasan monitoring saat ini',
       '/alert on|off — Nyalakan / matikan notif otomatis (alias: /mute, /unmute)',
       '',
@@ -1207,7 +1208,7 @@ async function handleIncomingMessage(token: string, message: any) {
   }
 
   // Network monitoring commands (work in bot_monitoring topic or private chat)
-  if (['/isp', '/olt', '/offline', '/rekap', '/isolir', '/cek'].includes(lowerCmd)) {
+  if (['/isp', '/olt', '/redaman', '/offline', '/rekap', '/isolir', '/cek'].includes(lowerCmd)) {
     const arg = rawText.replace(/^\/\S+\s*/, '');
     const reply = formatNetworkBotReply(lowerCmd, arg);
     if (reply) {
@@ -1728,6 +1729,7 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
         const fastCommands = new Set([
           '/isp',
           '/olt',
+          '/redaman',
           '/offline',
           '/isolir',
           '/cek',

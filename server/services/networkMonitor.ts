@@ -1867,7 +1867,7 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
   const snap = lastSnapshot;
   const cfg = getNetworkConfig();
   if (!cfg.enabled || !snap) {
-    if (['/isp', '/olt', '/offline', '/rekap', '/isolir', '/cek'].includes(command)) {
+    if (['/isp', '/olt', '/redaman', '/offline', '/rekap', '/isolir', '/cek'].includes(command)) {
       return {
         title: 'Monitoring Belum Aktif',
         lines: [
@@ -1879,6 +1879,9 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
     return null;
   }
 
+  const fmtDbm = (v: number | null | undefined) =>
+    v === null || v === undefined ? '—' : `${v.toFixed(1).replace('.', ',')} dBm`;
+
   if (command === '/olt') {
     const enabledOlts = (snap.olts || []).filter((o) => o.enabled);
     if (enabledOlts.length === 0) {
@@ -1889,14 +1892,141 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
     }
     const onlineCount = enabledOlts.filter((o) => o.reachable).length;
     const hdrDot = onlineCount === enabledOlts.length ? '🟢' : onlineCount === 0 ? '🔴' : '🟡';
+    const lines: string[] = [];
+    for (const o of enabledOlts) {
+      if (!o.reachable) {
+        lines.push(`🔴 ${o.name} (${o.host}): DOWN (${o.error || 'Timeout'})`);
+        continue;
+      }
+      lines.push(
+        `${o.snmpOk ? '🟢' : '🟡'} ${o.name} (${o.host}): NYALA · ${o.latencyMs} ms · Web:${o.webPortOpen ? 'OK' : '—'} · SNMP:${o.snmpOk ? `OK (up ${o.uptime})` : '—'}`,
+      );
+      if (o.ponPorts && o.ponPorts.length > 0) {
+        for (const p of o.ponPorts) {
+          const off = Math.max(0, p.onuTotal - p.onuOnline);
+          const pDot = p.condition === 'los' ? '🔴' : p.condition === 'warning' ? '🟡' : '🟢';
+          lines.push(
+            `   ${pDot} ${p.portLabel}: ${p.onuOnline}/${p.onuTotal} online${off > 0 ? ` (${off} off)` : ''} · avg ${fmtDbm(p.avgRxDbm)} · terlemah ${fmtDbm(p.worstRxDbm)}`,
+          );
+        }
+      }
+    }
+    lines.push('Tip: ketik /redaman untuk daftar sinyal lemah/kritis.');
     return {
       title: `${hdrDot} Status OLT (${onlineCount}/${enabledOlts.length} Online)`,
-      lines: enabledOlts.map((o) =>
-        o.reachable
-          ? `${o.snmpOk ? '🟢' : '🟡'} ${o.name} (${o.host}): NYALA · ${o.latencyMs} ms · Web:${o.webPortOpen ? 'OK' : '—'} · SNMP:${o.snmpOk ? `OK (up ${o.uptime})` : '—'}`
-          : `🔴 ${o.name} (${o.host}): DOWN (${o.error || 'Timeout'})`,
-      ),
+      lines,
     };
+  }
+
+  if (command === '/redaman') {
+    const enabledOlts = (snap.olts || []).filter((o) => o.enabled);
+    const allOnus: Array<{ oltName: string; ponPort: number; portLabel: string; name: string; macAddress: string; status: 'online' | 'offline'; rxDbm: number | null }> = [];
+    for (const o of enabledOlts) {
+      for (const u of o.onus || []) {
+        allOnus.push({
+          oltName: o.name,
+          ponPort: u.ponPort,
+          portLabel: u.portLabel,
+          name: u.name,
+          macAddress: u.macAddress,
+          status: u.status,
+          rxDbm: u.rxDbm,
+        });
+      }
+    }
+    if (allOnus.length === 0) {
+      return {
+        title: '📡 Redaman OLT',
+        lines: [
+          'Belum ada data redaman ONU terbaca dari SNMP OLT.',
+          'Pastikan OLT aktif, community SNMP read-only terisi, dan tunggu polling pertama selesai.',
+        ],
+      };
+    }
+
+    const rawArg = arg.trim();
+    const lowArg = rawArg.toLowerCase();
+    const ponMatch = lowArg.match(/^(?:pon\s*)?(\d+)$/);
+
+    if (ponMatch) {
+      const targetPon = Number(ponMatch[1]);
+      const ponList = allOnus.filter((u) => u.ponPort === targetPon);
+      if (ponList.length === 0) {
+        return { title: `📡 Redaman PON ${targetPon}`, lines: [`Tidak ada data ONU pada PON ${targetPon}.`] };
+      }
+      const onCnt = ponList.filter((u) => u.status === 'online').length;
+      const weakList = ponList
+        .filter((u) => u.status === 'online' && u.rxDbm !== null && u.rxDbm <= -25)
+        .sort((a, b) => (a.rxDbm ?? 0) - (b.rxDbm ?? 0));
+      const offList = ponList.filter((u) => u.status === 'offline');
+      const lines = [
+        `Total: ${onCnt}/${ponList.length} online · ${weakList.length} lemah (≤ -25) · ${offList.length} offline`,
+      ];
+      if (weakList.length > 0) {
+        lines.push('— Sinyal Lemah/Kritis —');
+        for (const u of weakList.slice(0, 15)) {
+          const dot = (u.rxDbm ?? 0) <= -30 ? '🔴' : '🟡';
+          lines.push(`${dot} ${u.name}: ${fmtDbm(u.rxDbm)} (${u.portLabel})`);
+        }
+      }
+      if (offList.length > 0) {
+        lines.push(`— Offline (${offList.length}) —`);
+        for (const u of offList.slice(0, 10)) {
+          lines.push(`🔴 ${u.name} (${u.macAddress || u.portLabel})`);
+        }
+      }
+      if (weakList.length === 0 && offList.length === 0) {
+        lines.push('🟢 Semua ONU pada port ini online dengan sinyal normal.');
+      }
+      return { title: `📡 Redaman PON ${targetPon}`, lines };
+    }
+
+    if (rawArg) {
+      const matches = allOnus.filter(
+        (u) => u.name.toLowerCase().includes(lowArg) || u.macAddress.toLowerCase().includes(lowArg),
+      );
+      if (matches.length === 0) {
+        return {
+          title: '📡 Redaman OLT',
+          lines: [`ONU "${rawArg}" tidak ditemukan. Coba: /redaman, /redaman pon1, atau /redaman <nama/mac>.`],
+        };
+      }
+      return {
+        title: `📡 Redaman "${rawArg}" (${matches.length})`,
+        lines: matches.slice(0, 20).map((u) => {
+          const dot = u.status === 'offline' ? '🔴' : u.rxDbm !== null && u.rxDbm <= -30 ? '🔴' : u.rxDbm !== null && u.rxDbm <= -25 ? '🟡' : '🟢';
+          const lbl = u.status === 'offline' ? 'OFFLINE' : fmtDbm(u.rxDbm);
+          return `${dot} ${u.name} (${u.portLabel}): ${lbl}${u.macAddress ? ` · ${u.macAddress}` : ''}`;
+        }),
+      };
+    }
+
+    const onlineCnt = allOnus.filter((u) => u.status === 'online').length;
+    const offlineCnt = allOnus.length - onlineCnt;
+    const weakOnus = allOnus
+      .filter((u) => u.status === 'online' && u.rxDbm !== null && u.rxDbm <= -25)
+      .sort((a, b) => (a.rxDbm ?? 0) - (b.rxDbm ?? 0));
+    const lines: string[] = [
+      `Ringkasan: ${onlineCnt}/${allOnus.length} online · ${weakOnus.length} lemah (≤ -25 dBm) · ${offlineCnt} offline`,
+    ];
+    for (const o of enabledOlts) {
+      for (const p of o.ponPorts || []) {
+        const pWeak = allOnus.filter((u) => u.portLabel === p.portLabel && u.status === 'online' && u.rxDbm !== null && u.rxDbm <= -25).length;
+        const pDot = p.condition === 'los' ? '🔴' : p.condition === 'warning' ? '🟡' : '🟢';
+        lines.push(`${pDot} ${p.portLabel}: ${p.onuOnline}/${p.onuTotal} · lemah ${pWeak} · terlemah ${fmtDbm(p.worstRxDbm)}`);
+      }
+    }
+    if (weakOnus.length > 0) {
+      lines.push('— 12 Sinyal Terlemah —');
+      for (const u of weakOnus.slice(0, 12)) {
+        const dot = (u.rxDbm ?? 0) <= -30 ? '🔴' : '🟡';
+        lines.push(`${dot} ${u.name} (${u.portLabel}): ${fmtDbm(u.rxDbm)}`);
+      }
+    } else {
+      lines.push('🟢 Tidak ada ONU online dengan redaman ≤ -25 dBm.');
+    }
+    lines.push('Filter: /redaman pon1 · /redaman <nama/mac>');
+    return { title: '📡 Monitoring Redaman OLT', lines };
   }
 
   if (command === '/isp') {
@@ -1983,17 +2113,48 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
     const found = snap.pppoe.sessions.find(
       (s) => s.username.toLowerCase().includes(term) || s.comment.toLowerCase().includes(term),
     );
-    if (!found) {
-      return { title: 'Tidak ditemukan', lines: [`Akun PPPoE "${arg.trim()}" tidak ditemukan di CCR2004.`] };
+    const onuMatches = (snap.olts || [])
+      .filter((o) => o.enabled)
+      .flatMap((o) => (o.onus || []).map((u) => ({ oltName: o.name, ...u })))
+      .filter(
+        (u) =>
+          u.name.toLowerCase().includes(term) ||
+          u.macAddress.toLowerCase().includes(term) ||
+          (found?.macAddress && u.macAddress && u.macAddress.toUpperCase() === found.macAddress.toUpperCase()),
+      );
+
+    if (!found && onuMatches.length === 0) {
+      return { title: 'Tidak ditemukan', lines: [`"${arg.trim()}" tidak ditemukan di PPPoE CCR2004 maupun ONU OLT.`] };
     }
-    const dot = found.status === 'online' ? '🟢' : found.status === 'isolir' ? '🟡' : '🔴';
+
+    const lines: string[] = [];
+    if (found) {
+      const dot = found.status === 'online' ? '🟢' : found.status === 'isolir' ? '🟡' : '🔴';
+      lines.push(`${dot} PPPoE: ${found.username} — ${found.status.toUpperCase()} (${found.uptime})`);
+      lines.push(`IP: ${found.ipAddress} · Profil: ${found.profile}`);
+      if (found.comment) lines.push(`Keterangan: ${found.comment}`);
+    }
+    if (onuMatches.length > 0) {
+      for (const u of onuMatches.slice(0, 3)) {
+        const oDot =
+          u.status === 'offline' ? '🔴' : u.rxDbm !== null && u.rxDbm <= -30 ? '🔴' : u.rxDbm !== null && u.rxDbm <= -25 ? '🟡' : '🟢';
+        lines.push(
+          `${oDot} OLT ${u.portLabel}: ${u.name} · ${u.status === 'offline' ? 'OFFLINE' : fmtDbm(u.rxDbm)}${u.macAddress ? ` (${u.macAddress})` : ''}`,
+        );
+      }
+    }
+    const hdrDot = found
+      ? found.status === 'online'
+        ? '🟢'
+        : found.status === 'isolir'
+        ? '🟡'
+        : '🔴'
+      : onuMatches[0]?.status === 'online'
+      ? '🟢'
+      : '🔴';
     return {
-      title: `${dot} Status PPPoE: ${found.username}`,
-      lines: [
-        `${dot} Status: ${found.status.toUpperCase()} (${found.uptime})`,
-        `IP: ${found.ipAddress} · Profil: ${found.profile}`,
-        found.comment ? `Keterangan: ${found.comment}` : '',
-      ].filter(Boolean),
+      title: `${hdrDot} Cek Pelanggan: ${found ? found.username : onuMatches[0].name}`,
+      lines,
     };
   }
 
