@@ -136,6 +136,7 @@ export default function TransactionsHubView({
   const [editingManual, setEditingManual] = useState<any>(null);
   const [submittingManual, setSubmittingManual] = useState(false);
   const [verifyingManualId, setVerifyingManualId] = useState<number | null>(null);
+  const [reviewManualTarget, setReviewManualTarget] = useState<any>(null);
   const [manualForm, setManualForm] = useState({
     customer_id: '',
     invoice_ids: [] as number[],
@@ -997,6 +998,43 @@ export default function TransactionsHubView({
         </div>
       )}
 
+      {pendingManualRows.length > 0 && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+          <span className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              Ada <strong className="font-mono">{pendingManualRows.length}</strong> pembayaran manual / Bot Telegram (
+              <strong className="font-mono tabular-nums">
+                {formatRp(pendingManualRows.reduce((s, r) => s + Number(r.amount || 0), 0))}
+              </strong>
+              ) menunggu verifikasi sebelum masuk total penerimaan sah.
+            </span>
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSubTab('log');
+                setLogFilter((p) => ({ ...p, statusScope: 'ALL' }));
+              }}
+              className="px-2.5 py-1 text-xs font-medium bg-white border border-amber-300 text-amber-900 rounded-md hover:bg-amber-100/60 whitespace-nowrap shrink-0"
+            >
+              Tampilkan di Log
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSubTab('manual');
+                setManualFilter((p) => ({ ...p, status: 'MENUNGGU_VERIFIKASI' }));
+              }}
+              className="px-2.5 py-1 text-xs font-medium bg-amber-700 text-white rounded-md hover:bg-amber-800 whitespace-nowrap shrink-0"
+            >
+              Tinjau Antrean
+            </button>
+          </div>
+        </div>
+      )}
+
       {pendingInvVerificationCount > 0 && (
         <div className="bg-amber-50 border border-amber-300 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
           <span className="flex items-center gap-2">
@@ -1679,11 +1717,11 @@ export default function TransactionsHubView({
                             <button
                               type="button"
                               disabled={verifyingManualId === m.id}
-                              onClick={() => handleVerifyManualPayment(m.id, 'APPROVE')}
+                              onClick={() => setReviewManualTarget(m)}
                               className="px-2.5 py-1 text-[11px] bg-emerald-600 text-white rounded-md hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-1 font-medium"
                             >
-                              <Check className="w-3 h-3" />
-                              Sah
+                              <Eye className="w-3 h-3" />
+                              Tinjau / Sah
                             </button>
                           )}
                           {m.verification_status !== 'DITOLAK' && (canVerifyManual || canRecordCash || canRecordBank || m.proof_data_url) ? (
@@ -1784,7 +1822,8 @@ export default function TransactionsHubView({
               >
                 <option value="ALL">Semua Sumber</option>
                 <option value="TRIPAY">Tripay</option>
-                <option value="MANUAL">Manual</option>
+                <option value="MANUAL">Manual (Tagihan)</option>
+                <option value="UMUM">Pemasukan Umum / Bot</option>
               </select>
 
               <select
@@ -2001,11 +2040,29 @@ export default function TransactionsHubView({
                               <button
                                 type="button"
                                 disabled={verifyingManualId === r.raw_id}
-                                onClick={() => handleVerifyManualPayment(r.raw_id, 'APPROVE')}
+                                onClick={() => {
+                                  const full =
+                                    pendingManualRows.find((x) => Number(x.id) === Number(r.raw_id)) ||
+                                    manualPayments.find((x) => Number(x.id) === Number(r.raw_id)) || {
+                                      id: r.raw_id,
+                                      payment_number: r.reference,
+                                      payment_date: r.tx_date,
+                                      customer_name: r.customer_name,
+                                      customer_code: r.customer_code,
+                                      invoice_summary: r.invoice_numbers,
+                                      payment_method_name: r.channel_name,
+                                      reference_number: r.secondary_ref,
+                                      amount: r.net_amount,
+                                      received_by_name: r.actor_name,
+                                      notes: r.notes || '',
+                                      proof_data_url: r.proof_data_url || '',
+                                    };
+                                  setReviewManualTarget(full);
+                                }}
                                 className="px-2 py-1 text-[11px] bg-emerald-600 text-white rounded hover:bg-emerald-700 disabled:opacity-50 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                               >
-                                <Check className="w-3 h-3" />
-                                Sah
+                                <Eye className="w-3 h-3" />
+                                Tinjau / Sah
                               </button>
                               <button
                                 type="button"
@@ -2384,6 +2441,144 @@ export default function TransactionsHubView({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {reviewManualTarget && (
+        <div
+          onClick={() => setReviewManualTarget(null)}
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden flex flex-col max-h-[90dvh]"
+          >
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2 bg-slate-50">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Tinjau Sebelum Disahkan — {reviewManualTarget.payment_number}
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Periksa pelanggan, akun/metode penerima, nominal, dan bukti sebelum jurnal diposting.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewManualTarget(null)}
+                className="p-1 text-slate-500 hover:text-slate-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 overflow-y-auto text-xs">
+              <div className="grid grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                <div>
+                  <div className="text-[10px] uppercase tracking-wide text-slate-500">Pelanggan</div>
+                  <div className="font-semibold text-slate-900 mt-0.5">{reviewManualTarget.customer_name || '-'}</div>
+                  {reviewManualTarget.customer_code && (
+                    <div className="font-mono text-[11px] text-slate-500">{reviewManualTarget.customer_code}</div>
+                  )}
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase tracking-wide text-slate-500">Nominal Pembayaran</div>
+                  <div className="text-base font-bold font-mono text-emerald-700 tabular-nums mt-0.5">
+                    {formatRp(reviewManualTarget.amount)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase tracking-wide text-slate-500">Metode / Akun Penerima</div>
+                  <div className="font-medium text-slate-900 mt-0.5">{reviewManualTarget.payment_method_name || '-'}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase tracking-wide text-slate-500">Tanggal Bayar</div>
+                  <div className="font-mono text-slate-800 mt-0.5">{formatDateID(reviewManualTarget.payment_date)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase tracking-wide text-slate-500">Invoice Terkait</div>
+                  <div className="font-mono text-slate-800 mt-0.5">
+                    {reviewManualTarget.invoice_summary || reviewManualTarget.invoice_number || 'Tanpa Invoice'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase tracking-wide text-slate-500">No. Referensi</div>
+                  <div className="font-mono text-slate-800 mt-0.5">
+                    {reviewManualTarget.reference_number || reviewManualTarget.destination_account || '-'}
+                  </div>
+                </div>
+                <div className="col-span-2">
+                  <div className="text-[10px] uppercase tracking-wide text-slate-500">Petugas / Sumber Input</div>
+                  <div className="text-slate-800 mt-0.5">{reviewManualTarget.received_by_name || '-'}</div>
+                </div>
+                {reviewManualTarget.notes && (
+                  <div className="col-span-2 pt-2 border-t border-slate-200">
+                    <div className="text-[10px] uppercase tracking-wide text-slate-500">Catatan / Deskripsi</div>
+                    <div className="text-slate-800 mt-0.5 whitespace-pre-wrap">{reviewManualTarget.notes}</div>
+                  </div>
+                )}
+              </div>
+
+              {reviewManualTarget.proof_data_url ? (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-slate-600">Lampiran Bukti Transfer</div>
+                  <img
+                    src={reviewManualTarget.proof_data_url}
+                    alt={`Bukti ${reviewManualTarget.payment_number}`}
+                    className="w-full max-h-60 object-contain rounded-lg border border-slate-200 bg-slate-50"
+                  />
+                </div>
+              ) : (
+                <div className="text-[11px] text-slate-500 bg-slate-50 border border-dashed border-slate-200 rounded-lg px-3 py-2">
+                  Tidak ada lampiran foto bukti transfer.
+                </div>
+              )}
+            </div>
+            <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {(canVerifyManual || canRecordCash || canRecordBank) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = reviewManualTarget;
+                      setReviewManualTarget(null);
+                      openEditManualModal(target);
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium border border-slate-300 bg-white text-slate-700 rounded-lg hover:bg-slate-100 inline-flex items-center gap-1"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Edit Dulu
+                  </button>
+                )}
+                {canVerifyManual && (
+                  <button
+                    type="button"
+                    disabled={verifyingManualId === reviewManualTarget.id}
+                    onClick={async () => {
+                      const id = reviewManualTarget.id;
+                      setReviewManualTarget(null);
+                      await handleVerifyManualPayment(id, 'REJECT');
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200 rounded-lg hover:bg-rose-100 inline-flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Tolak
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={verifyingManualId === reviewManualTarget.id}
+                onClick={async () => {
+                  const id = reviewManualTarget.id;
+                  setReviewManualTarget(null);
+                  await handleVerifyManualPayment(id, 'APPROVE');
+                }}
+                className="px-4 py-1.5 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Check className="w-3.5 h-3.5" />
+                Konfirmasi Sahkan
+              </button>
+            </div>
           </div>
         </div>
       )}

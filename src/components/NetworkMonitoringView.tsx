@@ -806,6 +806,8 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
   // OLT tab filter
   const [selectedOltId, setSelectedOltId] = useState<string>('ALL');
   const [selectedPort, setSelectedPort] = useState<OltPortItem | null>(null);
+  const [portModalFilter, setPortModalFilter] = useState<'ALL' | 'online' | 'weak' | 'offline'>('ALL');
+  const [portModalSearch, setPortModalSearch] = useState('');
 
   // Drawers & Modals
   const [detailClient, setDetailClient] = useState<PppoeClientPreview | null>(null);
@@ -3686,7 +3688,15 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     </tr>
                   ) : (
                     filteredPorts.map((p) => (
-                    <tr key={p.id} onClick={() => setSelectedPort(p)} className="cursor-pointer transition-colors">
+                    <tr
+                      key={p.id}
+                      onClick={() => {
+                        setPortModalFilter('ALL');
+                        setPortModalSearch('');
+                        setSelectedPort(p);
+                      }}
+                      className="cursor-pointer transition-colors"
+                    >
                       <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         {p.oltName}
                       </td>
@@ -5476,62 +5486,174 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
       )}
 
       {/* ==================== MODAL: PRATINJAU PORT PON ==================== */}
-      {selectedPort && (
-        <div
-          onClick={() => setSelectedPort(null)}
-          className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4"
-        >
+      {selectedPort && (() => {
+        const weakCut = tgConfig.weakSignalDbm;
+        const enriched = portClients.map((c) => {
+          const isOffline = c.status === 'offline';
+          const isWeak = !isOffline && c.rxDbm !== null && c.rxDbm <= weakCut;
+          const bucket: 'online' | 'weak' | 'offline' = isOffline ? 'offline' : isWeak ? 'weak' : 'online';
+          return { ...c, isOffline, isWeak, bucket };
+        });
+        const cntOnline = enriched.filter((c) => c.bucket === 'online').length;
+        const cntWeak = enriched.filter((c) => c.bucket === 'weak').length;
+        const cntOffline = enriched.filter((c) => c.bucket === 'offline').length;
+        const qPort = portModalSearch.trim().toLowerCase();
+        const visibleClients = enriched
+          .filter((c) => (portModalFilter === 'ALL' ? true : c.bucket === portModalFilter))
+          .filter((c) =>
+            !qPort
+              ? true
+              : c.customerName.toLowerCase().includes(qPort) || c.pppoeUser.toLowerCase().includes(qPort),
+          )
+          .sort((a, b) => {
+            const rank = { offline: 0, weak: 1, online: 2 };
+            if (rank[a.bucket] !== rank[b.bucket]) return rank[a.bucket] - rank[b.bucket];
+            const ar = a.rxDbm ?? 999;
+            const br = b.rxDbm ?? 999;
+            return ar - br;
+          });
+
+        return (
           <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden"
+            onClick={() => setSelectedPort(null)}
+            className="fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4"
           >
-            <div className="px-5 py-3.5 border-b border-slate-300 dark:border-slate-600 flex items-start justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {selectedPort.oltName} · {selectedPort.portLabel}
-                </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-300">
-                  {selectedPort.onuOnline}/{selectedPort.onuTotal} ONU aktif · Terlemah {formatDbm(selectedPort.worstRxDbm)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSelectedPort(null)}
-                className="p-1 text-slate-600 dark:text-slate-300 hover:text-slate-700 dark:hover:text-slate-200"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-2 max-h-[60dvh] overflow-y-auto">
-              {portClients.length === 0 ? (
-                <div className="text-xs text-slate-600 dark:text-slate-300 py-6 text-center">
-                  Belum ada sampel pelanggan di port ini (pratinjau UI).
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[85dvh]"
+            >
+              <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    {selectedPort.oltName} · {selectedPort.portLabel}
+                  </h3>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    {selectedPort.onuOnline}/{selectedPort.onuTotal} ONU aktif · Terlemah {formatDbm(selectedPort.worstRxDbm)} · Batas lemah ≤ {weakCut} dBm
+                  </p>
                 </div>
-              ) : (
-                portClients.map((c) => (
-                  <div
-                    key={c.id}
-                    className="flex items-center justify-between gap-3 py-2 border-b border-slate-300 dark:border-slate-600 last:border-b-0 text-xs"
+                <button
+                  type="button"
+                  onClick={() => setSelectedPort(null)}
+                  className="p-1 text-slate-600 dark:text-slate-300 hover:text-slate-800 dark:hover:text-slate-100"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => setPortModalFilter('ALL')}
+                    className={`px-2 py-1 rounded border transition-colors ${
+                      portModalFilter === 'ALL'
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-600'
+                    }`}
                   >
-                    <div className="min-w-0">
-                      <div className="font-medium text-slate-900 dark:text-slate-100 truncate">{c.customerName}</div>
-                      <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
-                        {c.pppoeUser} · {c.area}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                        {formatDbm(c.rxDbm)}
-                      </span>
-                      {renderStatusLabel(c.status, c.disconnectCause)}
-                    </div>
+                    Semua ({enriched.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPortModalFilter('online')}
+                    className={`px-2 py-1 rounded border transition-colors ${
+                      portModalFilter === 'online'
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    }`}
+                  >
+                    Online ({cntOnline})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPortModalFilter('weak')}
+                    className={`px-2 py-1 rounded border transition-colors ${
+                      portModalFilter === 'weak'
+                        ? 'bg-amber-600 text-white border-amber-600'
+                        : 'bg-amber-50 text-amber-800 border-amber-200'
+                    }`}
+                  >
+                    Lemah ({cntWeak})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPortModalFilter('offline')}
+                    className={`px-2 py-1 rounded border transition-colors ${
+                      portModalFilter === 'offline'
+                        ? 'bg-rose-700 text-white border-rose-700'
+                        : 'bg-rose-50 text-rose-800 border-rose-200'
+                    }`}
+                  >
+                    Offline ({cntOffline})
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={portModalSearch}
+                  onChange={(e) => setPortModalSearch(e.target.value)}
+                  placeholder="Cari nama / MAC..."
+                  className="px-2.5 py-1 text-xs border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 w-40"
+                />
+              </div>
+
+              <div className="p-3 space-y-1.5 overflow-y-auto flex-1">
+                {visibleClients.length === 0 ? (
+                  <div className="text-xs text-slate-600 dark:text-slate-300 py-8 text-center">
+                    {portClients.length === 0
+                      ? 'Belum ada data ONU terbaca di port ini.'
+                      : 'Tidak ada ONU sesuai filter/pencarian.'}
                   </div>
-                ))
-              )}
+                ) : (
+                  visibleClients.map((c) => {
+                    const rowTone =
+                      c.bucket === 'offline'
+                        ? 'bg-rose-50/70 dark:bg-rose-950/30 border-rose-200 dark:border-rose-900/60'
+                        : c.bucket === 'weak'
+                        ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900/60'
+                        : 'bg-emerald-50/40 dark:bg-emerald-950/20 border-emerald-200/70 dark:border-emerald-900/40';
+                    const dbmColor =
+                      c.rxDbm === null
+                        ? 'text-slate-400 dark:text-slate-500'
+                        : c.rxDbm <= -30
+                        ? 'text-rose-700 dark:text-rose-300 font-semibold'
+                        : c.rxDbm <= weakCut
+                        ? 'text-amber-700 dark:text-amber-300 font-semibold'
+                        : 'text-emerald-700 dark:text-emerald-300 font-medium';
+                    return (
+                      <div
+                        key={c.id}
+                        className={`flex items-center justify-between gap-3 px-3 py-2 rounded-lg border text-xs ${rowTone}`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-slate-900 dark:text-slate-100 truncate">
+                            {c.customerName}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-600 dark:text-slate-300 truncate">
+                            {c.pppoeUser} · {c.area}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-3 shrink-0">
+                          <span className={`font-mono tabular-nums ${dbmColor}`}>
+                            {formatDbm(c.rxDbm)}
+                          </span>
+                          {c.bucket === 'weak' ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                              Lemah
+                            </span>
+                          ) : (
+                            renderStatusLabel(c.status, c.disconnectCause)
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ==================== MODAL: PRATINJAU REMOTE MODEM ==================== */}
       {modemClient && (

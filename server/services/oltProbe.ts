@@ -238,6 +238,20 @@ export function snmpV2cGetSystemInfo(
   community: string,
   timeoutMs = 2500,
 ): Promise<{ ok: boolean; latencyMs: number; sysDescr: string; sysUpTime: string; sysName: string; error: string }> {
+  const attempt = () =>
+    snmpV2cGetSystemInfoOnce(host, port, community, timeoutMs);
+  return attempt().then((first) => {
+    if (first.ok || !community) return first;
+    return attempt();
+  });
+}
+
+function snmpV2cGetSystemInfoOnce(
+  host: string,
+  port: number,
+  community: string,
+  timeoutMs = 2500,
+): Promise<{ ok: boolean; latencyMs: number; sysDescr: string; sysUpTime: string; sysName: string; error: string }> {
   return new Promise((resolve) => {
     if (!community) {
       resolve({ ok: false, latencyMs: 0, sysDescr: '', sysUpTime: '', sysName: '', error: 'Community SNMP belum diisi' });
@@ -540,8 +554,19 @@ export async function snmpV2cWalk(
         }
       });
 
+    const sendGetNextWithRetry = async (oid: string): Promise<SnmpWalkEntry | null> => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const res = await sendGetNext(oid);
+        if (res) return res;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 80));
+        }
+      }
+      return null;
+    };
+
     for (let i = 0; i < maxRows; i++) {
-      const next = await sendGetNext(currentOid);
+      const next = await sendGetNextWithRetry(currentOid);
       if (!next) break;
       entries.push(next);
       currentOid = next.oid;
@@ -560,18 +585,23 @@ export async function snmpV2cWalk(
 export async function probeVsolEponOnus(
   target: OltProbeTarget,
   snmpCommunity: string,
-): Promise<{ ponPorts: LivePonPortSummary[]; onus: LiveOltOnu[]; onuNote: string }> {
+): Promise<{
+  ponPorts: LivePonPortSummary[];
+  onus: LiveOltOnu[];
+  onuNote: string;
+  stats: { macCount: number; statusCount: number; nameCount: number; rxCount: number };
+}> {
   if (!target.enabled || !snmpCommunity || target.vendor.toLowerCase() !== 'vsol') {
-    return { ponPorts: [], onus: [], onuNote: '' };
+    return { ponPorts: [], onus: [], onuNote: '', stats: { macCount: 0, statusCount: 0, nameCount: 0, rxCount: 0 } };
   }
 
   // Standard VSOL V1600D EPON ONU authInfo2 table: 1.3.6.1.4.1.37950.1.1.5.12.1.25.1.<col>.<pon>.<onu>
   // .4 = lineStatus2 (1=online, 0=offline), .5 = MAC, .9 = ONU name/desc
   // Optical RX power: 1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.7.<pon>.<onu>
-  const macRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.5', 1800, 320);
-  const statusRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.4', 1800, 320);
-  const nameRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.9', 1800, 320);
-  const rxRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.7', 1800, 320);
+  const macRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.5', 1400, 320);
+  const statusRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.4', 1400, 320);
+  const nameRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.9', 1400, 320);
+  const rxRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.7', 1400, 320);
 
   const onuMap = new Map<string, LiveOltOnu>();
   const ensureOnu = (ponPort: number, onuId: number) => {
@@ -642,6 +672,12 @@ export async function probeVsolEponOnus(
     }
   }
 
+  const stats = {
+    macCount: macRows.length,
+    statusCount: statusRows.length,
+    nameCount: nameRows.length,
+    rxCount: rxRows.length,
+  };
   const onus = Array.from(onuMap.values()).sort((a, b) => a.ponPort - b.ponPort || a.onuId - b.onuId);
   if (onus.length === 0) {
     return {
@@ -649,6 +685,7 @@ export async function probeVsolEponOnus(
       onus: [],
       onuNote:
         'SNMP sistem OK, tetapi tabel ONU/dBm firmware VSOL ini belum merespon OID standar 37950.1.1.5.12. Jalankan snmpwalk di VPS untuk mencocokkan OID firmware Anda.',
+      stats,
     };
   }
 
@@ -689,5 +726,5 @@ export async function probeVsolEponOnus(
       };
     });
 
-  return { ponPorts, onus, onuNote: '' };
+  return { ponPorts, onus, onuNote: '', stats };
 }

@@ -1601,13 +1601,55 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
   let oltStatuses = cachedOltStatuses;
   if (shouldPollOlts) {
     const shouldWalkOnus = forceSaveSample || nowPollMs - lastOltOnuWalkMs >= 60_000 || lastOltOnuWalkMs === 0;
+    let anyVsolWalkSucceeded = false;
+    let anyVsolEnabled = false;
     oltStatuses = await Promise.all(
       (cfg.olts || []).map(async (olt) => {
         const comm = getOltCommunity(olt.id);
         const base = await probeOltDevice(olt, comm);
         if (base.enabled && base.snmpOk && olt.vendor.toLowerCase() === 'vsol' && shouldWalkOnus) {
-          const walk = await probeVsolEponOnus(olt, comm).catch(() => ({ ponPorts: [], onus: [], onuNote: '' }));
-          cachedOltOnuMap.set(olt.id, walk);
+          anyVsolEnabled = true;
+          const prev = cachedOltOnuMap.get(olt.id);
+          const walk = await probeVsolEponOnus(olt, comm).catch(() => null);
+          if (walk && walk.onus.length > 0) {
+            // If walk was significantly smaller than previous cache (< 50%), keep previous cache to avoid flickering
+            if (prev && prev.onus.length > 0 && walk.onus.length < prev.onus.length * 0.5) {
+              // Keep last good snapshot, don't clobber
+            } else {
+              // Merge previous rxDbm/name only when current walk missed them on online ONUs (partial SNMP drop)
+              if (prev && prev.onus.length > 0 && walk.stats.rxCount < prev.onus.length * 0.35) {
+                const prevByKey = new Map(prev.onus.map((o) => [`${o.ponPort}.${o.onuId}`, o]));
+                const mergedOnus = walk.onus.map((o) => {
+                  const p = prevByKey.get(`${o.ponPort}.${o.onuId}`);
+                  if (!p) return o;
+                  return {
+                    ...o,
+                    name: o.name.startsWith('ONU ') && p.name && !p.name.startsWith('ONU ') ? p.name : o.name,
+                    macAddress: o.macAddress || p.macAddress,
+                    rxDbm: o.status === 'online' && o.rxDbm === null && p.rxDbm !== null ? p.rxDbm : o.rxDbm,
+                  };
+                });
+                cachedOltOnuMap.set(olt.id, {
+                  ponPorts: walk.ponPorts,
+                  onus: mergedOnus,
+                  onuNote: walk.onuNote,
+                });
+              } else {
+                cachedOltOnuMap.set(olt.id, {
+                  ponPorts: walk.ponPorts,
+                  onus: walk.onus,
+                  onuNote: walk.onuNote,
+                });
+              }
+              anyVsolWalkSucceeded = true;
+            }
+          } else if (walk && (!prev || prev.onus.length === 0)) {
+            cachedOltOnuMap.set(olt.id, {
+              ponPorts: walk.ponPorts,
+              onus: walk.onus,
+              onuNote: walk.onuNote,
+            });
+          }
         }
         const extra = cachedOltOnuMap.get(olt.id);
         return {
@@ -1618,7 +1660,9 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
         };
       }),
     );
-    if (shouldWalkOnus) lastOltOnuWalkMs = nowPollMs;
+    if (shouldWalkOnus && (!anyVsolEnabled || anyVsolWalkSucceeded)) {
+      lastOltOnuWalkMs = nowPollMs;
+    }
     cachedOltStatuses = oltStatuses;
     lastOltPollMs = nowPollMs;
   }
