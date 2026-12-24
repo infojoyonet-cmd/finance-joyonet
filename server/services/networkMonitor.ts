@@ -55,9 +55,11 @@ export interface NetworkMonitorConfig {
     notifyIspLoss: boolean;
     notifyRouterDown: boolean;
     notifyPppoeOffline: boolean;
+    notifyMassOutage: boolean;
     notifyRecovery: boolean;
     dailyDigestEnabled: boolean;
     dailyDigestTime: string;
+    ignoredPppoeKeywords: string;
   };
 }
 
@@ -208,9 +210,11 @@ const DEFAULT_CONFIG: NetworkMonitorConfig = {
     notifyIspLoss: true,
     notifyRouterDown: true,
     notifyPppoeOffline: true,
+    notifyMassOutage: true,
     notifyRecovery: true,
     dailyDigestEnabled: true,
     dailyDigestTime: '07:00',
+    ignoredPppoeKeywords: 'nonaktif,off sementara,cuti,berhenti,stop,cabut,tutup',
   },
 };
 
@@ -271,6 +275,8 @@ const alertState = {
   pppoeAlerted: new Set<string>(),
   pppoeLastChangeAt: new Map<string, number>(),
   knownPppoeOnline: new Set<string>(),
+  pppoeBaselineOffline: new Set<string>(),
+  pppoeBaselineInitialized: false,
 };
 
 export function registerNetworkAlertSender(fn: AlertSenderFn) {
@@ -614,12 +620,18 @@ export function saveNetworkConfig(input: {
       notifyRouterDown: al.notifyRouterDown !== undefined ? Boolean(al.notifyRouterDown) : cur.alerts.notifyRouterDown,
       notifyPppoeOffline:
         al.notifyPppoeOffline !== undefined ? Boolean(al.notifyPppoeOffline) : cur.alerts.notifyPppoeOffline,
+      notifyMassOutage:
+        al.notifyMassOutage !== undefined ? Boolean(al.notifyMassOutage) : cur.alerts.notifyMassOutage,
       notifyRecovery: al.notifyRecovery !== undefined ? Boolean(al.notifyRecovery) : cur.alerts.notifyRecovery,
       dailyDigestEnabled:
         al.dailyDigestEnabled !== undefined ? Boolean(al.dailyDigestEnabled) : cur.alerts.dailyDigestEnabled,
       dailyDigestTime: /^\d{2}:\d{2}$/.test(String(al.dailyDigestTime || ''))
         ? String(al.dailyDigestTime)
         : cur.alerts.dailyDigestTime,
+      ignoredPppoeKeywords:
+        typeof al.ignoredPppoeKeywords === 'string'
+          ? al.ignoredPppoeKeywords.trim().slice(0, 300)
+          : cur.alerts.ignoredPppoeKeywords,
     },
   };
 
@@ -815,7 +827,18 @@ function rosRestRequest(opts: {
     req.on('timeout', () => {
       req.destroy(new Error('Timeout menghubungi RouterOS'));
     });
-    req.on('error', (err) => reject(err));
+    req.on('error', (err: any) => {
+      const msg = String(err?.message || err || '');
+      if (/wrong version number/i.test(msg)) {
+        reject(
+          new Error(
+            `Port ${opts.port} memakai HTTP biasa (bukan HTTPS). Matikan centang "Pakai HTTPS (rest-ssl)" atau ubah port ke 443 (www-ssl).`,
+          ),
+        );
+        return;
+      }
+      reject(err);
+    });
     if (payload) req.write(payload);
     req.end();
   });
@@ -1179,64 +1202,105 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
     }
   }
 
-  // 3) PPPoE offline & mass outage summary
-  if (cfg.alerts.notifyPppoeOffline && snap.routers.ccr2004.reachable) {
-    const newlyOffline: LivePppoeSession[] = [];
-    for (const s of snap.pppoe.sessions) {
-      if (s.status === 'offline') {
-        if (!alertState.pppoeOfflineSince.has(s.username)) {
-          alertState.pppoeOfflineSince.set(s.username, nowMs);
-        }
-        const downMin = (nowMs - (alertState.pppoeOfflineSince.get(s.username) || nowMs)) / 60000;
-        const lastChg = alertState.pppoeLastChangeAt.get(s.username) || 0;
-        const cooled = nowMs - lastChg >= cfg.alerts.flapCooldownMinutes * 60_000 || lastChg === 0;
-        if (!alertState.pppoeAlerted.has(s.username) && downMin >= cfg.alerts.offlineDelayMinutes && cooled) {
-          newlyOffline.push(s);
-          alertState.pppoeAlerted.add(s.username);
-          alertState.pppoeLastChangeAt.set(s.username, nowMs);
-        }
-      } else {
-        if (alertState.pppoeAlerted.has(s.username)) {
-          const downMin = (nowMs - (alertState.pppoeOfflineSince.get(s.username) || nowMs)) / 60000;
-          alertState.pppoeAlerted.delete(s.username);
-          alertState.pppoeLastChangeAt.set(s.username, nowMs);
-          if (cfg.alerts.notifyRecovery) {
-            await emitAlert({
-              alertKey: `pppoe:${s.username}:rec`,
-              severity: 'info',
-              category: 'pppoe',
-              title: `🟢 Pelanggan Kembali Online`,
-              lines: [`PPPoE: ${s.username}`, `IP baru: ${s.ipAddress || '—'}`, `Durasi offline: ${formatDurationMinutes(downMin)}`],
-              targetTab: 'overview',
-            });
-          }
-        }
-        alertState.pppoeOfflineSince.delete(s.username);
-        alertState.knownPppoeOnline.add(s.username);
-      }
-    }
+  // 3) PPPoE offline & mass outage summary (ignore pre-existing offline baseline & muted/inactive keywords)
+  if (
+    snap.routers.ccr2004.reachable &&
+    snap.pppoe.sessions.length > 0 &&
+    (cfg.alerts.notifyPppoeOffline || cfg.alerts.notifyMassOutage || cfg.alerts.notifyRecovery)
+  ) {
+    const ignoredTerms = String(cfg.alerts.ignoredPppoeKeywords || '')
+      .split(',')
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
+    const isMutedPppoe = (s: LivePppoeSession) => {
+      if (ignoredTerms.length === 0) return false;
+      const hay = `${s.comment || ''} ${s.profile || ''}`.toLowerCase();
+      return ignoredTerms.some((term) => hay.includes(term));
+    };
 
-    if (newlyOffline.length >= cfg.alerts.massOutageThreshold) {
-      const sampleNames = newlyOffline.slice(0, 6).map((x) => x.username).join(', ');
-      await emitAlert({
-        alertKey: `mass:${Date.now()}`,
-        severity: 'critical',
-        category: 'mass-outage',
-        title: `🔴 Gangguan Massal PPPoE (${newlyOffline.length} pelanggan)`,
-        lines: [`Melewati ambang ${cfg.alerts.offlineDelayMinutes} menit`, `Akun: ${sampleNames}${newlyOffline.length > 6 ? '...' : ''}`],
-        targetTab: 'overview',
-        bypassQuietHours: true,
-      });
-    } else if (newlyOffline.length > 0) {
-      for (const s of newlyOffline.slice(0, 3)) {
-        await emitAlert({
-          alertKey: `pppoe:${s.username}`,
-          severity: 'warning',
-          category: 'pppoe',
-          title: `🔴 Pelanggan Offline`,
-          lines: [`PPPoE: ${s.username}${s.comment ? ` (${s.comment})` : ''}`, `Durasi: > ${cfg.alerts.offlineDelayMinutes} menit`],
-          targetTab: 'overview',
-        });
+    // Baseline pass on first boot so already-offline/inactive accounts never trigger fake "Gangguan Massal"
+    if (!alertState.pppoeBaselineInitialized) {
+      alertState.pppoeBaselineInitialized = true;
+      for (const s of snap.pppoe.sessions) {
+        if (s.status === 'offline') {
+          alertState.pppoeBaselineOffline.add(s.username);
+        } else {
+          alertState.knownPppoeOnline.add(s.username);
+        }
+      }
+    } else {
+      const newlyOffline: LivePppoeSession[] = [];
+      for (const s of snap.pppoe.sessions) {
+        if (isMutedPppoe(s)) {
+          alertState.pppoeOfflineSince.delete(s.username);
+          alertState.pppoeAlerted.delete(s.username);
+          continue;
+        }
+        if (s.status === 'offline') {
+          // Skip accounts that were already offline at startup until they come online at least once
+          if (alertState.pppoeBaselineOffline.has(s.username)) {
+            continue;
+          }
+          if (!alertState.pppoeOfflineSince.has(s.username)) {
+            alertState.pppoeOfflineSince.set(s.username, nowMs);
+          }
+          const downMin = (nowMs - (alertState.pppoeOfflineSince.get(s.username) || nowMs)) / 60000;
+          const lastChg = alertState.pppoeLastChangeAt.get(s.username) || 0;
+          const cooled = nowMs - lastChg >= cfg.alerts.flapCooldownMinutes * 60_000 || lastChg === 0;
+          if (!alertState.pppoeAlerted.has(s.username) && downMin >= cfg.alerts.offlineDelayMinutes && cooled) {
+            newlyOffline.push(s);
+            alertState.pppoeAlerted.add(s.username);
+            alertState.pppoeLastChangeAt.set(s.username, nowMs);
+          }
+        } else {
+          alertState.pppoeBaselineOffline.delete(s.username);
+          if (alertState.pppoeAlerted.has(s.username)) {
+            const downMin = (nowMs - (alertState.pppoeOfflineSince.get(s.username) || nowMs)) / 60000;
+            alertState.pppoeAlerted.delete(s.username);
+            alertState.pppoeLastChangeAt.set(s.username, nowMs);
+            if (cfg.alerts.notifyRecovery) {
+              await emitAlert({
+                alertKey: `pppoe:${s.username}:rec`,
+                severity: 'info',
+                category: 'pppoe',
+                title: `🟢 Pelanggan Kembali Online`,
+                lines: [`PPPoE: ${s.username}`, `IP baru: ${s.ipAddress || '—'}`, `Durasi offline: ${formatDurationMinutes(downMin)}`],
+                targetTab: 'overview',
+              });
+            }
+          }
+          alertState.pppoeOfflineSince.delete(s.username);
+          alertState.knownPppoeOnline.add(s.username);
+        }
+      }
+
+      if (newlyOffline.length >= cfg.alerts.massOutageThreshold) {
+        if (cfg.alerts.notifyMassOutage) {
+          const sampleNames = newlyOffline.slice(0, 6).map((x) => x.username).join(', ');
+          await emitAlert({
+            alertKey: `mass:${Date.now()}`,
+            severity: 'critical',
+            category: 'mass-outage',
+            title: `🔴 Gangguan Massal PPPoE (${newlyOffline.length} pelanggan)`,
+            lines: [
+              `Melewati ambang ${cfg.alerts.offlineDelayMinutes} menit (akun off sementara / nonaktif dikecualikan)`,
+              `Akun: ${sampleNames}${newlyOffline.length > 6 ? '...' : ''}`,
+            ],
+            targetTab: 'overview',
+            bypassQuietHours: true,
+          });
+        }
+      } else if (cfg.alerts.notifyPppoeOffline && newlyOffline.length > 0) {
+        for (const s of newlyOffline.slice(0, 3)) {
+          await emitAlert({
+            alertKey: `pppoe:${s.username}`,
+            severity: 'warning',
+            category: 'pppoe',
+            title: `🔴 Pelanggan Offline`,
+            lines: [`PPPoE: ${s.username}${s.comment ? ` (${s.comment})` : ''}`, `Durasi: > ${cfg.alerts.offlineDelayMinutes} menit`],
+            targetTab: 'overview',
+          });
+        }
       }
     }
   }
@@ -1616,9 +1680,9 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
     }
   }
 
-  // Save sample to SQLite every ~60s (or when forced)
+  // Save sample to SQLite every ~15s (or when forced) so live charts move smoothly
   const nowMs = Date.now();
-  if ((rbStatus.reachable || ccrStatus.reachable) && (forceSaveSample || nowMs - lastSamplePersistMs >= 60_000)) {
+  if ((rbStatus.reachable || ccrStatus.reachable) && (forceSaveSample || nowMs - lastSamplePersistMs >= 15_000)) {
     lastSamplePersistMs = nowMs;
     try {
       const db = getDb();
@@ -1691,7 +1755,7 @@ export function getNetworkStatusPayload() {
   const history = db
     .prepare(
       `SELECT recorded_at, isp1_rx_mbps, isp2_rx_mbps, rb_to_ccr_down_mbps, ccr_used_down_mbps, pppoe_online, pppoe_offline
-       FROM network_traffic_samples ORDER BY id DESC LIMIT 60`,
+       FROM network_traffic_samples ORDER BY id DESC LIMIT 240`,
     )
     .all()
     .reverse();
@@ -1768,7 +1832,11 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
         title: '🔴 RB4011 Belum Terhubung',
         lines: [
           `Alasan: ${snap.routers.rb4011.error || 'Timeout / API belum siap'}`,
-          `${ccrOk ? '🟢' : '🔴'} CCR2004: ${ccrOk ? `OK (CPU ${snap.routers.ccr2004.cpuPct}%)` : snap.routers.ccr2004.error || 'Belum terhubung'}`,
+          `${ccrOk ? '🟢' : '🔴'} CCR2004: ${
+            ccrOk
+              ? `OK · CPU ${snap.routers.ccr2004.cpuPct}% · Terpakai ${snap.ccrUsedDownMbps.toFixed(1).replace('.', ',')} Mbps · PPPoE ${snap.pppoe.online}/${snap.pppoe.totalConfigured}`
+              : snap.routers.ccr2004.error || 'Belum terhubung'
+          }`,
           `${snap.wgTunnel.status === 'terhubung' ? '🟢' : '🔴'} WireGuard: ${snap.wgTunnel.status} (${snap.wgTunnel.handshakeSecondsAgo >= 0 ? `${snap.wgTunnel.handshakeSecondsAgo} dtk lalu` : '—'})`,
           'Cek user API read-only (policy: read,api,rest-api), password, & nama interface di Monitoring → Sinkron & Tunnel → Koneksi Server.',
         ],

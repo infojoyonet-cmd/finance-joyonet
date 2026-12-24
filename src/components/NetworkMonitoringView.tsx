@@ -128,9 +128,11 @@ interface LiveServerConfig {
     notifyIspLoss: boolean;
     notifyRouterDown: boolean;
     notifyPppoeOffline: boolean;
+    notifyMassOutage: boolean;
     notifyRecovery: boolean;
     dailyDigestEnabled: boolean;
     dailyDigestTime: string;
+    ignoredPppoeKeywords: string;
   };
 }
 
@@ -943,12 +945,23 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
         setTgNetChatId(data.telegramNetworkChatId || '');
         setTgNetTopicId(data.telegramNetworkTopicId || '');
         if (data.config?.alerts) {
+          const al = data.config.alerts;
           setTgConfig((prev) => ({
             ...prev,
-            offlineDelayMinutes: data.config.alerts.offlineDelayMinutes,
-            ispLossDelaySeconds: data.config.alerts.ispLossDelaySeconds,
-            quietHoursEnabled: data.config.alerts.quietHoursEnabled,
-            quietHoursRange: `${data.config.alerts.quietHoursStart}–${data.config.alerts.quietHoursEnd}`,
+            offlineDelayMinutes: al.offlineDelayMinutes,
+            ispLossDelaySeconds: al.ispLossDelaySeconds,
+            ispLossPercentThreshold: al.ispLossPercentThreshold,
+            ispReminderMinutes: al.ispReminderMinutes,
+            massOutageThreshold: al.massOutageThreshold,
+            flapCooldownMinutes: al.flapCooldownMinutes,
+            quietHoursEnabled: al.quietHoursEnabled,
+            quietHoursRange: `${al.quietHoursStart}–${al.quietHoursEnd}`,
+            notifyIspLoss: al.notifyIspLoss,
+            notifyOffline: al.notifyPppoeOffline,
+            notifyMassOutage: al.notifyMassOutage !== undefined ? al.notifyMassOutage : true,
+            notifyRecovery: al.notifyRecovery,
+            notifyDailyDigest: al.dailyDigestEnabled,
+            dailyDigestTime: al.dailyDigestTime || prev.dailyDigestTime,
           }));
         }
       }
@@ -1155,8 +1168,12 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
       setRb4011Password('');
       setCcr2004Password('');
       setOltCommunities({});
+      setTestConnResult(null);
       await loadNetworkStatus(true);
-      setCfgNotice({ kind: 'ok', text: 'Konfigurasi router, 3 OLT & topic bot_monitoring berhasil disimpan terenkripsi.' });
+      setCfgNotice({
+        kind: 'ok',
+        text: 'Konfigurasi router, 3 OLT & topic bot_monitoring berhasil disimpan terenkripsi. Klik Tes Koneksi untuk memverifikasi status terbaru.',
+      });
     } catch (err: any) {
       setCfgNotice({ kind: 'err', text: err?.message || 'Gagal menyimpan konfigurasi server.' });
     } finally {
@@ -1215,11 +1232,20 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
       const res = await apiFetch<ConnectionTestResult>('/api/network/test-connection', { method: 'POST' });
       setTestConnResult(res);
       await loadNetworkStatus(false);
+      const rbOk = res.rb4011.reachable;
+      const ccrOk = res.ccr2004.reachable;
       setCfgNotice({
-        kind: res.ok ? 'ok' : 'err',
-        text: res.ok
-          ? 'Minimal satu perangkat jaringan / WireGuard berhasil dijangkau.'
-          : 'Belum bisa menjangkau RB4011 / CCR2004. Pastikan berjalan di VPS yang sama dengan wg0.',
+        kind: rbOk && ccrOk ? 'ok' : rbOk || ccrOk ? 'ok' : 'err',
+        text:
+          rbOk && ccrOk
+            ? 'RB4011 dan CCR2004 keduanya terhubung & membaca data live.'
+            : rbOk
+              ? 'RB4011 terhubung, tetapi CCR2004 masih gagal — cek detail di kotak CCR2004.'
+              : ccrOk
+                ? 'CCR2004 terhubung, tetapi RB4011 masih gagal — cek detail di kotak RB4011.'
+                : res.wgTunnel.status === 'terhubung'
+                  ? 'WireGuard terhubung, tetapi API RB4011 & CCR2004 gagal — cek detail error di bawah.'
+                  : 'Belum bisa menjangkau RB4011 / CCR2004. Pastikan berjalan di VPS yang sama dengan wg0.',
       });
     } catch (err: any) {
       setCfgNotice({ kind: 'err', text: err?.message || 'Gagal menguji koneksi server.' });
@@ -1350,36 +1376,43 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
     const base = INITIAL_BANDWIDTH_SERIES[timeframe];
     if (isLiveMode && liveSnap) {
       const liveBuf = serverStatus?.liveSeries || [];
-      if (timeframe === '15m' && liveBuf.length >= 2) {
+      const hist = serverStatus?.history || [];
+      if ((timeframe === '15m' && liveBuf.length >= 2) || (timeframe === '1h' && liveBuf.length >= 2 && hist.length < 10)) {
         const sentArr = liveBuf.map((p) => Number(p.sent.toFixed(1)));
+        const usedArr = liveBuf.map((p) => Number(p.used.toFixed(1)));
+        const peakVal = Math.max(...sentArr, 0) > 0 ? Math.max(...sentArr) : Math.max(...usedArr, 0);
+        const peakLabel = Math.max(...sentArr, 0) > 0 ? 'Puncak' : 'Puncak CCR';
         return {
           labels: liveBuf.map((p) => p.time),
           isp1: liveBuf.map((p) => Number(p.isp1.toFixed(1))),
           isp2: liveBuf.map((p) => Number(p.isp2.toFixed(1))),
           sent: sentArr,
-          used: liveBuf.map((p) => Number(p.used.toFixed(1))),
-          peakNote: `Live (${liveBuf.length} sampel) · Puncak ${Math.max(...sentArr).toFixed(1).replace('.', ',')} Mbps`,
+          used: usedArr,
+          peakNote: `Live (${liveBuf.length} sampel) · ${peakLabel} ${peakVal.toFixed(1).replace('.', ',')} Mbps`,
         };
       }
-      const hist = serverStatus?.history || [];
       if (hist.length >= 2) {
-        const sentArr = hist.map((h) => Math.round(h.rb_to_ccr_down_mbps));
+        const sentArr = hist.map((h) => Number(Number(h.rb_to_ccr_down_mbps || 0).toFixed(1)));
+        const usedArr = hist.map((h) => Number(Number(h.ccr_used_down_mbps || 0).toFixed(1)));
+        const peakVal = Math.max(...sentArr, 0) > 0 ? Math.max(...sentArr) : Math.max(...usedArr, 0);
+        const peakLabel = Math.max(...sentArr, 0) > 0 ? 'Puncak tercatat' : 'Puncak CCR tercatat';
         return {
           labels: hist.map((h) => formatWibClock(h.recorded_at)),
-          isp1: hist.map((h) => Math.round(h.isp1_rx_mbps)),
-          isp2: hist.map((h) => Math.round(h.isp2_rx_mbps)),
+          isp1: hist.map((h) => Number(Number(h.isp1_rx_mbps || 0).toFixed(1))),
+          isp2: hist.map((h) => Number(Number(h.isp2_rx_mbps || 0).toFixed(1))),
           sent: sentArr,
-          used: hist.map((h) => Math.round(h.ccr_used_down_mbps)),
-          peakNote: `Puncak tercatat: ${Math.max(...sentArr).toFixed(1).replace('.', ',')} Mbps`,
+          used: usedArr,
+          peakNote: `${peakLabel}: ${peakVal.toFixed(1).replace('.', ',')} Mbps`,
         };
       }
+      const fallbackVal = displayCcrBw.rbToCcrDownMbps > 0 ? displayCcrBw.rbToCcrDownMbps : displayCcrBw.ccrUsedDownMbps;
       return {
         labels: displayCcrBw.timeLabels,
         isp1: displayIspUplinks[0]?.rxHistory || [0],
         isp2: displayIspUplinks[1]?.rxHistory || [0],
         sent: displayCcrBw.downHistory,
         used: displayCcrBw.usedHistory,
-        peakNote: `Sampel live: ${displayCcrBw.rbToCcrDownMbps.toFixed(1).replace('.', ',')} Mbps`,
+        peakNote: `Sampel live: ${fallbackVal.toFixed(1).replace('.', ',')} Mbps`,
       };
     }
     if (timeframe === '1h') {
@@ -1573,13 +1606,54 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
     setToast(`Tes ping simulasi ke ${devName}: reply ${ms} ms (via wg-vps).`);
   };
 
-  const handleSaveTelegram = () => {
+  const handleSaveTelegram = async () => {
     try {
       localStorage.setItem(TG_STORAGE_KEY, JSON.stringify(tgConfig));
     } catch {
       // ignore storage errors
     }
-    setTgSavedNotice('Pengaturan pratinjau tersimpan di browser (belum dikirim ke server).');
+    if (canEditServer && liveCfgForm) {
+      const { start, end } = parseQuietHoursRange(tgConfig.quietHoursRange);
+      const nextCfg: LiveServerConfig = {
+        ...liveCfgForm,
+        alerts: {
+          ...liveCfgForm.alerts,
+          offlineDelayMinutes: Math.max(1, Math.min(120, Number(tgConfig.offlineDelayMinutes) || 3)),
+          ispLossDelaySeconds: Math.max(5, Math.min(600, Number(tgConfig.ispLossDelaySeconds) || 30)),
+          ispLossPercentThreshold: Math.max(5, Math.min(100, Number(tgConfig.ispLossPercentThreshold) || 20)),
+          ispReminderMinutes: Math.max(5, Math.min(240, Number(tgConfig.ispReminderMinutes) || 30)),
+          massOutageThreshold: Math.max(2, Math.min(100, Number(tgConfig.massOutageThreshold) || 5)),
+          flapCooldownMinutes: Math.max(1, Math.min(120, Number(tgConfig.flapCooldownMinutes) || 10)),
+          quietHoursEnabled: Boolean(tgConfig.quietHoursEnabled),
+          quietHoursStart: start,
+          quietHoursEnd: end,
+          notifyIspLoss: Boolean(tgConfig.notifyIspLoss),
+          notifyPppoeOffline: Boolean(tgConfig.notifyOffline),
+          notifyMassOutage: Boolean(tgConfig.notifyMassOutage),
+          notifyRecovery: Boolean(tgConfig.notifyRecovery),
+          dailyDigestEnabled: Boolean(tgConfig.notifyDailyDigest),
+          dailyDigestTime: tgConfig.dailyDigestTime || '07:00',
+        },
+      };
+      setSavingCfg(true);
+      try {
+        await apiFetch('/api/network/config', {
+          method: 'PUT',
+          body: JSON.stringify({ config: nextCfg }),
+        });
+        setLiveCfgForm(nextCfg);
+        setServerStatus((prev) => (prev ? { ...prev, config: nextCfg } : prev));
+        setTgSavedNotice('Aturan alert tersimpan ke server & langsung aktif di Bot Telegram.');
+        void loadNetworkStatus(false);
+      } catch (err: any) {
+        setTgSavedNotice(err?.message || 'Gagal menyimpan aturan alert ke server.');
+      } finally {
+        setSavingCfg(false);
+      }
+      window.setTimeout(() => setTgSavedNotice(null), 4000);
+      return;
+    }
+    setTgSavedNotice('Pengaturan pratinjau tersimpan di browser (perlu Superadmin/Owner untuk simpan ke server).');
     window.setTimeout(() => setTgSavedNotice(null), 3200);
   };
 
@@ -2254,11 +2328,12 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 });
               }
 
-              const avgSent =
-                activeSeries.sent.length > 0
-                  ? activeSeries.sent.reduce((a, b) => a + b, 0) / activeSeries.sent.length
-                  : 0;
-              const peakSent = activeSeries.sent.length > 0 ? Math.max(...activeSeries.sent) : 0;
+              const hasSent = activeSeries.sent.some((v) => v > 0);
+              const summaryArr = hasSent ? activeSeries.sent : activeSeries.used;
+              const summaryLabel = hasSent ? 'Kirim CCR' : 'Terpakai CCR';
+              const avgMain =
+                summaryArr.length > 0 ? summaryArr.reduce((a, b) => a + b, 0) / summaryArr.length : 0;
+              const peakMain = summaryArr.length > 0 ? Math.max(...summaryArr) : 0;
 
               return (
                 <div className="bg-slate-100/70 dark:bg-slate-900 border border-slate-300/80 dark:border-slate-700/80 rounded-xl overflow-hidden">
@@ -2268,7 +2343,7 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                         Grafik Tren Gabungan (Mbps)
                       </h3>
                       <p className="text-[11px] text-slate-700 dark:text-slate-300 font-mono tabular-nums">
-                        Rata-rata {avgSent.toFixed(1).replace('.', ',')} Mbps · Puncak {peakSent.toFixed(1).replace('.', ',')} Mbps · Arahkan kursor / sentuh grafik untuk detail
+                        {summaryLabel}: rata-rata {avgMain.toFixed(1).replace('.', ',')} Mbps · puncak {peakMain.toFixed(1).replace('.', ',')} Mbps · Arahkan kursor / sentuh grafik untuk detail
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -3748,12 +3823,18 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   {/* RB4011 */}
-                  <div className="space-y-3">
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 pb-1.5 border-b border-slate-300 dark:border-slate-600">
-                      1. RB4011 (2 ISP &amp; Failover)
+                  <div className="rounded-xl border border-emerald-300/90 dark:border-emerald-800/80 bg-emerald-50/45 dark:bg-emerald-950/20 overflow-hidden">
+                    <div className="px-3.5 py-2.5 bg-emerald-100/80 dark:bg-emerald-900/40 border-b border-emerald-300/80 dark:border-emerald-800/80 flex items-center gap-2">
+                      <span className="w-5 h-5 rounded-md bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center justify-center shrink-0">
+                        1
+                      </span>
+                      <span className="text-xs font-semibold text-emerald-950 dark:text-emerald-100">
+                        RB4011 (2 ISP &amp; Failover)
+                      </span>
                     </div>
+                    <div className="p-3.5 space-y-3">
                     <div className="grid grid-cols-3 gap-2.5">
                       <div className="col-span-2">
                         <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Host / IP VPN</label>
@@ -3884,21 +3965,37 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                           type="checkbox"
                           disabled={!canEditServer}
                           checked={liveCfgForm.rb4011.useHttps}
-                          onChange={(e) =>
-                            setLiveCfgForm({ ...liveCfgForm, rb4011: { ...liveCfgForm.rb4011, useHttps: e.target.checked } })
-                          }
+                          onChange={(e) => {
+                            const useHttps = e.target.checked;
+                            const nextPort = useHttps && liveCfgForm.rb4011.port === 80
+                              ? 443
+                              : !useHttps && liveCfgForm.rb4011.port === 443
+                                ? 80
+                                : liveCfgForm.rb4011.port;
+                            setLiveCfgForm({
+                              ...liveCfgForm,
+                              rb4011: { ...liveCfgForm.rb4011, useHttps, port: nextPort },
+                            });
+                          }}
                           className="w-3.5 h-3.5 rounded accent-slate-900 dark:accent-sky-500"
                         />
                         Pakai HTTPS (rest-ssl)
                       </label>
                     </div>
+                    </div>
                   </div>
 
                   {/* CCR2004 */}
-                  <div className="space-y-3">
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 pb-1.5 border-b border-slate-300 dark:border-slate-600">
-                      2. CCR2004 (Distribusi &amp; PPPoE)
+                  <div className="rounded-xl border border-sky-300/90 dark:border-sky-800/80 bg-sky-50/45 dark:bg-sky-950/20 overflow-hidden">
+                    <div className="px-3.5 py-2.5 bg-sky-100/80 dark:bg-sky-900/40 border-b border-sky-300/80 dark:border-sky-800/80 flex items-center gap-2">
+                      <span className="w-5 h-5 rounded-md bg-sky-600 text-white text-[11px] font-bold inline-flex items-center justify-center shrink-0">
+                        2
+                      </span>
+                      <span className="text-xs font-semibold text-sky-950 dark:text-sky-100">
+                        CCR2004 (Distribusi &amp; PPPoE)
+                      </span>
                     </div>
+                    <div className="p-3.5 space-y-3">
                     <div className="grid grid-cols-3 gap-2.5">
                       <div className="col-span-2">
                         <label className="block text-[11px] text-slate-600 dark:text-slate-300 mb-1">Host / IP</label>
@@ -4011,21 +4108,37 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                         type="checkbox"
                         disabled={!canEditServer}
                         checked={liveCfgForm.ccr2004.useHttps}
-                        onChange={(e) =>
-                          setLiveCfgForm({ ...liveCfgForm, ccr2004: { ...liveCfgForm.ccr2004, useHttps: e.target.checked } })
-                        }
+                        onChange={(e) => {
+                          const useHttps = e.target.checked;
+                          const nextPort = useHttps && liveCfgForm.ccr2004.port === 80
+                            ? 443
+                            : !useHttps && liveCfgForm.ccr2004.port === 443
+                              ? 80
+                              : liveCfgForm.ccr2004.port;
+                          setLiveCfgForm({
+                            ...liveCfgForm,
+                            ccr2004: { ...liveCfgForm.ccr2004, useHttps, port: nextPort },
+                          });
+                        }}
                         className="w-3.5 h-3.5 rounded accent-slate-900 dark:accent-sky-500"
                       />
                       Pakai HTTPS (rest-ssl)
                     </label>
+                    </div>
                   </div>
                 </div>
 
                 {/* Telegram Topic (bot_monitoring) + Interval */}
-                <div className="pt-4 border-t border-slate-300 dark:border-slate-600 space-y-3">
-                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    3. Target Topic Telegram (bot_monitoring), Polling &amp; Jam Hening
+                <div className="rounded-xl border border-indigo-300/90 dark:border-indigo-800/80 bg-indigo-50/45 dark:bg-indigo-950/20 overflow-hidden">
+                  <div className="px-3.5 py-2.5 bg-indigo-100/80 dark:bg-indigo-900/40 border-b border-indigo-300/80 dark:border-indigo-800/80 flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-md bg-indigo-600 text-white text-[11px] font-bold inline-flex items-center justify-center shrink-0">
+                      3
+                    </span>
+                    <span className="text-xs font-semibold text-indigo-950 dark:text-indigo-100">
+                      Target Topic Telegram (bot_monitoring), Polling &amp; Jam Hening
+                    </span>
                   </div>
+                  <div className="p-3.5 space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">Chat ID Grup</label>
@@ -4182,19 +4295,25 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   <p className="text-[11px] text-slate-600 dark:text-slate-300">
                     Gabung ke bot keuangan yang ada: buat topic baru bernama <span className="font-mono font-semibold text-slate-800 dark:text-slate-100">bot_monitoring</span> di grup Telegram Anda, lalu ketik <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">/set_monitoring</span> di dalam topic tersebut agar Chat ID &amp; Thread ID terisi otomatis. (Perintah lama <span className="font-mono">/set_jaringan</span> tetap didukung.)
                   </p>
+                  </div>
                 </div>
 
                 {/* Section 4: 3 OLT Monitoring (TCP Web Port + SNMPv2c Read-Only) */}
-                <div className="pt-4 border-t border-slate-300 dark:border-slate-600 space-y-3">
-                  <div>
-                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      4. Monitoring 3 OLT (C-Data, HiOSO, VSOL)
+                <div className="rounded-xl border border-amber-300/90 dark:border-amber-800/80 bg-amber-50/45 dark:bg-amber-950/20 overflow-hidden">
+                  <div className="px-3.5 py-2.5 bg-amber-100/80 dark:bg-amber-900/40 border-b border-amber-300/80 dark:border-amber-800/80 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="w-5 h-5 rounded-md bg-amber-600 text-white text-[11px] font-bold inline-flex items-center justify-center shrink-0">
+                        4
+                      </span>
+                      <span className="text-xs font-semibold text-amber-950 dark:text-amber-100">
+                        Monitoring 3 OLT (C-Data, HiOSO, VSOL)
+                      </span>
                     </div>
-                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                      Pantau status hidup/mati, latensi, port Web, dan SNMPv2c read-only (uptime &amp; info perangkat). Community SNMP disimpan terenkripsi.
-                    </p>
+                    <span className="text-[11px] text-amber-900 dark:text-amber-200">
+                      Status hidup/mati, latensi, port Web &amp; SNMPv2c read-only
+                    </span>
                   </div>
-                  <div className="space-y-2.5">
+                  <div className="p-3.5 space-y-2.5">
                     {(liveCfgForm.olts || []).map((olt, idx) => (
                       <div
                         key={olt.id}
@@ -4774,14 +4893,14 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
 
               {/* Event toggles */}
               <div className="space-y-2">
-                <div className="text-xs font-medium text-slate-700 dark:text-slate-200">Jenis Notifikasi</div>
+                <div className="text-xs font-medium text-slate-700 dark:text-slate-200">Jenis Notifikasi Live (Tersimpan ke Server)</div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   {[
                     { key: 'notifyIspLoss' as const, label: 'Salah satu ISP loss / failover & pulih' },
                     { key: 'notifyOffline' as const, label: 'Pelanggan offline melewati ambang' },
-                    { key: 'notifyRecovery' as const, label: 'Pelanggan kembali online + durasi' },
-                    { key: 'notifyMassOutage' as const, label: 'Ringkasan gangguan massal / PON LOS' },
-                    { key: 'notifyWeakSignal' as const, label: 'Redaman optik lemah' },
+                    { key: 'notifyRecovery' as const, label: 'Pelanggan / ISP kembali online + durasi' },
+                    { key: 'notifyMassOutage' as const, label: 'Ringkasan gangguan massal PPPoE' },
+                    { key: 'notifyWeakSignal' as const, label: 'Redaman optik lemah (pratinjau / SNMP)' },
                     { key: 'notifyDailyDigest' as const, label: `Rekap harian (${tgConfig.dailyDigestTime} WIB)` },
                   ].map((opt) => (
                     <label
@@ -4791,13 +4910,68 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       <input
                         type="checkbox"
                         checked={tgConfig[opt.key]}
-                        onChange={(e) => setTgConfig({ ...tgConfig, [opt.key]: e.target.checked })}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setTgConfig({ ...tgConfig, [opt.key]: checked });
+                          if (liveCfgForm && opt.key !== 'notifyWeakSignal') {
+                            const mapKey =
+                              opt.key === 'notifyOffline'
+                                ? 'notifyPppoeOffline'
+                                : opt.key === 'notifyDailyDigest'
+                                  ? 'dailyDigestEnabled'
+                                  : opt.key;
+                            setLiveCfgForm({
+                              ...liveCfgForm,
+                              alerts: { ...liveCfgForm.alerts, [mapKey]: checked },
+                            });
+                          }
+                        }}
                         className="w-3.5 h-3.5 rounded accent-slate-900 dark:accent-sky-500"
                       />
                       <span>{opt.label}</span>
                     </label>
                   ))}
+                  {liveCfgForm && (
+                    <label className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-600 text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 sm:col-span-2">
+                      <input
+                        type="checkbox"
+                        disabled={!canEditServer}
+                        checked={liveCfgForm.alerts.notifyRouterDown}
+                        onChange={(e) =>
+                          setLiveCfgForm({
+                            ...liveCfgForm,
+                            alerts: { ...liveCfgForm.alerts, notifyRouterDown: e.target.checked },
+                          })
+                        }
+                        className="w-3.5 h-3.5 rounded accent-slate-900 dark:accent-sky-500 disabled:opacity-50"
+                      />
+                      <span>Router / OLT tidak terjangkau (RB4011, CCR2004, OLT aktif)</span>
+                    </label>
+                  )}
                 </div>
+                {liveCfgForm && (
+                  <div className="pt-2">
+                    <label className="block text-[11px] font-medium text-slate-700 dark:text-slate-300 mb-1">
+                      Kata kunci abaikan PPPoE off sementara / nonaktif (pisah koma)
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!canEditServer}
+                      value={liveCfgForm.alerts.ignoredPppoeKeywords ?? ''}
+                      onChange={(e) =>
+                        setLiveCfgForm({
+                          ...liveCfgForm,
+                          alerts: { ...liveCfgForm.alerts, ignoredPppoeKeywords: e.target.value },
+                        })
+                      }
+                      placeholder="nonaktif,off sementara,cuti,berhenti,stop,cabut,tutup"
+                      className="w-full px-3 py-2 text-xs font-mono border border-slate-300 dark:border-slate-600 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                      Akun yang komentar atau profilnya mengandung kata di atas (serta yang sudah offline saat server mulai) tidak akan memicu spam alert offline / gangguan massal.
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -4830,10 +5004,11 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                 )}
                 <button
                   type="button"
-                  onClick={handleSaveTelegram}
-                  className="px-4 py-2 text-xs font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 rounded-lg hover:bg-slate-800 dark:hover:bg-white whitespace-nowrap shrink-0"
+                  disabled={savingCfg}
+                  onClick={() => void handleSaveTelegram()}
+                  className="px-4 py-2 text-xs font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 rounded-lg hover:bg-slate-800 dark:hover:bg-white whitespace-nowrap shrink-0 disabled:opacity-60"
                 >
-                  Simpan Pratinjau
+                  {savingCfg ? 'Menyimpan...' : canEditServer ? 'Simpan Aturan Alert' : 'Simpan Pratinjau'}
                 </button>
               </div>
             </div>
