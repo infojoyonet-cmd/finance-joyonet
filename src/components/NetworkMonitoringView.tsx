@@ -177,6 +177,30 @@ interface LiveNetworkSnapshot {
     sysDescr: string;
     uptime: string;
     error: string;
+    ponPorts?: Array<{
+      id: string;
+      oltId: string;
+      oltName: string;
+      tech: string;
+      ponPort: number;
+      portLabel: string;
+      onuOnline: number;
+      onuTotal: number;
+      avgRxDbm: number | null;
+      worstRxDbm: number | null;
+      condition: 'normal' | 'warning' | 'los';
+      note: string;
+    }>;
+    onus?: Array<{
+      ponPort: number;
+      portLabel: string;
+      onuId: number;
+      name: string;
+      macAddress: string;
+      status: 'online' | 'offline';
+      rxDbm: number | null;
+    }>;
+    onuNote?: string;
   }>;
   wgTunnel: {
     available: boolean;
@@ -1497,13 +1521,44 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
   }, [displayClients, remoteSearch, remoteFilter, tgConfig.weakSignalDbm]);
 
   const filteredPorts = useMemo(() => {
+    if (isLiveMode && liveSnap) {
+      const livePorts = (liveSnap.olts || []).flatMap((o) =>
+        (o.ponPorts || []).map((p) => ({
+          id: p.id,
+          oltId: p.oltId,
+          oltName: p.oltName,
+          portLabel: p.portLabel,
+          tech: (p.tech === 'GPON' ? 'GPON' : 'EPON') as 'GPON' | 'EPON',
+          onuOnline: p.onuOnline,
+          onuTotal: p.onuTotal,
+          avgRxDbm: p.avgRxDbm,
+          worstRxDbm: p.worstRxDbm,
+          condition: p.condition,
+          note: p.note,
+        })),
+      );
+      return selectedOltId === 'ALL' ? livePorts : livePorts.filter((p) => p.oltId === selectedOltId);
+    }
     return selectedOltId === 'ALL' ? INITIAL_OLT_PORTS : INITIAL_OLT_PORTS.filter((p) => p.oltId === selectedOltId);
-  }, [selectedOltId]);
+  }, [isLiveMode, liveSnap, selectedOltId]);
 
   const portClients = useMemo(() => {
     if (!selectedPort) return [];
+    if (isLiveMode && liveSnap) {
+      const olt = (liveSnap.olts || []).find((o) => o.id === selectedPort.oltId);
+      const liveOnus = (olt?.onus || []).filter((u) => u.portLabel === selectedPort.portLabel);
+      return liveOnus.map((u) => ({
+        id: `${selectedPort.oltId}-${u.ponPort}-${u.onuId}`,
+        customerName: u.name,
+        pppoeUser: u.macAddress || `ONU ${u.ponPort}/${u.onuId}`,
+        area: u.portLabel,
+        rxDbm: u.rxDbm,
+        status: (u.status === 'online' ? 'online' : 'offline') as PppoeStatus,
+        disconnectCause: (u.status === 'online' ? 'none' : 'los') as DisconnectCause,
+      }));
+    }
     return displayClients.filter((c) => c.oltId === selectedPort.oltId && c.ponPort === selectedPort.portLabel);
-  }, [displayClients, selectedPort]);
+  }, [isLiveMode, liveSnap, displayClients, selectedPort]);
 
   const visibleAlerts = useMemo(() => activeAlertsList.filter((a) => !a.resolved), [activeAlertsList]);
 
@@ -3611,7 +3666,26 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredPorts.map((p) => (
+                  {filteredPorts.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-8 text-center text-xs text-slate-600 dark:text-slate-300">
+                        {isLiveMode && liveSnap ? (
+                          <div className="space-y-1">
+                            <div className="font-semibold text-slate-800 dark:text-slate-100">
+                              Belum ada data tabel ONU / redaman dBm terbaca dari SNMP OLT.
+                            </div>
+                            <div>
+                              {(liveSnap.olts || []).find((o) => o.enabled && o.onuNote)?.onuNote ||
+                                'Data contoh dinonaktifkan saat mode Live. Pastikan community SNMP read-only aktif & OID firmware OLT sesuai.'}
+                            </div>
+                          </div>
+                        ) : (
+                          'Tidak ada port PON untuk filter ini.'
+                        )}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredPorts.map((p) => (
                     <tr key={p.id} onClick={() => setSelectedPort(p)} className="cursor-pointer transition-colors">
                       <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
                         {p.oltName}
@@ -3649,7 +3723,8 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       </td>
                       <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">{p.note}</td>
                     </tr>
-                  ))}
+                  ))
+                  )}
                 </tbody>
               </table>
             </div>

@@ -3,7 +3,14 @@ import http from 'http';
 import https from 'https';
 import { getDb } from '../db.ts';
 import { decryptSecret, encryptSecret } from '../security.ts';
-import { probeOltDevice, type LiveOltStatus, type OltProbeTarget } from './oltProbe.ts';
+import {
+  probeOltDevice,
+  probeVsolEponOnus,
+  type LiveOltOnu,
+  type LiveOltStatus,
+  type LivePonPortSummary,
+  type OltProbeTarget,
+} from './oltProbe.ts';
 
 export type { LiveOltStatus };
 
@@ -251,6 +258,9 @@ let lastPppoePollMs = 0;
 let cachedSessions: LivePppoeSession[] = [];
 let lastOltPollMs = 0;
 let cachedOltStatuses: LiveOltStatus[] = [];
+let lastOltOnuWalkMs = 0;
+const cachedOltOnuMap = new Map<string, { ponPorts: LivePonPortSummary[]; onus: LiveOltOnu[]; onuNote: string }>();
+let hasEverConnectedLive = false;
 
 // Byte-counter delta cache for RouterOS v7 fallback when /interface/monitor-traffic fails or returns 0
 const ifaceByteCache = new Map<string, { rxBytes: number; txBytes: number; atMs: number }>();
@@ -1590,9 +1600,25 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
   const shouldPollOlts = forceSaveSample || nowPollMs - lastOltPollMs >= 15_000 || cachedOltStatuses.length === 0;
   let oltStatuses = cachedOltStatuses;
   if (shouldPollOlts) {
+    const shouldWalkOnus = forceSaveSample || nowPollMs - lastOltOnuWalkMs >= 60_000 || lastOltOnuWalkMs === 0;
     oltStatuses = await Promise.all(
-      (cfg.olts || []).map((olt) => probeOltDevice(olt, getOltCommunity(olt.id))),
+      (cfg.olts || []).map(async (olt) => {
+        const comm = getOltCommunity(olt.id);
+        const base = await probeOltDevice(olt, comm);
+        if (base.enabled && base.snmpOk && olt.vendor.toLowerCase() === 'vsol' && shouldWalkOnus) {
+          const walk = await probeVsolEponOnus(olt, comm).catch(() => ({ ponPorts: [], onus: [], onuNote: '' }));
+          cachedOltOnuMap.set(olt.id, walk);
+        }
+        const extra = cachedOltOnuMap.get(olt.id);
+        return {
+          ...base,
+          ponPorts: extra?.ponPorts || [],
+          onus: extra?.onus || [],
+          onuNote: extra?.onuNote || '',
+        };
+      }),
     );
+    if (shouldWalkOnus) lastOltOnuWalkMs = nowPollMs;
     cachedOltStatuses = oltStatuses;
     lastOltPollMs = nowPollMs;
   }
@@ -1767,9 +1793,14 @@ export function getNetworkStatusPayload() {
     .all();
 
   const anyOltReachable = Boolean(lastSnapshot?.olts?.some((o) => o.enabled && o.reachable));
-  const isLive =
+  if (
     pub.config.enabled &&
-    Boolean(lastSnapshot && (lastSnapshot.routers.rb4011.reachable || lastSnapshot.routers.ccr2004.reachable || anyOltReachable));
+    lastSnapshot &&
+    (lastSnapshot.routers.rb4011.reachable || lastSnapshot.routers.ccr2004.reachable || anyOltReachable)
+  ) {
+    hasEverConnectedLive = true;
+  }
+  const isLive = pub.config.enabled && Boolean(lastSnapshot && (hasEverConnectedLive || anyOltReachable));
 
   return {
     mode: isLive ? 'live' : 'preview',

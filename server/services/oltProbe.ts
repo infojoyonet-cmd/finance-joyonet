@@ -1,6 +1,31 @@
 import dgram from 'dgram';
 import net from 'net';
 
+export interface LiveOltOnu {
+  ponPort: number;
+  portLabel: string;
+  onuId: number;
+  name: string;
+  macAddress: string;
+  status: 'online' | 'offline';
+  rxDbm: number | null;
+}
+
+export interface LivePonPortSummary {
+  id: string;
+  oltId: string;
+  oltName: string;
+  tech: string;
+  ponPort: number;
+  portLabel: string;
+  onuOnline: number;
+  onuTotal: number;
+  avgRxDbm: number | null;
+  worstRxDbm: number | null;
+  condition: 'normal' | 'warning' | 'los';
+  note: string;
+}
+
 export interface LiveOltStatus {
   id: string;
   name: string;
@@ -17,6 +42,9 @@ export interface LiveOltStatus {
   sysDescr: string;
   uptime: string;
   error: string;
+  ponPorts?: LivePonPortSummary[];
+  onus?: LiveOltOnu[];
+  onuNote?: string;
 }
 
 export interface OltProbeTarget {
@@ -363,4 +391,271 @@ export async function probeOltDevice(target: OltProbeTarget, snmpCommunity: stri
     uptime: snmp.sysUpTime || '—',
     error: reachable ? '' : errors.join(' · ') || 'Tidak terjangkau',
   };
+}
+
+function buildSnmpGetNextPacket(community: string, requestId: number, oid: string): Buffer {
+  const varBind = tlv(0x30, Buffer.concat([encodeOid(oid), Buffer.from([0x05, 0x00])]));
+  const varBindList = tlv(0x30, varBind);
+  const pdu = tlv(
+    0xa1, // GetNextRequest-PDU
+    Buffer.concat([encodeInteger(requestId), encodeInteger(0), encodeInteger(0), varBindList]),
+  );
+  return tlv(0x30, Buffer.concat([encodeInteger(1), encodeOctetString(community), pdu]));
+}
+
+function decodeSignedInt(val: Buffer): number {
+  if (val.length === 0) return 0;
+  let num = val[0] & 0x80 ? -1 : 0;
+  for (let i = 0; i < val.length; i++) {
+    num = num * 256 + val[i];
+  }
+  return num;
+}
+
+function formatMacBytes(buf: Buffer): string {
+  if (buf.length === 6) {
+    return Array.from(buf)
+      .map((b) => b.toString(16).padStart(2, '0').toUpperCase())
+      .join(':');
+  }
+  const txt = buf.toString('utf8').trim();
+  if (/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/i.test(txt)) {
+    return txt.replace(/-/g, ':').toUpperCase();
+  }
+  if (/^[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}$/i.test(txt)) {
+    const hex = txt.replace(/\./g, '').toUpperCase();
+    return hex.match(/.{2}/g)?.join(':') || txt;
+  }
+  return '';
+}
+
+function parseOpticalDbm(tag: number, val: Buffer): number | null {
+  if (tag === 0x04) {
+    const txt = val.toString('utf8').trim();
+    const m = txt.match(/-?\d+(?:\.\d+)?/);
+    if (!m) return null;
+    const n = Number(m[0]);
+    if (!Number.isFinite(n) || n > 10 || n < -60) return null;
+    return Number(n.toFixed(2));
+  }
+  if (tag === 0x02 || tag === 0x42 || tag === 0x41) {
+    const raw = tag === 0x02 ? decodeSignedInt(val) : decodeUnsignedInt(val);
+    if (!Number.isFinite(raw) || raw === 0 || raw === -65535 || raw === 65535) return null;
+    if (raw <= -500 && raw >= -5000) return Number((raw / 100).toFixed(2));
+    if (raw <= -50 && raw >= -500) return Number((raw / 10).toFixed(2));
+    if (raw >= -50 && raw <= 10) return Number(raw.toFixed(2));
+  }
+  return null;
+}
+
+interface SnmpWalkEntry {
+  oid: string;
+  tag: number;
+  value: Buffer;
+}
+
+export async function snmpV2cWalk(
+  host: string,
+  port: number,
+  community: string,
+  rootOid: string,
+  timeoutMs = 1800,
+  maxRows = 500,
+): Promise<SnmpWalkEntry[]> {
+  if (!community) return [];
+  const entries: SnmpWalkEntry[] = [];
+  const prefix = `${rootOid}.`;
+  let currentOid = rootOid;
+  let requestId = Math.floor(Math.random() * 0x2fffffff) + 1;
+  const family = net.isIPv6(host) ? 'udp6' : 'udp4';
+  const socket = dgram.createSocket(family);
+
+  try {
+    const sendGetNext = (oid: string): Promise<SnmpWalkEntry | null> =>
+      new Promise((resolve) => {
+        let settled = false;
+        const done = (row: SnmpWalkEntry | null) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          socket.removeListener('message', onMsg);
+          socket.removeListener('error', onErr);
+          resolve(row);
+        };
+        const onErr = () => done(null);
+        const onMsg = (msg: Buffer) => {
+          try {
+            const outer = readBer(msg, 0);
+            if (!outer || outer.tag !== 0x30) return done(null);
+            const ver = readBer(outer.value, 0);
+            const comm = ver ? readBer(outer.value, ver.nextOffset) : null;
+            const pdu = comm ? readBer(outer.value, comm.nextOffset) : null;
+            if (!pdu || pdu.tag !== 0xa2) return done(null);
+            const reqNode = readBer(pdu.value, 0);
+            const errStatus = reqNode ? readBer(pdu.value, reqNode.nextOffset) : null;
+            const errIndex = errStatus ? readBer(pdu.value, errStatus.nextOffset) : null;
+            const vbList = errIndex ? readBer(pdu.value, errIndex.nextOffset) : null;
+            if (!errStatus || errStatus.value[0] !== 0 || !vbList || vbList.tag !== 0x30) return done(null);
+            const vb = readBer(vbList.value, 0);
+            if (!vb || vb.tag !== 0x30) return done(null);
+            const oidNode = readBer(vb.value, 0);
+            const valNode = oidNode ? readBer(vb.value, oidNode.nextOffset) : null;
+            if (!oidNode || oidNode.tag !== 0x06 || !valNode) return done(null);
+            // Ignore noSuchObject (0x80), noSuchInstance (0x81), endOfMibView (0x82)
+            if (valNode.tag === 0x80 || valNode.tag === 0x81 || valNode.tag === 0x82) return done(null);
+            const nextOid = decodeOid(oidNode.value);
+            if (!nextOid || !nextOid.startsWith(prefix) || nextOid === oid) return done(null);
+            done({ oid: nextOid, tag: valNode.tag, value: Buffer.from(valNode.value) });
+          } catch {
+            done(null);
+          }
+        };
+        const timer = setTimeout(() => done(null), timeoutMs);
+        socket.once('error', onErr);
+        socket.once('message', onMsg);
+        try {
+          const pkt = buildSnmpGetNextPacket(community, requestId++, oid);
+          socket.send(pkt, port, host, (err) => {
+            if (err) done(null);
+          });
+        } catch {
+          done(null);
+        }
+      });
+
+    for (let i = 0; i < maxRows; i++) {
+      const next = await sendGetNext(currentOid);
+      if (!next) break;
+      entries.push(next);
+      currentOid = next.oid;
+    }
+  } finally {
+    try {
+      socket.close();
+    } catch {
+      // ignore close error
+    }
+  }
+
+  return entries;
+}
+
+export async function probeVsolEponOnus(
+  target: OltProbeTarget,
+  snmpCommunity: string,
+): Promise<{ ponPorts: LivePonPortSummary[]; onus: LiveOltOnu[]; onuNote: string }> {
+  if (!target.enabled || !snmpCommunity || target.vendor.toLowerCase() !== 'vsol') {
+    return { ponPorts: [], onus: [], onuNote: '' };
+  }
+
+  // Standard VSOL V1600D EPON ONU list table: 1.3.6.1.4.1.37950.1.1.5.12.1.25.1.<col>.<pon>.<onu>
+  const macRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.5', 1800, 320);
+  const statusRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.8', 1800, 320);
+  const nameRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.9', 1800, 320);
+  const rxRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.7', 1800, 320);
+
+  const onuMap = new Map<string, LiveOltOnu>();
+  const ensureOnu = (ponPort: number, onuId: number) => {
+    const key = `${ponPort}.${onuId}`;
+    let row = onuMap.get(key);
+    if (!row) {
+      row = {
+        ponPort,
+        portLabel: `PON ${ponPort}`,
+        onuId,
+        name: `ONU ${ponPort}/${onuId}`,
+        macAddress: '',
+        status: 'offline',
+        rxDbm: null,
+      };
+      onuMap.set(key, row);
+    }
+    return row;
+  };
+
+  const extractIndex = (oid: string): { ponPort: number; onuId: number } | null => {
+    const parts = oid.split('.').map(Number);
+    if (parts.length < 2) return null;
+    const onuId = parts[parts.length - 1];
+    const ponPort = parts[parts.length - 2];
+    if (!Number.isInteger(ponPort) || !Number.isInteger(onuId) || ponPort <= 0 || ponPort > 32 || onuId <= 0 || onuId > 256) {
+      return null;
+    }
+    return { ponPort, onuId };
+  };
+
+  for (const r of macRows) {
+    const idx = extractIndex(r.oid);
+    if (!idx) continue;
+    const mac = formatMacBytes(r.value);
+    if (mac) ensureOnu(idx.ponPort, idx.onuId).macAddress = mac;
+  }
+  for (const r of statusRows) {
+    const idx = extractIndex(r.oid);
+    if (!idx) continue;
+    const code = r.tag === 0x02 ? decodeSignedInt(r.value) : Number(r.value.toString('utf8').trim());
+    const onu = ensureOnu(idx.ponPort, idx.onuId);
+    onu.status = code === 1 || code === 3 ? 'online' : 'offline';
+  }
+  for (const r of nameRows) {
+    const idx = extractIndex(r.oid);
+    if (!idx) continue;
+    const txt = sanitizeText(r.value.toString('utf8'), 60);
+    if (txt && !/^0+$/.test(txt)) ensureOnu(idx.ponPort, idx.onuId).name = txt;
+  }
+  for (const r of rxRows) {
+    const idx = extractIndex(r.oid);
+    if (!idx) continue;
+    const dbm = parseOpticalDbm(r.tag, r.value);
+    if (dbm !== null) ensureOnu(idx.ponPort, idx.onuId).rxDbm = dbm;
+  }
+
+  const onus = Array.from(onuMap.values()).sort((a, b) => a.ponPort - b.ponPort || a.onuId - b.onuId);
+  if (onus.length === 0) {
+    return {
+      ponPorts: [],
+      onus: [],
+      onuNote:
+        'SNMP sistem OK, tetapi tabel ONU/dBm firmware VSOL ini belum merespon OID standar 37950.1.1.5.12. Jalankan snmpwalk di VPS untuk mencocokkan OID firmware Anda.',
+    };
+  }
+
+  const byPon = new Map<number, LiveOltOnu[]>();
+  for (const o of onus) {
+    const list = byPon.get(o.ponPort) || [];
+    list.push(o);
+    byPon.set(o.ponPort, list);
+  }
+
+  const ponPorts: LivePonPortSummary[] = Array.from(byPon.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([ponPort, list]) => {
+      const online = list.filter((o) => o.status === 'online').length;
+      const rxVals = list.map((o) => o.rxDbm).filter((v): v is number => v !== null);
+      const avgRxDbm = rxVals.length > 0 ? Number((rxVals.reduce((a, b) => a + b, 0) / rxVals.length).toFixed(1)) : null;
+      const worstRxDbm = rxVals.length > 0 ? Number(Math.min(...rxVals).toFixed(1)) : null;
+      const condition: LivePonPortSummary['condition'] =
+        online === 0 && list.length > 0
+          ? 'los'
+          : (worstRxDbm !== null && worstRxDbm <= -26) || online < list.length
+            ? 'warning'
+            : 'normal';
+      const offline = list.length - online;
+      return {
+        id: `${target.id}-pon-${ponPort}`,
+        oltId: target.id,
+        oltName: target.name,
+        tech: 'EPON',
+        ponPort,
+        portLabel: `PON ${ponPort}`,
+        onuOnline: online,
+        onuTotal: list.length,
+        avgRxDbm,
+        worstRxDbm,
+        condition,
+        note: offline > 0 ? `${offline} ONU offline` : rxVals.length > 0 ? 'Stabil (SNMP Live)' : 'ONU terbaca (cek OID dBm)',
+      };
+    });
+
+  return { ponPorts, onus, onuNote: '' };
 }
