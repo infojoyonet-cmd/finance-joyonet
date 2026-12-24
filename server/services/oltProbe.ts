@@ -432,10 +432,27 @@ function formatMacBytes(buf: Buffer): string {
 function parseOpticalDbm(tag: number, val: Buffer): number | null {
   if (tag === 0x04) {
     const txt = val.toString('utf8').trim();
+    if (!txt || /(-inf|n\/?a|--)/i.test(txt)) return null;
+    // VSOL V1600D commonly returns strings like "0.0217 mW (-16.6354 dbm)"
+    const dbmMatch = txt.match(/(-?\d+(?:\.\d+)?)\s*d?bm/i);
+    if (dbmMatch) {
+      const n = Number(dbmMatch[1]);
+      if (!Number.isFinite(n) || n > 10 || n < -60 || n === 0) return null;
+      return Number(n.toFixed(2));
+    }
+    const mwMatch = txt.match(/^(\d+(?:\.\d+)?)\s*mw/i);
+    if (mwMatch) {
+      const mw = Number(mwMatch[1]);
+      if (Number.isFinite(mw) && mw > 0 && mw < 10) {
+        const dbm = 10 * Math.log10(mw);
+        if (dbm >= -60 && dbm <= 10) return Number(dbm.toFixed(2));
+      }
+      return null;
+    }
     const m = txt.match(/-?\d+(?:\.\d+)?/);
     if (!m) return null;
     const n = Number(m[0]);
-    if (!Number.isFinite(n) || n > 10 || n < -60) return null;
+    if (!Number.isFinite(n) || n > 10 || n < -60 || n === 0) return null;
     return Number(n.toFixed(2));
   }
   if (tag === 0x02 || tag === 0x42 || tag === 0x41) {
@@ -548,9 +565,11 @@ export async function probeVsolEponOnus(
     return { ponPorts: [], onus: [], onuNote: '' };
   }
 
-  // Standard VSOL V1600D EPON ONU list table: 1.3.6.1.4.1.37950.1.1.5.12.1.25.1.<col>.<pon>.<onu>
+  // Standard VSOL V1600D EPON ONU authInfo2 table: 1.3.6.1.4.1.37950.1.1.5.12.1.25.1.<col>.<pon>.<onu>
+  // .4 = lineStatus2 (1=online, 0=offline), .5 = MAC, .9 = ONU name/desc
+  // Optical RX power: 1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.7.<pon>.<onu>
   const macRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.5', 1800, 320);
-  const statusRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.8', 1800, 320);
+  const statusRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.4', 1800, 320);
   const nameRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.1.25.1.9', 1800, 320);
   const rxRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.37950.1.1.5.12.2.1.8.1.7', 1800, 320);
 
@@ -590,12 +609,19 @@ export async function probeVsolEponOnus(
     const mac = formatMacBytes(r.value);
     if (mac) ensureOnu(idx.ponPort, idx.onuId).macAddress = mac;
   }
+  let matchedStatusCount = 0;
   for (const r of statusRows) {
     const idx = extractIndex(r.oid);
     if (!idx) continue;
-    const code = r.tag === 0x02 ? decodeSignedInt(r.value) : Number(r.value.toString('utf8').trim());
     const onu = ensureOnu(idx.ponPort, idx.onuId);
-    onu.status = code === 1 || code === 3 ? 'online' : 'offline';
+    if (r.tag === 0x02) {
+      const code = decodeSignedInt(r.value);
+      onu.status = code === 1 ? 'online' : 'offline';
+    } else {
+      const raw = r.value.toString('utf8').trim().toLowerCase();
+      onu.status = raw === '1' || raw === 'online' || raw === 'up' || raw === 'registered' ? 'online' : 'offline';
+    }
+    matchedStatusCount++;
   }
   for (const r of nameRows) {
     const idx = extractIndex(r.oid);
@@ -607,7 +633,13 @@ export async function probeVsolEponOnus(
     const idx = extractIndex(r.oid);
     if (!idx) continue;
     const dbm = parseOpticalDbm(r.tag, r.value);
-    if (dbm !== null) ensureOnu(idx.ponPort, idx.onuId).rxDbm = dbm;
+    if (dbm !== null) {
+      const onu = ensureOnu(idx.ponPort, idx.onuId);
+      onu.rxDbm = dbm;
+      if (matchedStatusCount === 0 && dbm < 0 && dbm >= -50) {
+        onu.status = 'online';
+      }
+    }
   }
 
   const onus = Array.from(onuMap.values()).sort((a, b) => a.ponPort - b.ponPort || a.onuId - b.onuId);
