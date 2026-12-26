@@ -1818,24 +1818,22 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
     )
     .all() as any[];
 
-  const otherIncomeRows = db
-    .prepare(
-      `SELECT oi.id, oi.income_number, oi.description, oi.payer_name, oi.amount,
-              oi.transaction_date, oi.accounting_period, oi.source_channel, oi.notes,
-              oi.status, oi.journal_id, oi.created_at,
-              dc.code as dest_code, dc.name as dest_name,
-              u.full_name as created_by_name
-       FROM other_incomes oi
-       JOIN coa_accounts dc ON dc.id = oi.destination_coa_id
-       LEFT JOIN users u ON u.id = oi.created_by
-       ORDER BY oi.created_at DESC, oi.id DESC`,
-    )
-    .all() as any[];
+  const telegramBillRefs = new Set<string>(
+    (
+      db
+        .prepare(
+          `SELECT DISTINCT ref_number FROM ai_entry_logs
+           WHERE source_channel = 'TELEGRAM' AND entry_type = 'PEMBAYARAN_PELANGGAN' AND COALESCE(ref_number, '') != ''`,
+        )
+        .all() as Array<{ ref_number: string }>
+    ).map((r) => String(r.ref_number)),
+  );
 
   type UnifiedLogRow = {
     uid: string;
     raw_id: number;
-    source: 'TRIPAY' | 'MANUAL' | 'UMUM';
+    source: 'TRIPAY' | 'MANUAL';
+    is_telegram_bot: boolean;
     reference: string;
     secondary_ref: string;
     tx_time: string;
@@ -1889,6 +1887,7 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
       uid: `TRIPAY-${t.id}`,
       raw_id: Number(t.id),
       source: 'TRIPAY',
+      is_telegram_bot: false,
       reference: String(t.reference || ''),
       secondary_ref: String(t.merchant_ref || ''),
       tx_time: rawTime,
@@ -1958,10 +1957,14 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
     const amt = roundMoney(Number(m.amount || 0));
     const isVerified = m.verification_status === 'TERVERIFIKASI';
 
+    const isTelegramBot =
+      String(m.notes || '').includes('[Bot Telegram') || telegramBillRefs.has(String(m.payment_number || ''));
+
     unified.push({
       uid: `MANUAL-${m.id}`,
       raw_id: Number(m.id),
       source: 'MANUAL',
+      is_telegram_bot: isTelegramBot,
       reference: String(m.payment_number || ''),
       secondary_ref: String(m.reference_number || ''),
       tx_time: displayTime,
@@ -1987,45 +1990,6 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
       actor_name: String(m.verified_by_name || m.received_by_name || '-'),
       proof_data_url: String(m.proof_data_url || ''),
       notes: String(m.notes || ''),
-    });
-  }
-
-  for (const oi of otherIncomeRows) {
-    const txDate = String(oi.transaction_date || '').slice(0, 10);
-    const createdStr = String(oi.created_at || '');
-    const activity = pickLatestActivity([createdStr, txDate]);
-    const amt = roundMoney(Number(oi.amount || 0));
-    const isValid = oi.status === 'TERCATAT';
-    const srcTag = oi.source_channel === 'TELEGRAM' ? 'Bot Telegram' : oi.source_channel === 'WEB_AI' ? 'Input AI' : 'Manual';
-    unified.push({
-      uid: `UMUM-${oi.id}`,
-      raw_id: Number(oi.id),
-      source: 'UMUM',
-      reference: String(oi.income_number || ''),
-      secondary_ref: srcTag,
-      tx_time: createdStr || txDate,
-      tx_date: txDate,
-      activity_time: activity.iso || txDate,
-      sort_epoch: activity.epochMs,
-      eff_period: String(oi.accounting_period || txDate.slice(0, 7)),
-      customer_name: String(oi.payer_name || oi.description || '-'),
-      customer_code: '',
-      customer_phone: '',
-      invoice_numbers: String(oi.description || '-'),
-      channel_code: String(oi.dest_code || 'UMUM'),
-      channel_name: `${oi.dest_name || 'Kas/Bank'} (${srcTag})`,
-      gross_amount: amt,
-      fee_amount: 0,
-      net_amount: amt,
-      status: String(oi.status || ''),
-      is_valid_receipt: isValid,
-      reconciliation_status: isValid ? 'TERCATAT' : String(oi.status || ''),
-      journal_id: oi.journal_id ? Number(oi.journal_id) : null,
-      matched_customer_id: null,
-      matched_invoice_id: null,
-      actor_name: String(oi.created_by_name || srcTag),
-      proof_data_url: '',
-      notes: String(oi.notes || ''),
     });
   }
 
@@ -2102,7 +2066,7 @@ financeRouter.get('/reports/transaction-logs', requireAuth, (req, res) => {
       validCount: validRows.length,
       tripayCount: validRows.filter((r) => r.source === 'TRIPAY').length,
       manualCount: validRows.filter((r) => r.source === 'MANUAL').length,
-      otherIncomeCount: validRows.filter((r) => r.source === 'UMUM').length,
+      manualBotCount: filtered.filter((r) => r.source === 'MANUAL' && r.is_telegram_bot).length,
       totalGross: roundMoney(validRows.reduce((s, r) => s + r.gross_amount, 0)),
       totalFee: roundMoney(validRows.reduce((s, r) => s + r.fee_amount, 0)),
       totalNet: roundMoney(validRows.reduce((s, r) => s + r.net_amount, 0)),

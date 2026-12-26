@@ -51,7 +51,13 @@ import {
 } from '../services/automationAndSettingsBackup.ts';
 import { runMandatoryAccountingQaSuite } from '../services/qaRunner.ts';
 import { reconcilePendingPaidTripayTransactions } from '../services/reconciliation.ts';
-import { getDetectedTelegramChatsForBackup } from '../services/telegramBot.ts';
+import { getDetectedTelegramChatsForBackup, getTelegramConfig } from '../services/telegramBot.ts';
+import {
+  checkAndSendDueVendorReminders,
+  getVendorReminderTopicSetting,
+  listVendorBillReminders,
+  saveVendorReminderTopicSetting,
+} from '../services/vendorReminders.ts';
 
 export { syncOverdueInvoices };
 export const coreRouter = Router();
@@ -3319,6 +3325,16 @@ coreRouter.get('/manual-payments', requireAuth, (req: AuthenticatedRequest, res)
     )
     .all(...params) as any[];
 
+  const telegramBillRefs = new Set<string>(
+    (
+      db
+        .prepare(
+          `SELECT DISTINCT ref_number FROM ai_entry_logs
+           WHERE source_channel = 'TELEGRAM' AND entry_type = 'PEMBAYARAN_PELANGGAN' AND COALESCE(ref_number, '') != ''`,
+        )
+        .all() as Array<{ ref_number: string }>
+    ).map((r) => String(r.ref_number)),
+  );
   const invMetaStmt = db.prepare(`SELECT invoice_number, billing_period FROM invoices WHERE id = ?`);
   const mapped = rows.map((r) => {
     let invoiceNumbers: string[] = r.invoice_number ? [r.invoice_number] : [];
@@ -3339,8 +3355,12 @@ coreRouter.get('/manual-payments', requireAuth, (req: AuthenticatedRequest, res)
         // ignore malformed JSON
       }
     }
+    const isTelegramBot =
+      String(r.notes || '').includes('[Bot Telegram') || telegramBillRefs.has(String(r.payment_number || ''));
     return {
       ...r,
+      is_telegram_bot: isTelegramBot,
+      source_channel: isTelegramBot ? 'TELEGRAM' : 'MANUAL',
       invoice_numbers: invoiceNumbers,
       invoice_periods: invoicePeriods,
       invoice_summary: invoiceNumbers.length > 0 ? invoiceNumbers.join(', ') : '',
@@ -4104,6 +4124,499 @@ coreRouter.get('/expenses', requireAuth, (req, res) => {
     .all(...params);
   res.json(rows);
 });
+
+coreRouter.get('/pending-expenses', requireAuth, (req, res) => {
+  const db = getDb();
+  const status = String(req.query.status || 'MENUNGGU_ACC');
+  const where = status === 'ALL' ? '' : `WHERE pe.status = ?`;
+  const params = status === 'ALL' ? [] : [status];
+  const rows = db
+    .prepare(
+      `SELECT pe.*, ec.name as category_name,
+              c1.code as source_coa_code, c1.name as source_coa_name,
+              c2.code as target_coa_code, c2.name as target_coa_name,
+              u.full_name as created_by_name,
+              ru.full_name as reviewed_by_name
+       FROM pending_expenses pe
+       JOIN expense_categories ec ON ec.id = pe.category_id
+       JOIN coa_accounts c1 ON c1.id = pe.source_coa_id
+       JOIN coa_accounts c2 ON c2.id = pe.target_coa_id
+       LEFT JOIN users u ON u.id = pe.created_by
+       LEFT JOIN users ru ON ru.id = pe.reviewed_by
+       ${where}
+       ORDER BY pe.id DESC`,
+    )
+    .all(...params);
+  res.json(rows);
+});
+
+coreRouter.post(
+  '/pending-expenses/:id/approve',
+  requireAuth,
+  requirePermission('manage_expenses'),
+  (req: AuthenticatedRequest, res) => {
+    try {
+      const db = getDb();
+      const id = Number(req.params.id);
+      const b = req.body || {};
+
+      const result = db.transaction(() => {
+        const pe = db.prepare(`SELECT * FROM pending_expenses WHERE id = ?`).get(id) as any;
+        if (!pe) throw new Error('Antrean pengeluaran tidak ditemukan.');
+        if (pe.status !== 'MENUNGGU_ACC') {
+          throw new Error(`Pengeluaran ini sudah berstatus ${pe.status}.`);
+        }
+
+        const catId = Number(b.category_id || pe.category_id);
+        const cat = db.prepare(`SELECT * FROM expense_categories WHERE id = ?`).get(catId) as any;
+        if (!cat) throw new Error('Kategori pengeluaran tidak valid.');
+
+        const desc = String(b.description ?? pe.description ?? '').trim();
+        const vendorName = String(b.vendor_name ?? pe.vendor_name ?? '').trim();
+        const amount = roundMoney(Number(b.amount ?? pe.amount));
+        if (!desc || amount <= 0) {
+          throw new Error('Deskripsi dan nominal > 0 wajib diisi.');
+        }
+
+        const txDate = String(b.transaction_date || pe.transaction_date || getJakartaTodayYmd()).slice(0, 10);
+        const accPeriod = txDate.slice(0, 7);
+        const paymentStatus = b.payment_status === 'BELUM_DIBAYAR' ? 'BELUM_DIBAYAR' : b.payment_status === 'LUNAS' ? 'LUNAS' : pe.payment_status;
+        const isUnpaidBill = paymentStatus === 'BELUM_DIBAYAR';
+        const dueDate = isUnpaidBill ? String(b.due_date ?? pe.due_date ?? '').slice(0, 10) : '';
+        const isFixedAsset = Boolean(cat.is_fixed_asset);
+
+        const targetCoaId = Number(b.target_coa_id || pe.target_coa_id || cat.default_coa_id);
+        const targetCoa = db.prepare(`SELECT id, code, category, is_active FROM coa_accounts WHERE id = ?`).get(targetCoaId) as any;
+        if (!targetCoa || !targetCoa.is_active) {
+          throw new Error('Akun Debit (Beban/Aset) tidak valid atau tidak aktif.');
+        }
+
+        const sourceCoaId = Number(
+          isUnpaidBill
+            ? b.source_coa_id || getCoaByCode(db, '2101').id
+            : b.source_coa_id || pe.source_coa_id,
+        );
+        const sourceCoa = db.prepare(`SELECT id, code, category, is_active FROM coa_accounts WHERE id = ?`).get(sourceCoaId) as any;
+        if (!sourceCoa || !sourceCoa.is_active) {
+          throw new Error('Akun Kredit (Kas/Bank/Hutang) tidak valid atau tidak aktif.');
+        }
+
+        const reviewNotes = String(b.review_notes || '').trim();
+        const expNumber = `EXP-${accPeriod.replace('-', '')}-${Date.now().toString().slice(-5)}${id % 10}`;
+        const sourceDesc = pe.topic_label ? `Bot Telegram · ${pe.topic_label}` : 'Bot Telegram';
+
+        const journalId = createJournal(db, {
+          journalDate: txDate,
+          referenceType: isFixedAsset ? 'ASSET_PURCHASE' : isUnpaidBill ? 'VENDOR_BILL' : 'EXPENSE',
+          referenceCode: expNumber,
+          description: `${isFixedAsset ? 'Pembelian Aset Tetap' : isUnpaidBill ? 'Tagihan Vendor (Hutang)' : 'Pengeluaran'} (${sourceDesc}): ${desc}${vendorName ? ` · ${vendorName}` : ''}`,
+          sourceChannel: pe.source_channel || 'TELEGRAM',
+          sourceMeta: pe.source_meta || '',
+          createdBy: pe.created_by || req.user!.id,
+          approvedBy: req.user!.id,
+          prefix: isUnpaidBill ? 'AP' : 'EXP',
+          lines: [
+            { coaId: targetCoa.id, debit: amount, credit: 0, description: desc },
+            {
+              coaId: sourceCoa.id,
+              debit: 0,
+              credit: amount,
+              description: isUnpaidBill ? `Hutang tagihan ${expNumber}` : `Pembayaran ${expNumber}`,
+            },
+          ],
+        });
+
+        const jRow = db.prepare(`SELECT journal_number FROM journals WHERE id = ?`).get(journalId) as any;
+        const journalNumber = String(jRow?.journal_number || '');
+
+        const info = db
+          .prepare(
+            `INSERT INTO expenses (
+              expense_number, category_id, description, amount, transaction_date, accounting_period,
+              source_coa_id, target_coa_id, is_fixed_asset, payment_status, due_date, vendor_name, paid_at,
+              proof_filename, proof_data_url, journal_id, created_by
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            expNumber,
+            cat.id,
+            desc,
+            amount,
+            txDate,
+            accPeriod,
+            sourceCoa.id,
+            targetCoa.id,
+            isFixedAsset ? 1 : 0,
+            paymentStatus,
+            dueDate,
+            vendorName,
+            isUnpaidBill ? '' : txDate,
+            String(pe.proof_filename || ''),
+            String(pe.proof_data_url || ''),
+            journalId,
+            pe.created_by || req.user!.id,
+          );
+        const expId = Number(info.lastInsertRowid);
+
+        if (isFixedAsset) {
+          const accumCoaId = getCoaByCode(db, '1290').id;
+          const deprExpCoaId = getCoaByCode(db, '5108').id;
+          const monthlyDepr = roundMoney(amount / 36);
+          const assetCode = `AST-${accPeriod.replace('-', '')}-${expId}`;
+          db.prepare(
+            `INSERT INTO fixed_assets (
+              asset_code, name, expense_id, acquisition_date, acquisition_cost, useful_life_months,
+              salvage_value, monthly_depreciation, asset_coa_id, accum_depr_coa_id, expense_depr_coa_id
+            ) VALUES (?, ?, ?, ?, ?, 36, 0, ?, ?, ?, ?)`,
+          ).run(assetCode, desc, expId, txDate, amount, monthlyDepr, targetCoa.id, accumCoaId, deprExpCoaId);
+        }
+
+        db.prepare(
+          `UPDATE pending_expenses
+           SET status = 'DISETUJUI', review_notes = ?, approved_expense_id = ?, journal_id = ?,
+               reviewed_by = ?, reviewed_at = datetime('now'),
+               category_id = ?, description = ?, vendor_name = ?, amount = ?,
+               transaction_date = ?, accounting_period = ?, source_coa_id = ?, target_coa_id = ?,
+               payment_status = ?, due_date = ?
+           WHERE id = ?`,
+        ).run(
+          reviewNotes,
+          expId,
+          journalId,
+          req.user!.id,
+          cat.id,
+          desc,
+          vendorName,
+          amount,
+          txDate,
+          accPeriod,
+          sourceCoa.id,
+          targetCoa.id,
+          paymentStatus,
+          dueDate,
+          id,
+        );
+
+        db.prepare(
+          `UPDATE ai_entry_logs SET status = ?, ref_number = ?, journal_id = ?, journal_number = ?, amount = ?, description = ? WHERE ref_number = ?`,
+        ).run(
+          paymentStatus,
+          expNumber,
+          journalId,
+          journalNumber,
+          amount,
+          `${desc}${vendorName ? ` · ${vendorName}` : ''}`,
+          pe.ref_number,
+        );
+
+        logAudit(db, {
+          userId: req.user!.id,
+          username: req.user!.username,
+          action: 'APPROVE_PENDING_EXPENSE',
+          entityType: 'expenses',
+          entityId: expId,
+          summary: `Menyetujui & menjurnal pengeluaran Telegram ${pe.ref_number} → ${expNumber} (${journalNumber}) Rp${amount.toLocaleString('id-ID')}`,
+        });
+
+        return { ok: true, expenseId: expId, expense_number: expNumber, journalId, journal_number: journalNumber };
+      })();
+
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Gagal menyetujui pengeluaran.' });
+    }
+  },
+);
+
+coreRouter.post(
+  '/pending-expenses/:id/reject',
+  requireAuth,
+  requirePermission('manage_expenses'),
+  (req: AuthenticatedRequest, res) => {
+    try {
+      const db = getDb();
+      const id = Number(req.params.id);
+      const reason = String(req.body?.reason || '').trim();
+
+      const pe = db.prepare(`SELECT * FROM pending_expenses WHERE id = ?`).get(id) as any;
+      if (!pe) {
+        res.status(404).json({ error: 'Antrean pengeluaran tidak ditemukan.' });
+        return;
+      }
+      if (pe.status !== 'MENUNGGU_ACC') {
+        res.status(400).json({ error: `Pengeluaran ini sudah berstatus ${pe.status}.` });
+        return;
+      }
+
+      db.transaction(() => {
+        db.prepare(
+          `UPDATE pending_expenses SET status = 'DITOLAK', review_notes = ?, reviewed_by = ?, reviewed_at = datetime('now') WHERE id = ?`,
+        ).run(reason || 'Ditolak oleh admin saat review jurnal', req.user!.id, id);
+        db.prepare(`UPDATE ai_entry_logs SET status = 'DITOLAK' WHERE ref_number = ?`).run(pe.ref_number);
+        logAudit(db, {
+          userId: req.user!.id,
+          username: req.user!.username,
+          action: 'REJECT_PENDING_EXPENSE',
+          entityType: 'pending_expenses',
+          entityId: id,
+          summary: `Menolak antrean pengeluaran ${pe.ref_number}${reason ? ` (${reason})` : ''}`,
+        });
+      })();
+
+      res.json({ ok: true, status: 'DITOLAK' });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Gagal menolak pengeluaran.' });
+    }
+  },
+);
+
+// ==================== PENGINGAT TAGIHAN VENDOR TETAP (TELEGRAM) ====================
+coreRouter.get('/vendor-reminders', requireAuth, (_req, res) => {
+  try {
+    const tg = getTelegramConfig();
+    res.json({
+      reminders: listVendorBillReminders(),
+      currentPeriod: getJakartaCurrentMonthYm(),
+      telegram: {
+        enabled: tg.enabled,
+        hasToken: tg.hasToken,
+        allowedChatIds: tg.allowedChatIds,
+        reminderTopicId: getVendorReminderTopicSetting(),
+        expenseTopicId: tg.expenseTopicId,
+        incomeTopicId: tg.incomeTopicId,
+      },
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal memuat jadwal pengingat vendor.' });
+  }
+});
+
+coreRouter.patch('/vendor-reminders/settings', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
+  try {
+    const topicId = String(req.body?.reminder_topic_id ?? '').trim();
+    saveVendorReminderTopicSetting(topicId, req.user!.id);
+    logAudit(getDb(), {
+      userId: req.user!.id,
+      username: req.user!.username,
+      action: 'UPDATE_VENDOR_REMINDER_TOPIC',
+      entityType: 'app_settings',
+      entityId: 'telegram_reminder_topic_id',
+      summary: topicId
+        ? `Mengatur Topic ID pengingat vendor Telegram ke ${topicId}`
+        : 'Mengosongkan Topic ID pengingat vendor Telegram (fallback ke topic default)',
+    });
+    res.json({ ok: true, reminderTopicId: topicId });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal menyimpan pengaturan topic pengingat.' });
+  }
+});
+
+coreRouter.post('/vendor-reminders', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
+  try {
+    const b = req.body || {};
+    const name = String(b.name || '').trim();
+    const category = String(b.category || 'Lainnya').trim() || 'Lainnya';
+    const vendorName = String(b.vendor_name || '').trim();
+    const estimatedAmount = Math.max(0, roundMoney(Number(b.estimated_amount || 0)));
+    const dueDay = Math.round(Number(b.due_day));
+    const remindDaysBefore = Math.round(Number(b.remind_days_before ?? 3));
+    const reminderHourWib = Math.round(Number(b.reminder_hour_wib ?? 8));
+    const notes = String(b.notes || '').trim();
+    const isActive = b.is_active === false || b.is_active === 0 ? 0 : 1;
+
+    if (!name) {
+      res.status(400).json({ error: 'Nama tagihan vendor wajib diisi.' });
+      return;
+    }
+    if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+      res.status(400).json({ error: 'Tanggal jatuh tempo harus antara 1 sampai 31.' });
+      return;
+    }
+    if (!Number.isInteger(remindDaysBefore) || remindDaysBefore < 0 || remindDaysBefore > 15) {
+      res.status(400).json({ error: 'Jarak pengingat (H-) harus antara 0 sampai 15 hari.' });
+      return;
+    }
+    if (!Number.isInteger(reminderHourWib) || reminderHourWib < 0 || reminderHourWib > 23) {
+      res.status(400).json({ error: 'Jam pengingat WIB harus antara 0 sampai 23.' });
+      return;
+    }
+
+    const db = getDb();
+    const info = db
+      .prepare(
+        `INSERT INTO vendor_bill_reminders (
+          name, category, vendor_name, estimated_amount, due_day,
+          remind_days_before, reminder_hour_wib, notes, is_active, created_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(name, category, vendorName, estimatedAmount, dueDay, remindDaysBefore, reminderHourWib, notes, isActive, req.user!.id);
+
+    const id = Number(info.lastInsertRowid);
+    logAudit(db, {
+      userId: req.user!.id,
+      username: req.user!.username,
+      action: 'CREATE_VENDOR_REMINDER',
+      entityType: 'vendor_bill_reminders',
+      entityId: id,
+      summary: `Menambah jadwal pengingat vendor "${name}" (tgl ${dueDay}, H-${remindDaysBefore}, est Rp${estimatedAmount.toLocaleString('id-ID')})`,
+    });
+    res.status(201).json({ id, ok: true });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal menambah pengingat vendor.' });
+  }
+});
+
+coreRouter.patch('/vendor-reminders/:id', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const existing = db.prepare(`SELECT * FROM vendor_bill_reminders WHERE id = ?`).get(id) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Jadwal pengingat vendor tidak ditemukan.' });
+      return;
+    }
+
+    const b = req.body || {};
+    const name = b.name !== undefined ? String(b.name).trim() : existing.name;
+    const category = b.category !== undefined ? String(b.category).trim() || 'Lainnya' : existing.category;
+    const vendorName = b.vendor_name !== undefined ? String(b.vendor_name).trim() : existing.vendor_name;
+    const estimatedAmount =
+      b.estimated_amount !== undefined ? Math.max(0, roundMoney(Number(b.estimated_amount || 0))) : existing.estimated_amount;
+    const dueDay = b.due_day !== undefined ? Math.round(Number(b.due_day)) : existing.due_day;
+    const remindDaysBefore =
+      b.remind_days_before !== undefined ? Math.round(Number(b.remind_days_before)) : existing.remind_days_before;
+    const reminderHourWib =
+      b.reminder_hour_wib !== undefined ? Math.round(Number(b.reminder_hour_wib)) : existing.reminder_hour_wib;
+    const notes = b.notes !== undefined ? String(b.notes).trim() : existing.notes;
+    const isActive =
+      b.is_active !== undefined ? (b.is_active === false || b.is_active === 0 ? 0 : 1) : existing.is_active;
+
+    if (!name) {
+      res.status(400).json({ error: 'Nama tagihan vendor wajib diisi.' });
+      return;
+    }
+    if (!Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+      res.status(400).json({ error: 'Tanggal jatuh tempo harus antara 1 sampai 31.' });
+      return;
+    }
+    if (!Number.isInteger(remindDaysBefore) || remindDaysBefore < 0 || remindDaysBefore > 15) {
+      res.status(400).json({ error: 'Jarak pengingat (H-) harus antara 0 sampai 15 hari.' });
+      return;
+    }
+    if (!Number.isInteger(reminderHourWib) || reminderHourWib < 0 || reminderHourWib > 23) {
+      res.status(400).json({ error: 'Jam pengingat WIB harus antara 0 sampai 23.' });
+      return;
+    }
+
+    db.prepare(
+      `UPDATE vendor_bill_reminders
+       SET name = ?, category = ?, vendor_name = ?, estimated_amount = ?, due_day = ?,
+           remind_days_before = ?, reminder_hour_wib = ?, notes = ?, is_active = ?, updated_at = datetime('now')
+       WHERE id = ?`,
+    ).run(name, category, vendorName, estimatedAmount, dueDay, remindDaysBefore, reminderHourWib, notes, isActive, id);
+
+    logAudit(db, {
+      userId: req.user!.id,
+      username: req.user!.username,
+      action: 'UPDATE_VENDOR_REMINDER',
+      entityType: 'vendor_bill_reminders',
+      entityId: id,
+      summary: `Memperbarui jadwal pengingat vendor "${name}" (tgl ${dueDay}, H-${remindDaysBefore})`,
+    });
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal memperbarui pengingat vendor.' });
+  }
+});
+
+coreRouter.delete('/vendor-reminders/:id', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
+  try {
+    const id = Number(req.params.id);
+    const db = getDb();
+    const existing = db.prepare(`SELECT id, name FROM vendor_bill_reminders WHERE id = ?`).get(id) as any;
+    if (!existing) {
+      res.status(404).json({ error: 'Jadwal pengingat vendor tidak ditemukan.' });
+      return;
+    }
+    db.prepare(`DELETE FROM vendor_bill_reminders WHERE id = ?`).run(id);
+    logAudit(db, {
+      userId: req.user!.id,
+      username: req.user!.username,
+      action: 'DELETE_VENDOR_REMINDER',
+      entityType: 'vendor_bill_reminders',
+      entityId: id,
+      summary: `Menghapus jadwal pengingat vendor "${existing.name}"`,
+    });
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || 'Gagal menghapus pengingat vendor.' });
+  }
+});
+
+coreRouter.post(
+  '/vendor-reminders/:id/mark-paid',
+  requireAuth,
+  requirePermission('manage_expenses'),
+  (req: AuthenticatedRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      const paid = req.body?.paid !== false;
+      const period = getJakartaCurrentMonthYm();
+      const db = getDb();
+      const existing = db.prepare(`SELECT id, name FROM vendor_bill_reminders WHERE id = ?`).get(id) as any;
+      if (!existing) {
+        res.status(404).json({ error: 'Jadwal pengingat vendor tidak ditemukan.' });
+        return;
+      }
+
+      if (paid) {
+        db.prepare(
+          `UPDATE vendor_bill_reminders
+           SET last_paid_period = ?, last_paid_at = datetime('now'), updated_at = datetime('now')
+           WHERE id = ?`,
+        ).run(period, id);
+      } else {
+        db.prepare(
+          `UPDATE vendor_bill_reminders
+           SET last_paid_period = '', last_paid_at = '', updated_at = datetime('now')
+           WHERE id = ?`,
+        ).run(id);
+      }
+
+      logAudit(db, {
+        userId: req.user!.id,
+        username: req.user!.username,
+        action: paid ? 'MARK_VENDOR_REMINDER_PAID' : 'UNMARK_VENDOR_REMINDER_PAID',
+        entityType: 'vendor_bill_reminders',
+        entityId: id,
+        summary: paid
+          ? `Menandai tagihan vendor "${existing.name}" LUNAS untuk periode ${period}`
+          : `Membatalkan tanda lunas tagihan vendor "${existing.name}" (${period})`,
+      });
+      res.json({ ok: true, paid, period });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Gagal mengubah status lunas tagihan vendor.' });
+    }
+  },
+);
+
+coreRouter.post(
+  '/vendor-reminders/send-now',
+  requireAuth,
+  requirePermission('manage_expenses'),
+  async (req: AuthenticatedRequest, res) => {
+    try {
+      const includeAllUnpaid = Boolean(req.body?.includeAllUnpaid);
+      const result = await checkAndSendDueVendorReminders({
+        trigger: 'MANUAL',
+        includeAllUnpaid,
+      });
+      res.json(result);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Gagal mengirim pengingat vendor ke Telegram.' });
+    }
+  },
+);
 
 coreRouter.post('/expenses', requireAuth, requirePermission('manage_expenses'), (req: AuthenticatedRequest, res) => {
   try {

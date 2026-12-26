@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   Ban,
+  Bell,
   Check,
   Copy,
   Download,
@@ -35,9 +36,10 @@ import PaginationBar from './PaginationBar.tsx';
 import ProofPreviewModal, { ProofPreviewTarget } from './ProofPreviewModal.tsx';
 import RowActionsMenu from './RowActionsMenu.tsx';
 import SearchableCustomerSelect from './SearchableCustomerSelect.tsx';
+import VendorRemindersPanel from './VendorRemindersPanel.tsx';
 
 interface ManualPaymentsAndExpensesViewProps {
-  initialSubTab?: 'manual' | 'expenses' | 'incomes' | 'assets' | 'transfers';
+  initialSubTab?: 'manual' | 'expenses' | 'incomes' | 'assets' | 'transfers' | 'reminders';
   initialSearch?: string;
   navNonce?: number;
   userPermissions: Record<string, boolean>;
@@ -53,7 +55,8 @@ export default function ManualPaymentsAndExpensesView({
   userRole,
   appearance,
 }: ManualPaymentsAndExpensesViewProps) {
-  const [subTab, setSubTab] = useState<'manual' | 'expenses' | 'incomes' | 'assets' | 'transfers'>(initialSubTab);
+  const [subTab, setSubTab] = useState<'manual' | 'expenses' | 'incomes' | 'assets' | 'transfers' | 'reminders'>(initialSubTab);
+  const [dueVendorRemindersCount, setDueVendorRemindersCount] = useState(0);
   const isManualOnlyMode = initialSubTab === 'manual';
 
   useEffect(() => {
@@ -112,6 +115,21 @@ export default function ManualPaymentsAndExpensesView({
   // Expenses & Vendor Bills
   const [expenseCategories, setExpenseCategories] = useState<any[]>([]);
   const [expenses, setExpenses] = useState<any[]>([]);
+  const [pendingExpenses, setPendingExpenses] = useState<any[]>([]);
+  const [reviewPendingExp, setReviewPendingExp] = useState<any>(null);
+  const [reviewPendingForm, setReviewPendingForm] = useState({
+    category_id: '',
+    description: '',
+    vendor_name: '',
+    amount: '',
+    transaction_date: getJakartaTodayYmd(),
+    payment_status: 'LUNAS' as 'LUNAS' | 'BELUM_DIBAYAR',
+    due_date: '',
+    source_coa_id: '',
+    target_coa_id: '',
+    review_notes: '',
+  });
+  const [submittingReviewExp, setSubmittingReviewExp] = useState(false);
   const [expSearch, setExpSearch] = useState('');
   const [expPeriodFilter, setExpPeriodFilter] = useState(() => getJakartaCurrentMonthYm());
   const [expCatFilter, setExpCatFilter] = useState('ALL');
@@ -256,7 +274,7 @@ export default function ManualPaymentsAndExpensesView({
       if (mpStatusFilter !== 'ALL') mpQs.set('status', mpStatusFilter);
       if (mpSearch) mpQs.set('search', mpSearch);
 
-      const [custRes, invRes, pmRes, coaRes, mpRes, pendingMpRes, catRes, expRes, incRes, faRes, trfRes] = await Promise.all([
+      const [custRes, invRes, pmRes, coaRes, mpRes, pendingMpRes, catRes, expRes, pendingExpRes, incRes, faRes, trfRes, vrRes] = await Promise.all([
         apiFetch('/api/customers'),
         apiFetch('/api/invoices'),
         apiFetch('/api/payment-methods'),
@@ -265,9 +283,11 @@ export default function ManualPaymentsAndExpensesView({
         apiFetch('/api/manual-payments?status=MENUNGGU_VERIFIKASI'),
         apiFetch('/api/expense-categories'),
         apiFetch('/api/expenses'),
+        apiFetch('/api/pending-expenses?status=MENUNGGU_ACC').catch(() => []),
         apiFetch('/api/other-incomes'),
         apiFetch('/api/fixed-assets'),
         apiFetch('/api/cash-transfers'),
+        apiFetch('/api/vendor-reminders').catch(() => null),
       ]);
       setCustomers(custRes);
       setInvoices(invRes.filter((i: any) => i.status !== 'Dibatalkan'));
@@ -277,9 +297,17 @@ export default function ManualPaymentsAndExpensesView({
       setPendingManualRows(Array.isArray(pendingMpRes) ? pendingMpRes : []);
       setExpenseCategories(catRes);
       setExpenses(expRes);
+      setPendingExpenses(Array.isArray(pendingExpRes) ? pendingExpRes : []);
       setOtherIncomes(Array.isArray(incRes) ? incRes : []);
       setFixedAssets(faRes);
       setTransfers(trfRes);
+      if (Array.isArray(vrRes?.reminders)) {
+        setDueVendorRemindersCount(
+          vrRes.reminders.filter((r: any) =>
+            ['TERLAMBAT', 'HARI_INI', 'SEGERA'].includes(r.due_status),
+          ).length,
+        );
+      }
     } catch (err: any) {
       setFeedback({ type: 'err', text: err.message });
     }
@@ -654,6 +682,76 @@ export default function ManualPaymentsAndExpensesView({
       setFeedback({ type: 'err', text: err.message });
     } finally {
       setVerifyingMpId(null);
+    }
+  };
+
+  const openReviewPendingExpense = (pe: any) => {
+    setReviewPendingExp(pe);
+    setReviewPendingForm({
+      category_id: String(pe.category_id || ''),
+      description: String(pe.description || ''),
+      vendor_name: String(pe.vendor_name || ''),
+      amount: String(pe.amount || ''),
+      transaction_date: String(pe.transaction_date || getJakartaTodayYmd()).slice(0, 10),
+      payment_status: pe.payment_status === 'BELUM_DIBAYAR' ? 'BELUM_DIBAYAR' : 'LUNAS',
+      due_date: String(pe.due_date || ''),
+      source_coa_id: String(pe.source_coa_id || ''),
+      target_coa_id: String(pe.target_coa_id || ''),
+      review_notes: '',
+    });
+  };
+
+  const handleApprovePendingExpense = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewPendingExp || submittingReviewExp) return;
+    setSubmittingReviewExp(true);
+    try {
+      const res = await apiFetch(`/api/pending-expenses/${reviewPendingExp.id}/approve`, {
+        method: 'POST',
+        body: JSON.stringify({
+          category_id: Number(reviewPendingForm.category_id),
+          description: reviewPendingForm.description.trim(),
+          vendor_name: reviewPendingForm.vendor_name.trim(),
+          amount: Number(reviewPendingForm.amount),
+          transaction_date: reviewPendingForm.transaction_date,
+          payment_status: reviewPendingForm.payment_status,
+          due_date: reviewPendingForm.due_date,
+          source_coa_id: Number(reviewPendingForm.source_coa_id),
+          target_coa_id: Number(reviewPendingForm.target_coa_id),
+          review_notes: reviewPendingForm.review_notes.trim(),
+        }),
+      });
+      setReviewPendingExp(null);
+      setFeedback({
+        type: 'ok',
+        text: `Pengeluaran disetujui & dibukukan: ${res.expense_number} (${res.journal_number || `Jurnal #${res.journalId}`}).`,
+      });
+      loadAll();
+      window.dispatchEvent(new Event('perwira:refresh-alerts'));
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setSubmittingReviewExp(false);
+    }
+  };
+
+  const handleRejectPendingExpense = async () => {
+    if (!reviewPendingExp || submittingReviewExp) return;
+    setSubmittingReviewExp(true);
+    try {
+      await apiFetch(`/api/pending-expenses/${reviewPendingExp.id}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: reviewPendingForm.review_notes.trim() || 'Ditolak saat review jurnal' }),
+      });
+      const ref = reviewPendingExp.ref_number;
+      setReviewPendingExp(null);
+      setFeedback({ type: 'ok', text: `Pengeluaran ${ref} ditolak. Tidak ada jurnal yang dibuat.` });
+      loadAll();
+      window.dispatchEvent(new Event('perwira:refresh-alerts'));
+    } catch (err: any) {
+      setFeedback({ type: 'err', text: err.message });
+    } finally {
+      setSubmittingReviewExp(false);
     }
   };
 
@@ -1133,6 +1231,11 @@ export default function ManualPaymentsAndExpensesView({
             >
               <Receipt className="w-3.5 h-3.5" />
               Pengeluaran & Hutang ({expenses.length})
+              {pendingExpenses.length > 0 && (
+                <span className="ml-1 px-1.5 py-0.5 text-[10px] font-bold rounded bg-amber-500 text-white">
+                  {pendingExpenses.length} ACC
+                </span>
+              )}
             </button>
             <button
               onClick={() => setSubTab('incomes')}
@@ -1160,6 +1263,20 @@ export default function ManualPaymentsAndExpensesView({
             >
               <HardDrive className="w-3.5 h-3.5" />
               Aset Tetap ({fixedAssets.length})
+            </button>
+            <button
+              onClick={() => setSubTab('reminders')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                subTab === 'reminders' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
+              }`}
+            >
+              <Bell className="w-3.5 h-3.5" />
+              Pengingat Vendor
+              {dueVendorRemindersCount > 0 && (
+                <span className="ml-1 px-1.5 py-0.5 text-[10px] font-bold rounded bg-rose-600 text-white">
+                  {dueVendorRemindersCount}
+                </span>
+              )}
             </button>
           </div>
         )}
@@ -1439,7 +1556,14 @@ export default function ManualPaymentsAndExpensesView({
                         </div>
                       </td>
                       <td className="py-2.5 px-4">
-                        <div className="text-slate-900 whitespace-nowrap">{mp.payment_method_name}</div>
+                        <div className="flex items-center gap-1.5 whitespace-nowrap">
+                          <span className="text-slate-900">{mp.payment_method_name}</span>
+                          {mp.is_telegram_bot && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-semibold">
+                              Bot Tele
+                            </span>
+                          )}
+                        </div>
                         <div className="font-mono text-slate-500">
                           {mp.reference_number || mp.destination_account || '-'}
                         </div>
@@ -1546,6 +1670,66 @@ export default function ManualPaymentsAndExpensesView({
 
       {/* SUBTAB 2: PENGELUARAN & HUTANG VENDOR */}
       {subTab === 'expenses' && (
+        <div className="space-y-4">
+          {pendingExpenses.length > 0 && (
+            <div className="bg-amber-50/90 border border-amber-300 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-amber-950">
+                    Antrean Review Pengeluaran Bot Telegram ({pendingExpenses.length})
+                  </h3>
+                  <p className="text-xs text-amber-800">
+                    Belum masuk buku besar / jurnal. Tinjau akun Debit/Kredit, kategori, dan nominal sebelum di-ACC.
+                  </p>
+                </div>
+                <span className="text-xs font-mono font-bold text-amber-900 tabular-nums">
+                  Total: {formatRp(pendingExpenses.reduce((s, r) => s + Number(r.amount || 0), 0))}
+                </span>
+              </div>
+              <div className="space-y-2">
+                {pendingExpenses.map((pe) => (
+                  <div
+                    key={pe.id}
+                    className="bg-white border border-amber-200 rounded-lg px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-semibold text-slate-900">{pe.ref_number}</span>
+                        <span className="text-slate-500">{formatDateID(pe.transaction_date)}</span>
+                        {pe.telegram_username && (
+                          <span className="text-[11px] text-sky-700 font-medium">@{pe.telegram_username}</span>
+                        )}
+                      </div>
+                      <div className="font-medium text-slate-900 truncate">
+                        {pe.description}
+                        {pe.vendor_name ? ` · ${pe.vendor_name}` : ''}
+                      </div>
+                      <div className="text-[11px] text-slate-600 font-mono">
+                        Dr {pe.target_coa_code} {pe.target_coa_name} / Cr {pe.source_coa_code} {pe.source_coa_name} ·{' '}
+                        {pe.category_name}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-mono font-bold text-rose-700 tabular-nums text-sm">
+                        {formatRp(pe.amount)}
+                      </span>
+                      {canManageExpenses && (
+                        <button
+                          type="button"
+                          onClick={() => openReviewPendingExpense(pe)}
+                          className="px-3 py-1.5 text-xs font-semibold bg-amber-700 text-white rounded-lg hover:bg-amber-800 inline-flex items-center gap-1.5 whitespace-nowrap"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Review Jurnal & ACC
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2 flex-1">
@@ -1814,6 +1998,7 @@ export default function ManualPaymentsAndExpensesView({
             onPageChange={setExpPage}
             onPageSizeChange={setExpPageSize}
           />
+        </div>
         </div>
       )}
 
@@ -2318,6 +2503,14 @@ export default function ManualPaymentsAndExpensesView({
             </table>
           </div>
         </div>
+      )}
+
+      {/* TAB: PENGINGAT VENDOR TETAP (TELEGRAM) */}
+      {subTab === 'reminders' && canManageExpenses && (
+        <VendorRemindersPanel
+          canManage={canManageExpenses}
+          onDueCountChange={setDueVendorRemindersCount}
+        />
       )}
 
       {/* MODAL PEMBAYARAN MANUAL (MULTI-INVOICE) */}
@@ -3615,6 +3808,291 @@ export default function ManualPaymentsAndExpensesView({
           </div>
         </div>
       )}
+
+      {reviewPendingExp && (() => {
+        const debitCoa = coaList.find((c) => String(c.id) === String(reviewPendingForm.target_coa_id));
+        const creditCoa = coaList.find((c) => String(c.id) === String(reviewPendingForm.source_coa_id));
+        const previewAmt = Math.max(0, Number(reviewPendingForm.amount || 0));
+        const isUnpaid = reviewPendingForm.payment_status === 'BELUM_DIBAYAR';
+        const debitOptions = coaList.filter((c) => c.is_active && (c.category === 'BEBAN' || c.code.startsWith('12')));
+        const creditOptions = isUnpaid
+          ? payableCoa.length > 0
+            ? payableCoa
+            : coaList.filter((c) => c.is_active && c.category === 'KEWAJIBAN')
+          : cashBankCoa;
+
+        return (
+          <div
+            onClick={() => setReviewPendingExp(null)}
+            className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          >
+            <form
+              onSubmit={handleApprovePendingExpense}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden flex flex-col max-h-[92dvh]"
+            >
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-start justify-between gap-2 bg-amber-50">
+                <div>
+                  <h3 className="text-sm font-semibold text-amber-950">
+                    Review Jurnal &amp; ACC Pengeluaran — {reviewPendingExp.ref_number}
+                  </h3>
+                  <p className="text-[11px] text-amber-800">
+                    Periksa atau sesuaikan akun Debit/Kredit, kategori, tanggal, dan nominal sebelum jurnal dibukukan.
+                    {reviewPendingExp.telegram_username ? ` · Sumber: Bot Telegram @${reviewPendingExp.telegram_username}` : ''}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReviewPendingExp(null)}
+                  className="p-1 text-slate-500 hover:text-slate-800"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4 overflow-y-auto text-xs">
+                {reviewPendingExp.input_summary && (
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-[11px] text-slate-600">
+                    <span className="font-semibold text-slate-700">Pesan asli Telegram:</span> {reviewPendingExp.input_summary}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Kategori Pengeluaran</label>
+                    <select
+                      required
+                      value={reviewPendingForm.category_id}
+                      onChange={(e) => {
+                        const catId = e.target.value;
+                        const cat = expenseCategories.find((c) => String(c.id) === catId);
+                        setReviewPendingForm((prev) => ({
+                          ...prev,
+                          category_id: catId,
+                          target_coa_id: cat?.default_coa_id ? String(cat.default_coa_id) : prev.target_coa_id,
+                        }));
+                      }}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
+                    >
+                      {expenseCategories.map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          {c.name} ({c.coa_code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Nominal (Rp)</label>
+                    <input
+                      type="number"
+                      min={1}
+                      required
+                      value={reviewPendingForm.amount}
+                      onChange={(e) => setReviewPendingForm((p) => ({ ...p, amount: e.target.value }))}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg font-mono font-semibold text-slate-900"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="block font-medium text-slate-700 mb-1">Deskripsi / Keterangan</label>
+                    <input
+                      type="text"
+                      required
+                      value={reviewPendingForm.description}
+                      onChange={(e) => setReviewPendingForm((p) => ({ ...p, description: e.target.value }))}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Vendor / Toko (Opsional)</label>
+                    <input
+                      type="text"
+                      value={reviewPendingForm.vendor_name}
+                      onChange={(e) => setReviewPendingForm((p) => ({ ...p, vendor_name: e.target.value }))}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Tanggal Transaksi</label>
+                    <input
+                      type="date"
+                      required
+                      value={reviewPendingForm.transaction_date}
+                      onChange={(e) => setReviewPendingForm((p) => ({ ...p, transaction_date: e.target.value }))}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Status Pembayaran</label>
+                    <select
+                      value={reviewPendingForm.payment_status}
+                      onChange={(e) => {
+                        const next = e.target.value === 'BELUM_DIBAYAR' ? 'BELUM_DIBAYAR' : 'LUNAS';
+                        const defaultPayable = payableCoa.find((c) => c.code === '2101') || payableCoa[0];
+                        const defaultCash = cashBankCoa[0];
+                        setReviewPendingForm((p) => ({
+                          ...p,
+                          payment_status: next,
+                          source_coa_id:
+                            next === 'BELUM_DIBAYAR'
+                              ? String(defaultPayable?.id || p.source_coa_id)
+                              : String(defaultCash?.id || p.source_coa_id),
+                        }));
+                      }}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white"
+                    >
+                      <option value="LUNAS">Lunas (Keluar Kas/Bank)</option>
+                      <option value="BELUM_DIBAYAR">Hutang Vendor (Belum Dibayar)</option>
+                    </select>
+                  </div>
+
+                  {isUnpaid && (
+                    <div>
+                      <label className="block font-medium text-slate-700 mb-1">Jatuh Tempo</label>
+                      <input
+                        type="date"
+                        value={reviewPendingForm.due_date}
+                        onChange={(e) => setReviewPendingForm((p) => ({ ...p, due_date: e.target.value }))}
+                        className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">Akun Debit (Beban / Aset)</label>
+                    <select
+                      required
+                      value={reviewPendingForm.target_coa_id}
+                      onChange={(e) => setReviewPendingForm((p) => ({ ...p, target_coa_id: e.target.value }))}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white font-mono"
+                    >
+                      {debitOptions.map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          {c.code} — {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block font-medium text-slate-700 mb-1">
+                      {isUnpaid ? 'Akun Kredit (Hutang)' : 'Akun Kredit (Kas / Bank)'}
+                    </label>
+                    <select
+                      required
+                      value={reviewPendingForm.source_coa_id}
+                      onChange={(e) => setReviewPendingForm((p) => ({ ...p, source_coa_id: e.target.value }))}
+                      className="w-full px-3 py-2 border border-slate-200 rounded-lg bg-white font-mono"
+                    >
+                      {creditOptions.map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          {c.code} — {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* PRATINJAU JURNAL DOUBLE-ENTRY */}
+                <div className="border border-emerald-200 bg-emerald-50/50 rounded-xl overflow-hidden">
+                  <div className="px-3.5 py-2 bg-emerald-100/70 border-b border-emerald-200 flex items-center justify-between">
+                    <span className="font-semibold text-emerald-950">Pratinjau Jurnal yang Akan Dibukukan</span>
+                    <span className="text-[11px] font-semibold text-emerald-800">
+                      {previewAmt > 0 ? 'Seimbang (Debit = Kredit)' : 'Nominal belum valid'}
+                    </span>
+                  </div>
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="text-left text-emerald-900/70 border-b border-emerald-200/70">
+                        <th className="px-3.5 py-1.5 font-medium">Akun (COA)</th>
+                        <th className="px-3.5 py-1.5 font-medium text-right">Debit</th>
+                        <th className="px-3.5 py-1.5 font-medium text-right">Kredit</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-emerald-100 font-mono tabular-nums">
+                      <tr>
+                        <td className="px-3.5 py-2 text-slate-900">
+                          {debitCoa ? `${debitCoa.code} — ${debitCoa.name}` : 'Pilih akun Debit'}
+                        </td>
+                        <td className="px-3.5 py-2 text-right font-semibold text-emerald-800">
+                          {formatRp(previewAmt)}
+                        </td>
+                        <td className="px-3.5 py-2 text-right text-slate-400">-</td>
+                      </tr>
+                      <tr>
+                        <td className="px-3.5 py-2 pl-7 text-slate-900">
+                          {creditCoa ? `${creditCoa.code} — ${creditCoa.name}` : 'Pilih akun Kredit'}
+                        </td>
+                        <td className="px-3.5 py-2 text-right text-slate-400">-</td>
+                        <td className="px-3.5 py-2 text-right font-semibold text-rose-700">
+                          {formatRp(previewAmt)}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {reviewPendingExp.proof_data_url && (
+                  <div className="space-y-1">
+                    <div className="text-[11px] font-medium text-slate-600">Lampiran Nota / Bukti</div>
+                    <img
+                      src={reviewPendingExp.proof_data_url}
+                      alt={`Nota ${reviewPendingExp.ref_number}`}
+                      className="w-full max-h-56 object-contain rounded-lg border border-slate-200 bg-slate-50"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Catatan Review / Alasan Tolak (Opsional)
+                  </label>
+                  <input
+                    type="text"
+                    value={reviewPendingForm.review_notes}
+                    onChange={(e) => setReviewPendingForm((p) => ({ ...p, review_notes: e.target.value }))}
+                    placeholder="Contoh: Sudah dicek nota fisik / ganti ke kas kecil"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div className="px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={submittingReviewExp}
+                  onClick={handleRejectPendingExpense}
+                  className="px-3.5 py-2 text-xs font-medium bg-rose-50 text-rose-700 border border-rose-200 rounded-lg hover:bg-rose-100 inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Tolak (Tanpa Jurnal)
+                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setReviewPendingExp(null)}
+                    className="px-3.5 py-2 text-xs border border-slate-300 bg-white rounded-lg text-slate-700"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submittingReviewExp || previewAmt <= 0}
+                    className="px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-lg hover:bg-emerald-800 inline-flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    {submittingReviewExp ? 'Membukukan...' : 'ACC & Bukukan Jurnal'}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       <ProofPreviewModal proof={proofModal} onClose={() => setProofModal(null)} />
     </div>

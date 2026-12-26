@@ -690,9 +690,83 @@ export function commitParsedTransactions(params: {
           }
         }
 
-        const expNumber = `EXP-${accPeriod.replace('-', '')}-${uniqueSuffix}`;
         const vendorName = String(item.party_name || '').trim();
         const dueDate = isUnpaidBill && isValidYmd(item.due_date) ? item.due_date.trim() : '';
+
+        // Pengeluaran dari Bot Telegram masuk antrean review dulu (belum dijurnal) agar admin bisa cek akun, nominal & jurnal di web
+        if (params.sourceChannel === 'TELEGRAM') {
+          const pexNumber = `PEX-${accPeriod.replace('-', '')}-${uniqueSuffix}`;
+          const info = db
+            .prepare(
+              `INSERT INTO pending_expenses (
+                ref_number, category_id, description, vendor_name, amount, transaction_date, accounting_period,
+                source_coa_id, target_coa_id, is_fixed_asset, payment_status, due_date,
+                proof_filename, proof_data_url, source_channel, source_meta, input_summary,
+                telegram_chat_id, telegram_username, topic_label, status, created_by
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'TELEGRAM', ?, ?, ?, ?, ?, 'MENUNGGU_ACC', ?)`,
+            )
+            .run(
+              pexNumber,
+              cat.id,
+              desc,
+              vendorName,
+              amount,
+              txDate,
+              accPeriod,
+              sourceCoaId,
+              targetCoaId,
+              isFixedAsset ? 1 : 0,
+              paymentStatus,
+              dueDate,
+              String(item.proof_filename || ''),
+              String(item.proof_data_url || ''),
+              journalSourceMeta,
+              String(params.inputSummary || desc).slice(0, 500),
+              params.telegramChatId || '',
+              params.telegramUsername || '',
+              params.topicLabel || '',
+              params.actorId,
+            );
+          const pexId = Number(info.lastInsertRowid);
+
+          logAudit(db, {
+            userId: params.actorId,
+            username: params.actorUsername,
+            action: 'QUEUE_EXPENSE_REVIEW',
+            entityType: 'pending_expenses',
+            entityId: pexId,
+            summary: `[TELEGRAM${params.telegramMeta ? ` ${params.telegramMeta}` : ''}] Mengirim pengeluaran ${pexNumber} Rp${amount.toLocaleString('id-ID')} (${desc}) ke antrean review jurnal`,
+          });
+
+          insertAiEntryLogStmt.run(
+            params.sourceChannel,
+            String(params.inputSummary || desc).slice(0, 500),
+            'PENGELUARAN',
+            pexNumber,
+            null,
+            '',
+            amount,
+            `${desc}${vendorName ? ` · ${vendorName}` : ''}`,
+            'MENUNGGU_ACC',
+            params.telegramChatId || '',
+            params.telegramUsername || '',
+            params.topicLabel || '',
+            params.actorId,
+            actorDisplayName,
+          );
+
+          results.push({
+            entry_type: 'PENGELUARAN',
+            id: pexId,
+            ref_number: pexNumber,
+            amount,
+            description: desc,
+            status: 'MENUNGGU_ACC',
+          });
+          return;
+        }
+
+        const expNumber = `EXP-${accPeriod.replace('-', '')}-${uniqueSuffix}`;
 
         const journalId = createJournal(db, {
           journalDate: txDate,
@@ -966,7 +1040,9 @@ export function commitParsedTransactions(params: {
             '',
             String(item.proof_filename || ''),
             String(item.proof_data_url || ''),
-            String(item.notes || desc).trim(),
+            params.sourceChannel === 'TELEGRAM' && !String(item.notes || desc).includes('[Bot Telegram]')
+              ? `[Bot Telegram${params.telegramUsername ? ` @${params.telegramUsername}` : ''}] ${String(item.notes || desc).trim()}`
+              : String(item.notes || desc).trim(),
             params.actorId,
           );
         const mpId = Number(info.lastInsertRowid);

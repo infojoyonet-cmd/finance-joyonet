@@ -158,7 +158,7 @@ export default function TransactionsHubView({
     search: initialSubTab === 'log' ? initialSearch : '',
     source: 'ALL',
     channel: 'ALL',
-    statusScope: 'VALID',
+    statusScope: 'ALL',
     startDate: '',
     endDate: '',
   });
@@ -928,7 +928,7 @@ export default function TransactionsHubView({
               {formatRp(billingSummary.manual.verifiedTotal)}
             </div>
             <div className={`text-[11px] mt-1 tabular-nums ${subTab === 'manual' ? 'text-amber-200' : 'text-slate-500'}`}>
-              Menunggu: {formatRp(billingSummary.manual.pendingTotal)} ({billingSummary.manual.pendingCount})
+              Incl. Bot Tele · Pending: {formatRp(billingSummary.manual.pendingTotal)} ({billingSummary.manual.pendingCount})
             </div>
           </button>
 
@@ -1689,7 +1689,14 @@ export default function TransactionsHubView({
                         {m.invoice_summary || m.invoice_number || '-'}
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
-                        <div className="font-medium text-slate-800">{m.payment_method_name}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-medium text-slate-800">{m.payment_method_name}</span>
+                          {m.is_telegram_bot && (
+                            <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-semibold">
+                              Bot Tele
+                            </span>
+                          )}
+                        </div>
                         {m.reference_number && (
                           <div className="text-[11px] font-mono text-slate-400">{m.reference_number}</div>
                         )}
@@ -1822,8 +1829,7 @@ export default function TransactionsHubView({
               >
                 <option value="ALL">Semua Sumber</option>
                 <option value="TRIPAY">Tripay</option>
-                <option value="MANUAL">Manual (Tagihan)</option>
-                <option value="UMUM">Pemasukan Umum / Bot</option>
+                <option value="MANUAL">Manual (termasuk Bot Tele)</option>
               </select>
 
               <select
@@ -1956,15 +1962,22 @@ export default function TransactionsHubView({
                         </div>
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
-                            r.source === 'TRIPAY'
-                              ? 'bg-sky-100 text-sky-800'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {r.source}
-                        </span>
+                        <div className="flex items-center gap-1">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-semibold ${
+                              r.source === 'TRIPAY'
+                                ? 'bg-sky-100 text-sky-800'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {r.source}
+                          </span>
+                          {r.is_telegram_bot && (
+                            <span className="inline-block px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 text-[10px] font-semibold">
+                              Bot Tele
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="font-medium text-slate-900">{r.channel_name}</div>

@@ -9,6 +9,7 @@ import { rescheduleAutomationSchedulers } from './server/services/automationAndS
 import { startNetworkMonitorScheduler } from './server/services/networkMonitor.ts';
 import { restartTelegramBotPolling } from './server/services/telegramBot.ts';
 import { rescheduleTripayPolling } from './server/services/tripay.ts';
+import { startVendorReminderScheduler } from './server/services/vendorReminders.ts';
 
 async function startServer() {
   const app = express();
@@ -80,6 +81,7 @@ async function startServer() {
     restartTelegramBotPolling();
     rescheduleAutomationSchedulers();
     startNetworkMonitorScheduler();
+    startVendorReminderScheduler();
   });
 }
 

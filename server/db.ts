@@ -398,6 +398,57 @@ export function initializeSchema(database: Database.Database) {
       resolved_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS pending_expenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ref_number TEXT NOT NULL UNIQUE,
+      category_id INTEGER NOT NULL REFERENCES expense_categories(id),
+      description TEXT NOT NULL,
+      vendor_name TEXT DEFAULT '',
+      amount REAL NOT NULL CHECK (amount > 0),
+      transaction_date TEXT NOT NULL,
+      accounting_period TEXT NOT NULL,
+      source_coa_id INTEGER NOT NULL REFERENCES coa_accounts(id),
+      target_coa_id INTEGER NOT NULL REFERENCES coa_accounts(id),
+      is_fixed_asset INTEGER NOT NULL DEFAULT 0,
+      payment_status TEXT NOT NULL DEFAULT 'LUNAS' CHECK (payment_status IN ('LUNAS', 'BELUM_DIBAYAR')),
+      due_date TEXT DEFAULT '',
+      proof_filename TEXT DEFAULT '',
+      proof_data_url TEXT DEFAULT '',
+      source_channel TEXT NOT NULL DEFAULT 'TELEGRAM',
+      source_meta TEXT DEFAULT '',
+      input_summary TEXT DEFAULT '',
+      telegram_chat_id TEXT DEFAULT '',
+      telegram_username TEXT DEFAULT '',
+      topic_label TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'MENUNGGU_ACC' CHECK (status IN ('MENUNGGU_ACC', 'DISETUJUI', 'DITOLAK')),
+      review_notes TEXT DEFAULT '',
+      approved_expense_id INTEGER REFERENCES expenses(id),
+      journal_id INTEGER REFERENCES journals(id),
+      created_by INTEGER REFERENCES users(id),
+      reviewed_by INTEGER REFERENCES users(id),
+      reviewed_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS vendor_bill_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Operasional',
+      vendor_name TEXT DEFAULT '',
+      estimated_amount REAL NOT NULL DEFAULT 0,
+      due_day INTEGER NOT NULL CHECK (due_day BETWEEN 1 AND 31),
+      remind_days_before INTEGER NOT NULL DEFAULT 3 CHECK (remind_days_before BETWEEN 0 AND 15),
+      reminder_hour_wib INTEGER NOT NULL DEFAULT 8 CHECK (reminder_hour_wib BETWEEN 0 AND 23),
+      notes TEXT DEFAULT '',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      last_paid_period TEXT DEFAULT '',
+      last_paid_at TEXT DEFAULT '',
+      last_reminded_date TEXT DEFAULT '',
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS telegram_bot_logs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       chat_id TEXT NOT NULL,

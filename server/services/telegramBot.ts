@@ -17,6 +17,13 @@ import {
   registerNetworkAlertSender,
   setTelegramAlertsEnabled,
 } from './networkMonitor.ts';
+import {
+  formatVendorReminderTelegramHtml,
+  getVendorReminderTopicSetting,
+  listVendorBillReminders,
+  registerVendorReminderSender,
+  saveVendorReminderTopicSetting,
+} from './vendorReminders.ts';
 
 const TELEGRAM_API_BASE = 'https://api.telegram.org';
 const MAX_TELEGRAM_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -372,6 +379,51 @@ export async function sendTelegramNetworkAlert(params: {
 }
 
 registerNetworkAlertSender(sendTelegramNetworkAlert);
+
+export async function sendTelegramVendorReminder(params: {
+  html: string;
+  chatIdOverride?: string;
+  topicIdOverride?: string;
+  detail?: string;
+}): Promise<{ ok: boolean; chatId: string; topicId: string }> {
+  const { token } = getRawTelegramToken();
+  if (!token) return { ok: false, chatId: '', topicId: '' };
+  const allowed = parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain);
+  const netTarget = getNetworkBotTarget();
+  const chatId = String(params.chatIdOverride || '').trim() || netTarget.chatId || allowed[0] || '';
+  if (!chatId) return { ok: false, chatId: '', topicId: '' };
+
+  const reminderTopicId = getVendorReminderTopicSetting();
+  const expenseTopicId = getSettingRow('telegram_expense_topic_id').plain.trim();
+  const incomeTopicId = getSettingRow('telegram_income_topic_id').plain.trim();
+  const rawTopic =
+    String(params.topicIdOverride ?? '').trim() ||
+    reminderTopicId ||
+    expenseTopicId ||
+    incomeTopicId ||
+    netTarget.topicId ||
+    '';
+  const topicNum = Number(rawTopic || 0);
+  const threadProps = Number.isInteger(topicNum) && topicNum > 0 ? { message_thread_id: topicNum } : {};
+
+  await callTelegramApi(token, 'sendMessage', {
+    chat_id: chatId,
+    ...threadProps,
+    text: params.html,
+    parse_mode: 'HTML',
+  });
+  logTelegramActivity({
+    chatId,
+    topicThreadId: rawTopic,
+    topicLabel: reminderTopicId && rawTopic === reminderTopicId ? 'bot_pengingat' : 'vendor_reminder',
+    actionTaken: 'VENDOR_REMINDER',
+    status: 'OK',
+    detail: params.detail || 'Pengingat tagihan vendor tetap dikirim',
+  });
+  return { ok: true, chatId, topicId: rawTopic };
+}
+
+registerVendorReminderSender(sendTelegramVendorReminder);
 
 export async function sendTelegramBackupDocument(params: {
   filename: string;
@@ -1065,6 +1117,8 @@ async function handleIncomingMessage(token: string, message: any) {
       '/alert on|off — Nyalakan / matikan notif otomatis (alias: /mute, /unmute)',
       '',
       '<b>Perintah Keuangan:</b>',
+      '/vendor — Cek jadwal &amp; status tagihan vendor tetap (PLN, kost, bandwidth)',
+      '/set_pengingat — Tetapkan topic aktif sebagai pengingat tagihan vendor',
       '/set_pemasukan · /set_pengeluaran · /saldo · /ringkasan · /myid',
     ].join('\n');
     await callTelegramApi(token, 'sendMessage', { chat_id: chatId, ...threadProps, text: helpText, parse_mode: 'HTML' });
@@ -1145,6 +1199,58 @@ async function handleIncomingMessage(token: string, message: any) {
       username,
       messageText: rawText,
       actionTaken: 'COMMAND_RINGKASAN',
+      status: 'OK',
+    });
+    return;
+  }
+
+  if (lowerCmd === '/set_pengingat') {
+    if (!threadId) {
+      await callTelegramApi(token, 'sendMessage', {
+        chat_id: chatId,
+        ...threadProps,
+        text: '⚠️ Jalankan perintah <code>/set_pengingat</code> di dalam topic khusus pengingat tagihan vendor pada grup Telegram Anda.',
+        parse_mode: 'HTML',
+      });
+      return;
+    }
+    saveVendorReminderTopicSetting(threadId);
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: 'bot_pengingat',
+      userId: fromId,
+      username,
+      messageText: rawText,
+      actionTaken: 'BIND_REMINDER_TOPIC',
+      status: 'OK',
+      detail: `Thread ID ${threadId} ditetapkan sebagai topic pengingat vendor tetap`,
+    });
+    await callTelegramApi(token, 'sendMessage', {
+      chat_id: chatId,
+      ...threadProps,
+      text: `✅ Topic ini (Thread ID: <code>${escapeHtml(threadId)}</code>) berhasil ditetapkan sebagai tujuan <b>Pengingat Pembayaran Vendor Tetap</b> (PLN, kost, bandwidth, dll).`,
+      parse_mode: 'HTML',
+    });
+    return;
+  }
+
+  if (lowerCmd === '/vendor' || lowerCmd === '/tagihan_vendor' || lowerCmd === '/jadwal_bayar') {
+    const items = listVendorBillReminders();
+    await callTelegramApi(token, 'sendMessage', {
+      chat_id: chatId,
+      ...threadProps,
+      text: formatVendorReminderTelegramHtml(items, 'Jadwal Tagihan Vendor Tetap'),
+      parse_mode: 'HTML',
+    });
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: currentTopicRole,
+      userId: fromId,
+      username,
+      messageText: rawText,
+      actionTaken: 'COMMAND_VENDOR',
       status: 'OK',
     });
     return;
@@ -1619,6 +1725,8 @@ async function handleCallbackQuery(token: string, cb: any) {
         ? ` · Jurnal ${c.journal_number}`
         : c.journal_id
         ? ` · Jurnal #${c.journal_id}`
+        : c.status === 'MENUNGGU_ACC'
+        ? ' · Menunggu Review Akun/Jurnal & ACC di Website'
         : ' · Menunggu Verifikasi';
       return `• <code>${escapeHtml(c.ref_number)}</code> — <b>${formatRpSimple(c.amount)}</b> (${escapeHtml(c.description)}${escapeHtml(jPart)})`;
     });
@@ -1739,6 +1847,9 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
           '/unmute',
           '/saldo',
           '/ringkasan',
+          '/vendor',
+          '/tagihan_vendor',
+          '/jadwal_bayar',
           '/myid',
           '/start',
           '/help',
@@ -1746,6 +1857,7 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
           '/set_jaringan',
           '/set_pemasukan',
           '/set_pengeluaran',
+          '/set_pengingat',
         ]);
 
         for (const u of updates) {
