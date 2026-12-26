@@ -1375,12 +1375,16 @@ export default function AiAndAdminView({
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span
                 className={`px-2.5 py-1 rounded-md font-medium ${
-                  tgConfig?.pollingRunning
+                  tgConfig?.lastPollError
+                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                    : tgConfig?.pollingRunning
                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     : 'bg-slate-100 text-slate-600'
                 }`}
               >
-                {tgConfig?.pollingRunning
+                {tgConfig?.lastPollError
+                  ? 'Gangguan Polling'
+                  : tgConfig?.pollingRunning
                   ? `Bot Aktif${tgConfig?.botUsername ? ` (@${tgConfig.botUsername})` : ''}`
                   : 'Bot Nonaktif'}
               </span>
@@ -1392,6 +1396,16 @@ export default function AiAndAdminView({
               {tgConfig?.expenseTopicId && (
                 <span className="px-2 py-1 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-mono text-[11px]">
                   Pengeluaran: #{tgConfig.expenseTopicId}
+                </span>
+              )}
+              {tgConfig?.networkTopicId && (
+                <span className="px-2 py-1 rounded-md bg-sky-50 text-sky-700 border border-sky-200 font-mono text-[11px]">
+                  Monitoring: #{tgConfig.networkTopicId}
+                </span>
+              )}
+              {tgConfig?.reminderTopicId && (
+                <span className="px-2 py-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-mono text-[11px]">
+                  Pengingat: #{tgConfig.reminderTopicId}
                 </span>
               )}
               <button
@@ -1419,8 +1433,13 @@ export default function AiAndAdminView({
           </div>
 
           {tgConfig?.lastPollError && (
-            <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800">
-              Peringatan Polling Telegram: {tgConfig.lastPollError}
+            <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium">
+              Error Polling Telegram: {tgConfig.lastPollError}
+            </div>
+          )}
+          {!tgConfig?.lastPollError && tgConfig?.pollingRunning && tgConfig?.lastPollSuccessAt && (
+            <div className="text-[11px] text-slate-500">
+              Polling terakhir berhasil: <span className="font-mono text-slate-700">{formatDateTimeID(tgConfig.lastPollSuccessAt)}</span>
             </div>
           )}
 

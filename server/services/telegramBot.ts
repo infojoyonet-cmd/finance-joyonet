@@ -42,6 +42,8 @@ const processedCallbackIds = new Set<string>();
 const inFlightDraftTokens = new Set<string>();
 const inFlightAiKeys = new Set<string>();
 const chatQueueTail = new Map<string, Promise<void>>();
+const topicIgnoreLogAt = new Map<string, number>();
+let lastConsolePollErrAt = 0;
 
 function rememberBounded<T>(set: Set<T>, value: T): boolean {
   if (set.has(value)) return false;
@@ -115,6 +117,8 @@ export function getTelegramConfig() {
   const rawActorId = Number(getSettingRow('telegram_actor_user_id').plain || 0);
   const incomeTopicId = getSettingRow('telegram_income_topic_id').plain.trim();
   const expenseTopicId = getSettingRow('telegram_expense_topic_id').plain.trim();
+  const reminderTopicId = getVendorReminderTopicSetting();
+  const networkTopicId = getNetworkBotTarget().topicId;
   const topicStrict = getSettingRow('telegram_topic_strict').plain !== 'false';
 
   return {
@@ -126,6 +130,8 @@ export function getTelegramConfig() {
     actorUserId: rawActorId > 0 ? rawActorId : null,
     incomeTopicId,
     expenseTopicId,
+    reminderTopicId,
+    networkTopicId,
     topicStrict,
     pollingRunning,
     botUsername: cachedBotUsername,
@@ -160,6 +166,11 @@ export function saveTelegramConfig(
        VALUES ('telegram_bot_token', '', 1, ?, datetime('now'))
        ON CONFLICT(key) DO UPDATE SET value_encrypted = '', updated_by = excluded.updated_by, updated_at = datetime('now')`,
     ).run(actorId);
+    upsertPlainSetting('telegram_last_update_id', '0', actorId);
+    cachedBotUsername = '';
+    processedUpdateIds.clear();
+    processedMessageKeys.clear();
+    processedCallbackIds.clear();
   } else if (typeof params.botToken === 'string' && params.botToken.trim() !== '') {
     const encrypted = encryptSecret(params.botToken.trim());
     db.prepare(
@@ -167,6 +178,12 @@ export function saveTelegramConfig(
        VALUES ('telegram_bot_token', ?, 1, ?, datetime('now'))
        ON CONFLICT(key) DO UPDATE SET value_encrypted = excluded.value_encrypted, updated_by = excluded.updated_by, updated_at = datetime('now')`,
     ).run(encrypted, actorId);
+    // Reset update offset when replacing token so updates from the new bot are never skipped
+    upsertPlainSetting('telegram_last_update_id', '0', actorId);
+    cachedBotUsername = '';
+    processedUpdateIds.clear();
+    processedMessageKeys.clear();
+    processedCallbackIds.clear();
   }
 
   if (params.allowedChatIds !== undefined) {
@@ -329,6 +346,47 @@ async function callTelegramApi(
   }
 }
 
+async function safeSendMessage(
+  token: string,
+  payload: Record<string, unknown>,
+  timeoutMs = 15000,
+): Promise<any> {
+  let reqPayload: Record<string, unknown> = { ...payload };
+  const rawText = String(reqPayload.text || '');
+  if (rawText.length > 4000) {
+    reqPayload.text = `${rawText.slice(0, 3950)}\n...(dipotong karena melebihi batas Telegram)`;
+  }
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await callTelegramApi(token, 'sendMessage', reqPayload, undefined, timeoutMs);
+    } catch (err: any) {
+      const msg = String(err?.message || '').toLowerCase();
+      if (reqPayload.message_thread_id !== undefined && (msg.includes('thread not found') || msg.includes('thread_not_found'))) {
+        const next = { ...reqPayload };
+        delete next.message_thread_id;
+        reqPayload = next;
+        continue;
+      }
+      if (reqPayload.reply_to_message_id !== undefined && (msg.includes('replied message not found') || msg.includes('reply_to_message'))) {
+        const next = { ...reqPayload };
+        delete next.reply_to_message_id;
+        reqPayload = next;
+        continue;
+      }
+      if (reqPayload.parse_mode !== undefined && (msg.includes("can't parse entities") || msg.includes('parse entities') || msg.includes('entity'))) {
+        const next = { ...reqPayload };
+        delete next.parse_mode;
+        next.text = String(next.text || '').replace(/<[^>]+>/g, '');
+        reqPayload = next;
+        continue;
+      }
+      throw err;
+    }
+  }
+  return await callTelegramApi(token, 'sendMessage', reqPayload, undefined, timeoutMs);
+}
+
 export async function testTelegramBotConnection(overrideToken?: string) {
   const token = String(overrideToken || '').trim() || getRawTelegramToken().token;
   if (!token) {
@@ -336,11 +394,14 @@ export async function testTelegramBotConnection(overrideToken?: string) {
   }
   const me = await callTelegramApi(token, 'getMe', undefined, undefined, 10000);
   cachedBotUsername = String(me?.username || '');
+  const wh = await callTelegramApi(token, 'getWebhookInfo', undefined, undefined, 8000).catch(() => null);
   return {
     ok: true,
     botId: me?.id,
     username: me?.username || '',
     firstName: me?.first_name || '',
+    webhookUrl: String(wh?.url || ''),
+    pendingUpdates: Number(wh?.pending_update_count || 0),
   };
 }
 
@@ -361,7 +422,7 @@ export async function sendTelegramNetworkAlert(params: {
   const threadProps = Number.isInteger(topicNum) && topicNum > 0 ? { message_thread_id: topicNum } : {};
 
   const body = [`<b>${escapeHtml(params.title)}</b>`, ...params.lines.map((l) => escapeHtml(l))].join('\n');
-  await callTelegramApi(token, 'sendMessage', {
+  await safeSendMessage(token, {
     chat_id: chatId,
     ...threadProps,
     text: body,
@@ -406,7 +467,7 @@ export async function sendTelegramVendorReminder(params: {
   const topicNum = Number(rawTopic || 0);
   const threadProps = Number.isInteger(topicNum) && topicNum > 0 ? { message_thread_id: topicNum } : {};
 
-  await callTelegramApi(token, 'sendMessage', {
+  await safeSendMessage(token, {
     chat_id: chatId,
     ...threadProps,
     text: params.html,
@@ -851,6 +912,25 @@ async function handleIncomingMessage(token: string, message: any) {
     return;
   }
 
+  // Handle Telegram group → supergroup upgrade (changes chat_id to -100...)
+  const migratedToChatId = message?.migrate_to_chat_id ? String(message.migrate_to_chat_id) : '';
+  if (migratedToChatId && /^-?\d+$/.test(migratedToChatId)) {
+    const curAllowed = parseAllowedChatIds(getSettingRow('telegram_allowed_chat_ids').plain);
+    if (curAllowed.includes(chatId) && !curAllowed.includes(migratedToChatId)) {
+      curAllowed.push(migratedToChatId);
+      upsertPlainSetting('telegram_allowed_chat_ids', curAllowed.join(','));
+      logTelegramActivity({
+        chatId: migratedToChatId,
+        userId: fromId,
+        username,
+        actionTaken: 'GROUP_MIGRATED',
+        status: 'OK',
+        detail: `Grup upgrade ke supergroup: ${chatId} → ${migratedToChatId} (otomatis diizinkan)`,
+      });
+    }
+    return;
+  }
+
   if (
     isGroup &&
     (message?.group_chat_created ||
@@ -975,10 +1055,35 @@ async function handleIncomingMessage(token: string, message: any) {
         detail: `Otomatis menetapkan Thread ID ${threadId} sebagai bot_monitoring`,
       });
       if (message?.forum_topic_created) {
-        await callTelegramApi(token, 'sendMessage', {
+        await safeSendMessage(token, {
           chat_id: chatId,
           ...threadProps,
           text: `✅ Topic <b>${escapeHtml(detectedTopicName)}</b> (ID: <code>${escapeHtml(threadId)}</code>) otomatis terhubung sebagai kanal <b>bot_monitoring</b> (alert ISP/router/PPPoE &amp; perintah /isp, /olt, /offline, /rekap).`,
+          parse_mode: 'HTML',
+        }).catch(() => {});
+        return;
+      }
+    } else if (
+      ['bot_pengingat', 'pengingat', 'vendor_reminder', 'tagihan_vendor'].includes(normTopic) &&
+      getVendorReminderTopicSetting() !== threadId
+    ) {
+      saveVendorReminderTopicSetting(threadId);
+      logTelegramActivity({
+        chatId,
+        topicThreadId: threadId,
+        topicLabel: 'bot_pengingat',
+        userId: fromId,
+        username,
+        messageText: detectedTopicName,
+        actionTaken: 'AUTO_BIND_TOPIC',
+        status: 'OK',
+        detail: `Otomatis menetapkan Thread ID ${threadId} sebagai bot_pengingat`,
+      });
+      if (message?.forum_topic_created) {
+        await safeSendMessage(token, {
+          chat_id: chatId,
+          ...threadProps,
+          text: `✅ Topic <b>${escapeHtml(detectedTopicName)}</b> (ID: <code>${escapeHtml(threadId)}</code>) otomatis terhubung sebagai kanal <b>bot_pengingat</b> (pengingat tagihan vendor tetap: PLN, kost, bandwidth, dll).`,
           parse_mode: 'HTML',
         }).catch(() => {});
         return;
@@ -987,6 +1092,8 @@ async function handleIncomingMessage(token: string, message: any) {
   }
 
   const lowerCmd = rawText.split(/\s+/)[0]?.split('@')[0]?.toLowerCase() || '';
+
+  try {
 
   if (lowerCmd === '/set_pemasukan') {
     if (!threadId) {
@@ -1083,11 +1190,14 @@ async function handleIncomingMessage(token: string, message: any) {
 
   const incomeTopicId = getSettingRow('telegram_income_topic_id').plain.trim();
   const expenseTopicId = getSettingRow('telegram_expense_topic_id').plain.trim();
+  const reminderTopicId = getVendorReminderTopicSetting();
   const networkTopicId = getNetworkBotTarget().topicId;
   const topicStrict = getSettingRow('telegram_topic_strict').plain !== 'false';
   const currentTopicRole =
     threadId && networkTopicId && threadId === networkTopicId
       ? 'bot_monitoring'
+      : threadId && reminderTopicId && threadId === reminderTopicId
+      ? 'bot_pengingat'
       : threadId && incomeTopicId && threadId === incomeTopicId
       ? 'bot_pemasukan'
       : threadId && expenseTopicId && threadId === expenseTopicId
@@ -1104,6 +1214,7 @@ async function handleIncomingMessage(token: string, message: any) {
       `• Topic <b>bot_pemasukan</b>${incomeTopicId ? ` (ID <code>${escapeHtml(incomeTopicId)}</code>)` : ' (belum diset — ketik /set_pemasukan)'}: input Pemasukan`,
       `• Topic <b>bot_pengeluaran</b>${expenseTopicId ? ` (ID <code>${escapeHtml(expenseTopicId)}</code>)` : ' (belum diset — ketik /set_pengeluaran)'}: input Pengeluaran`,
       `• Topic <b>bot_monitoring</b>${networkTopicId ? ` (ID <code>${escapeHtml(networkTopicId)}</code>)` : ' (belum diset — ketik /set_monitoring)'}: alert &amp; cek monitoring`,
+      `• Topic <b>bot_pengingat</b>${reminderTopicId ? ` (ID <code>${escapeHtml(reminderTopicId)}</code>)` : ' (belum diset — ketik /set_pengingat)'}: pengingat tagihan vendor`,
       '',
       '<b>Perintah Monitoring:</b>',
       '/set_monitoring — Tetapkan topic aktif sebagai bot_monitoring (alias: /set_jaringan)',
@@ -1121,7 +1232,7 @@ async function handleIncomingMessage(token: string, message: any) {
       '/set_pengingat — Tetapkan topic aktif sebagai pengingat tagihan vendor',
       '/set_pemasukan · /set_pengeluaran · /saldo · /ringkasan · /myid',
     ].join('\n');
-    await callTelegramApi(token, 'sendMessage', { chat_id: chatId, ...threadProps, text: helpText, parse_mode: 'HTML' });
+    await safeSendMessage(token, { chat_id: chatId, ...threadProps, text: helpText, parse_mode: 'HTML' });
     logTelegramActivity({
       chatId,
       topicThreadId: threadId,
@@ -1136,7 +1247,7 @@ async function handleIncomingMessage(token: string, message: any) {
   }
 
   if (lowerCmd === '/myid') {
-    await callTelegramApi(token, 'sendMessage', {
+    await safeSendMessage(token, {
       chat_id: chatId,
       ...threadProps,
       text: [
@@ -1165,7 +1276,7 @@ async function handleIncomingMessage(token: string, message: any) {
   }
 
   if (lowerCmd === '/saldo') {
-    await callTelegramApi(token, 'sendMessage', {
+    await safeSendMessage(token, {
       chat_id: chatId,
       ...threadProps,
       text: buildBalancesMessage(),
@@ -1185,7 +1296,7 @@ async function handleIncomingMessage(token: string, message: any) {
   }
 
   if (lowerCmd === '/ringkasan') {
-    await callTelegramApi(token, 'sendMessage', {
+    await safeSendMessage(token, {
       chat_id: chatId,
       ...threadProps,
       text: buildSummaryMessage(),
@@ -1206,7 +1317,7 @@ async function handleIncomingMessage(token: string, message: any) {
 
   if (lowerCmd === '/set_pengingat') {
     if (!threadId) {
-      await callTelegramApi(token, 'sendMessage', {
+      await safeSendMessage(token, {
         chat_id: chatId,
         ...threadProps,
         text: '⚠️ Jalankan perintah <code>/set_pengingat</code> di dalam topic khusus pengingat tagihan vendor pada grup Telegram Anda.',
@@ -1226,7 +1337,7 @@ async function handleIncomingMessage(token: string, message: any) {
       status: 'OK',
       detail: `Thread ID ${threadId} ditetapkan sebagai topic pengingat vendor tetap`,
     });
-    await callTelegramApi(token, 'sendMessage', {
+    await safeSendMessage(token, {
       chat_id: chatId,
       ...threadProps,
       text: `✅ Topic ini (Thread ID: <code>${escapeHtml(threadId)}</code>) berhasil ditetapkan sebagai tujuan <b>Pengingat Pembayaran Vendor Tetap</b> (PLN, kost, bandwidth, dll).`,
@@ -1237,7 +1348,7 @@ async function handleIncomingMessage(token: string, message: any) {
 
   if (lowerCmd === '/vendor' || lowerCmd === '/tagihan_vendor' || lowerCmd === '/jadwal_bayar') {
     const items = listVendorBillReminders();
-    await callTelegramApi(token, 'sendMessage', {
+    await safeSendMessage(token, {
       chat_id: chatId,
       ...threadProps,
       text: formatVendorReminderTelegramHtml(items, 'Jadwal Tagihan Vendor Tetap'),
@@ -1293,7 +1404,7 @@ async function handleIncomingMessage(token: string, message: any) {
       ].join('\n');
     }
 
-    await callTelegramApi(token, 'sendMessage', {
+    await safeSendMessage(token, {
       chat_id: chatId,
       ...threadProps,
       ...(replyToId > 0 ? { reply_to_message_id: replyToId } : {}),
@@ -1319,7 +1430,7 @@ async function handleIncomingMessage(token: string, message: any) {
     const reply = formatNetworkBotReply(lowerCmd, arg);
     if (reply) {
       const replyToId = Number(message?.message_id || 0);
-      await callTelegramApi(token, 'sendMessage', {
+      await safeSendMessage(token, {
         chat_id: chatId,
         ...threadProps,
         ...(replyToId > 0 ? { reply_to_message_id: replyToId } : {}),
@@ -1342,8 +1453,8 @@ async function handleIncomingMessage(token: string, message: any) {
 
   if (!rawText && photos.length === 0) return;
 
-  // Never send chatter inside bot_monitoring topic to the AI accounting parser
-  if (currentTopicRole === 'bot_monitoring') {
+  // Never send chatter inside bot_monitoring or bot_pengingat topic to the AI accounting parser
+  if (currentTopicRole === 'bot_monitoring' || currentTopicRole === 'bot_pengingat') {
     return;
   }
 
@@ -1357,8 +1468,24 @@ async function handleIncomingMessage(token: string, message: any) {
   } else if (currentTopicRole === 'bot_pengeluaran') {
     topicMode = 'EXPENSE_ONLY';
     topicLabel = 'bot_pengeluaran';
-  } else if (isGroup && topicStrict && (incomeTopicId || expenseTopicId || networkTopicId)) {
-    // Ignore unrelated group chatter outside designated topics
+  } else if (isGroup && topicStrict && (incomeTopicId || expenseTopicId || networkTopicId || reminderTopicId)) {
+    // Throttle diagnostic log (once per 60s per chat:thread) so admin knows if topic ID drifted
+    const key = `${chatId}:${threadId || 'general'}`;
+    const lastAt = topicIgnoreLogAt.get(key) || 0;
+    if (Date.now() - lastAt > 60_000) {
+      topicIgnoreLogAt.set(key, Date.now());
+      logTelegramActivity({
+        chatId,
+        topicThreadId: threadId,
+        topicLabel: detectedTopicName || (threadId ? `topic:${threadId}` : 'general'),
+        userId: fromId,
+        username,
+        messageText: rawText || '[Foto]',
+        actionTaken: 'TOPIC_IGNORED',
+        status: 'BLOCKED',
+        detail: `Diabaikan karena Mode Topic Ketat aktif & Thread ID "${threadId || 'general'}" belum terhubung ke bot_pemasukan/bot_pengeluaran. Jalankan /set_pemasukan atau /set_pengeluaran di topic tersebut.`,
+      });
+    }
     return;
   }
 
@@ -1532,6 +1659,27 @@ async function handleIncomingMessage(token: string, message: any) {
     if (aiDedupeKey) {
       inFlightAiKeys.delete(aiDedupeKey);
     }
+  }
+  } catch (cmdErr: any) {
+    const errMsg = cmdErr?.message || 'Terjadi kesalahan saat memproses pesan bot.';
+    console.error('Telegram command/message error:', errMsg);
+    logTelegramActivity({
+      chatId,
+      topicThreadId: threadId,
+      topicLabel: detectedTopicName || (threadId ? `topic:${threadId}` : ''),
+      userId: fromId,
+      username,
+      messageText: rawText || '[Pesan]',
+      actionTaken: 'COMMAND_ERROR',
+      status: 'ERROR',
+      detail: errMsg,
+    });
+    await safeSendMessage(token, {
+      chat_id: chatId,
+      ...threadProps,
+      text: `⚠️ <b>Bot gagal membalas:</b> ${escapeHtml(errMsg.slice(0, 300))}`,
+      parse_mode: 'HTML',
+    }).catch(() => {});
   }
 }
 
@@ -1794,15 +1942,20 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
 
   try {
     // Ensure no conflicting webhook blocks getUpdates
-    await callTelegramApi(token, 'deleteWebhook', { drop_pending_updates: false }, signal, 10000).catch(() => {});
-    const me = await callTelegramApi(token, 'getMe', undefined, signal, 10000).catch(() => null);
+    await callTelegramApi(token, 'deleteWebhook', { drop_pending_updates: false }, signal, 10000).catch((err) => {
+      console.error('Telegram deleteWebhook warning:', err?.message || err);
+    });
+    const me = await callTelegramApi(token, 'getMe', undefined, signal, 10000);
     if (me?.username) cachedBotUsername = String(me.username);
-  } catch {
-    // ignore startup probe error, loop handles retries
+  } catch (err: any) {
+    const msg = String(err?.message || 'Gagal menghubungi Telegram API');
+    lastPollError = msg.toLowerCase().includes('unauthorized') || msg.includes('401')
+      ? 'Token Bot Telegram tidak valid / dicabut (401 Unauthorized). Perbarui token dari @BotFather.'
+      : msg;
+    console.error('Telegram startup probe error:', lastPollError);
   }
 
   pollingRunning = true;
-  lastPollError = '';
 
   while (runId === activeRunId && !signal.aborted) {
     try {
@@ -1890,9 +2043,17 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
         break;
       }
       const errMsg = String(err?.message || 'Koneksi Telegram terganggu');
-      lastPollError = errMsg.includes('409') || errMsg.toLowerCase().includes('terminated by other')
-        ? 'Konflik polling Telegram (409): token bot dipakai lebih dari 1 server/proses.'
-        : errMsg;
+      const lowErr = errMsg.toLowerCase();
+      lastPollError =
+        lowErr.includes('409') || lowErr.includes('terminated by other')
+          ? 'Konflik polling Telegram (409): token bot dipakai lebih dari 1 server/proses. Pastikan hanya 1 proses aktif.'
+          : lowErr.includes('unauthorized') || lowErr.includes('401')
+          ? 'Token Bot Telegram tidak valid / dicabut (401 Unauthorized). Perbarui token dari @BotFather.'
+          : errMsg;
+      if (Date.now() - lastConsolePollErrAt > 60_000) {
+        lastConsolePollErrAt = Date.now();
+        console.error('Telegram polling error:', lastPollError);
+      }
       await new Promise((r) => setTimeout(r, retryDelayMs));
       retryDelayMs = Math.min(30000, retryDelayMs * 2);
     }
