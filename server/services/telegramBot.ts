@@ -36,8 +36,10 @@ let lastPollError = '';
 let lastPollSuccessAt = '';
 
 const MAX_DEDUP_CACHE = 500;
+const CHAT_QUEUE_TIMEOUT_MS = 55_000;
 const processedUpdateIds = new Set<number>();
 const processedMessageKeys = new Set<string>();
+const processedEditedMessageKeys = new Set<string>();
 const processedCallbackIds = new Set<string>();
 const inFlightDraftTokens = new Set<string>();
 const inFlightAiKeys = new Set<string>();
@@ -55,20 +57,40 @@ function rememberBounded<T>(set: Set<T>, value: T): boolean {
   return true;
 }
 
-function enqueueChatWork(chatId: string, fn: () => Promise<void>) {
-  const prev = chatQueueTail.get(chatId) || Promise.resolve();
+function enqueueChatWork(queueKey: string, fn: () => Promise<void>) {
+  const prev = chatQueueTail.get(queueKey) || Promise.resolve();
   const next = prev
     .catch(() => {})
-    .then(fn)
-    .catch((err) => {
-      console.error(`Telegram chat queue error (${chatId}):`, err);
-    })
+    .then(
+      () =>
+        new Promise<void>((resolve) => {
+          let settled = false;
+          const timer = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              console.error(`Telegram queue timeout (${queueKey}) after ${CHAT_QUEUE_TIMEOUT_MS}ms — releasing queue`);
+              resolve();
+            }
+          }, CHAT_QUEUE_TIMEOUT_MS);
+          fn()
+            .catch((err) => {
+              console.error(`Telegram chat queue error (${queueKey}):`, err);
+            })
+            .finally(() => {
+              clearTimeout(timer);
+              if (!settled) {
+                settled = true;
+                resolve();
+              }
+            });
+        }),
+    )
     .finally(() => {
-      if (chatQueueTail.get(chatId) === next) {
-        chatQueueTail.delete(chatId);
+      if (chatQueueTail.get(queueKey) === next) {
+        chatQueueTail.delete(queueKey);
       }
     });
-  chatQueueTail.set(chatId, next);
+  chatQueueTail.set(queueKey, next);
 }
 
 function getSettingRow(key: string): { plain: string; secret: string } {
@@ -678,45 +700,58 @@ async function downloadTelegramPhoto(
   token: string,
   fileId: string,
 ): Promise<{ base64: string; mimeType: string }> {
-  const fileInfo = await callTelegramApi(token, 'getFile', { file_id: fileId }, undefined, 15000);
-  const filePath = String(fileInfo?.file_path || '').trim();
-  const fileSize = Number(fileInfo?.file_size || 0);
+  let lastErr: any = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fileInfo = await callTelegramApi(token, 'getFile', { file_id: fileId }, undefined, 15000);
+      const filePath = String(fileInfo?.file_path || '').trim();
+      const fileSize = Number(fileInfo?.file_size || 0);
 
-  if (!filePath || filePath.includes('..') || filePath.startsWith('/') || /^https?:/i.test(filePath) || !/^[a-zA-Z0-9_\-./]+$/.test(filePath)) {
-    throw new Error('Path file foto Telegram tidak valid.');
-  }
-  if (fileSize > MAX_TELEGRAM_IMAGE_BYTES) {
-    throw new Error('Ukuran foto terlalu besar (maksimal 5 MB).');
-  }
+      if (!filePath || filePath.includes('..') || filePath.startsWith('/') || /^https?:/i.test(filePath) || !/^[a-zA-Z0-9_\-./]+$/.test(filePath)) {
+        throw new Error('Path file foto Telegram tidak valid.');
+      }
+      if (fileSize > MAX_TELEGRAM_IMAGE_BYTES) {
+        throw new Error('Ukuran foto terlalu besar (maksimal 5 MB).');
+      }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
-  try {
-    const res = await fetch(`${TELEGRAM_API_BASE}/file/bot${encodeURIComponent(token)}/${filePath}`, {
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`Gagal mengunduh foto dari Telegram (${res.status})`);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+      try {
+        const res = await fetch(`${TELEGRAM_API_BASE}/file/bot${encodeURIComponent(token)}/${filePath}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          throw new Error(`Gagal mengunduh foto dari Telegram (${res.status})`);
+        }
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > MAX_TELEGRAM_IMAGE_BYTES) {
+          throw new Error('Ukuran foto melebihi batas 5 MB.');
+        }
+
+        const lower = filePath.toLowerCase();
+        const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+        let mimeType = 'image/jpeg';
+        if (lower.endsWith('.png') || contentType.includes('image/png')) mimeType = 'image/png';
+        else if (lower.endsWith('.webp') || contentType.includes('image/webp')) mimeType = 'image/webp';
+        else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || contentType.includes('image/jpeg')) mimeType = 'image/jpeg';
+
+        return {
+          base64: buf.toString('base64'),
+          mimeType,
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (err: any) {
+      lastErr = err;
+      if (attempt === 0 && !String(err?.message || '').includes('terlalu besar')) {
+        await new Promise((r) => setTimeout(r, 800));
+        continue;
+      }
+      throw err;
     }
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > MAX_TELEGRAM_IMAGE_BYTES) {
-      throw new Error('Ukuran foto melebihi batas 5 MB.');
-    }
-
-    const lower = filePath.toLowerCase();
-    const contentType = String(res.headers.get('content-type') || '').toLowerCase();
-    let mimeType = 'image/jpeg';
-    if (lower.endsWith('.png') || contentType.includes('image/png')) mimeType = 'image/png';
-    else if (lower.endsWith('.webp') || contentType.includes('image/webp')) mimeType = 'image/webp';
-    else if (lower.endsWith('.jpg') || lower.endsWith('.jpeg') || contentType.includes('image/jpeg')) mimeType = 'image/jpeg';
-
-    return {
-      base64: buf.toString('base64'),
-      mimeType,
-    };
-  } finally {
-    clearTimeout(timer);
   }
+  throw lastErr || new Error('Gagal mengunduh foto dari Telegram.');
 }
 
 function buildPreviewMessage(
@@ -887,9 +922,10 @@ function buildSummaryMessage(): string {
   ].join('\n');
 }
 
-async function handleIncomingMessage(token: string, message: any) {
+async function handleIncomingMessage(token: string, message: any, isEdited = false) {
   const chatId = String(message?.chat?.id ?? '');
   const messageId = Number(message?.message_id || 0);
+  const editDate = Number(message?.edit_date || 0);
   const chatType = String(message?.chat?.type || 'private');
   const isGroup = chatType === 'group' || chatType === 'supergroup';
   const chatTitle = String(message?.chat?.title || '').trim();
@@ -900,6 +936,12 @@ async function handleIncomingMessage(token: string, message: any) {
   const username = String(message?.from?.username || message?.from?.first_name || '');
   const rawText = String(message?.text || message?.caption || '').trim();
   const photos = Array.isArray(message?.photo) ? message.photo : [];
+  const docMime = String(message?.document?.mime_type || '').toLowerCase();
+  const imageDocFileId =
+    photos.length === 0 && docMime.startsWith('image/') && message?.document?.file_id
+      ? String(message.document.file_id)
+      : '';
+  const hasImage = photos.length > 0 || Boolean(imageDocFileId);
   const detectedTopicName = String(
     message?.forum_topic_created?.name ||
       message?.forum_topic_edited?.name ||
@@ -908,7 +950,25 @@ async function handleIncomingMessage(token: string, message: any) {
   ).trim();
 
   if (!chatId) return;
-  if (messageId > 0 && !rememberBounded(processedMessageKeys, `${chatId}:${messageId}`)) {
+  if (isEdited) {
+    // Only re-handle edits when there is usable content (photo/doc/text) and new edit timestamp
+    if ((!rawText && !hasImage) || (messageId > 0 && !rememberBounded(processedEditedMessageKeys, `${chatId}:${messageId}:${editDate}`))) {
+      return;
+    }
+    // Skip edited messages if bot already has a recent draft for the same raw text
+    if (rawText) {
+      const dbEditChk = getDb();
+      const existingDraft = dbEditChk
+        .prepare(
+          `SELECT id FROM telegram_pending_drafts
+           WHERE chat_id = ? AND raw_text = ? AND status IN ('PENDING', 'CONFIRMED')
+             AND datetime(created_at) >= datetime('now', '-6 hours')
+           LIMIT 1`,
+        )
+        .get(chatId, rawText);
+      if (existingDraft) return;
+    }
+  } else if (messageId > 0 && !rememberBounded(processedMessageKeys, `${chatId}:${messageId}`)) {
     return;
   }
 
@@ -1451,7 +1511,7 @@ async function handleIncomingMessage(token: string, message: any) {
     }
   }
 
-  if (!rawText && photos.length === 0) return;
+  if (!rawText && !hasImage) return;
 
   // Never send chatter inside bot_monitoring or bot_pengingat topic to the AI accounting parser
   if (currentTopicRole === 'bot_monitoring' || currentTopicRole === 'bot_pengingat') {
@@ -1490,39 +1550,45 @@ async function handleIncomingMessage(token: string, message: any) {
   }
 
   const aiDedupeKey =
-    photos.length === 0 && rawText
+    !hasImage && rawText
       ? `${chatId}:${threadId}:${fromId}:${rawText.toLowerCase().replace(/\s+/g, ' ')}`
+      : hasImage
+      ? `${chatId}:${threadId}:${messageId}:img`
       : '';
 
   if (aiDedupeKey) {
     if (inFlightAiKeys.has(aiDedupeKey)) {
-      await callTelegramApi(token, 'sendMessage', {
-        chat_id: chatId,
-        ...threadProps,
-        text: '⏳ Pesan transaksi yang sama masih sedang dianalisis AI, mohon tunggu sebentar...',
-        reply_to_message_id: message.message_id,
-      }).catch(() => {});
+      if (!isEdited) {
+        await safeSendMessage(token, {
+          chat_id: chatId,
+          ...threadProps,
+          text: '⏳ Pesan transaksi yang sama masih sedang dianalisis AI, mohon tunggu sebentar...',
+          reply_to_message_id: message.message_id,
+        }).catch(() => {});
+      }
       return;
     }
 
-    const dbCheck = getDb();
-    const recentPending = dbCheck
-      .prepare(
-        `SELECT id FROM telegram_pending_drafts
-         WHERE chat_id = ? AND telegram_user_id = ? AND raw_text = ? AND status = 'PENDING'
-           AND datetime(created_at) >= datetime('now', '-45 seconds')
-         ORDER BY id DESC LIMIT 1`,
-      )
-      .get(chatId, fromId, rawText) as { id: number } | undefined;
-    if (recentPending) {
-      await callTelegramApi(token, 'sendMessage', {
-        chat_id: chatId,
-        ...threadProps,
-        text: 'ℹ️ Pratinjau untuk pesan transaksi ini sudah dikirim di atas. Silakan tekan <b>✅ Simpan &amp; Jurnal</b> atau <b>❌ Batal</b> pada pesan pratinjau tersebut.',
-        parse_mode: 'HTML',
-        reply_to_message_id: message.message_id,
-      }).catch(() => {});
-      return;
+    if (!hasImage && rawText) {
+      const dbCheck = getDb();
+      const recentPending = dbCheck
+        .prepare(
+          `SELECT id FROM telegram_pending_drafts
+           WHERE chat_id = ? AND telegram_user_id = ? AND raw_text = ? AND status = 'PENDING'
+             AND datetime(created_at) >= datetime('now', '-45 seconds')
+           ORDER BY id DESC LIMIT 1`,
+        )
+        .get(chatId, fromId, rawText) as { id: number } | undefined;
+      if (recentPending) {
+        await safeSendMessage(token, {
+          chat_id: chatId,
+          ...threadProps,
+          text: 'ℹ️ Pratinjau untuk pesan transaksi ini sudah dikirim di atas. Silakan tekan <b>✅ Simpan &amp; Jurnal</b> atau <b>❌ Batal</b> pada pesan pratinjau tersebut.',
+          parse_mode: 'HTML',
+          reply_to_message_id: message.message_id,
+        }).catch(() => {});
+        return;
+      }
     }
   }
 
@@ -1535,9 +1601,8 @@ async function handleIncomingMessage(token: string, message: any) {
   // Send immediate acknowledgement so slow AI never causes impatient double-sends
   let statusMsgId = 0;
   try {
-    const waitMsg = await callTelegramApi(
+    const waitMsg = await safeSendMessage(
       token,
-      'sendMessage',
       {
         chat_id: chatId,
         ...threadProps,
@@ -1545,7 +1610,6 @@ async function handleIncomingMessage(token: string, message: any) {
         parse_mode: 'HTML',
         reply_to_message_id: message.message_id,
       },
-      undefined,
       8000,
     ).catch(() => null);
     statusMsgId = Number(waitMsg?.message_id || 0);
@@ -1558,8 +1622,13 @@ async function handleIncomingMessage(token: string, message: any) {
     let imageMimeType: string | undefined;
 
     if (photos.length > 0) {
-      const bestPhoto = photos[photos.length - 1];
-      const downloaded = await downloadTelegramPhoto(token, String(bestPhoto.file_id));
+      // Pick medium-high resolution (second largest when available) for 3-4x faster upload & OCR while staying sharp
+      const chosenPhoto = photos.length >= 3 ? photos[photos.length - 2] : photos[photos.length - 1];
+      const downloaded = await downloadTelegramPhoto(token, String(chosenPhoto.file_id));
+      imageBase64 = downloaded.base64;
+      imageMimeType = downloaded.mimeType;
+    } else if (imageDocFileId) {
+      const downloaded = await downloadTelegramPhoto(token, imageDocFileId);
       imageBase64 = downloaded.base64;
       imageMimeType = downloaded.mimeType;
     }
@@ -1601,7 +1670,7 @@ async function handleIncomingMessage(token: string, message: any) {
     }
 
     if (!sentPreview) {
-      await callTelegramApi(token, 'sendMessage', {
+      await safeSendMessage(token, {
         chat_id: chatId,
         ...threadProps,
         text: previewText,
@@ -1618,7 +1687,7 @@ async function handleIncomingMessage(token: string, message: any) {
       userId: fromId,
       username,
       messageText: rawText || '[Foto Nota]',
-      actionTaken: 'AI_PREVIEW',
+      actionTaken: isEdited ? 'AI_PREVIEW_EDITED' : 'AI_PREVIEW',
       status: 'OK',
       detail: `${parsed.items.length} item diparsing (${parsed.provider}/${parsed.model}, mode=${topicMode})`,
     });
@@ -1636,7 +1705,7 @@ async function handleIncomingMessage(token: string, message: any) {
       if (edited) updatedErr = true;
     }
     if (!updatedErr) {
-      await callTelegramApi(token, 'sendMessage', {
+      await safeSendMessage(token, {
         chat_id: chatId,
         ...threadProps,
         text: errHtml,
@@ -1965,7 +2034,7 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
         {
           offset,
           timeout: 20,
-          allowed_updates: ['message', 'callback_query'],
+          allowed_updates: ['message', 'edited_message', 'callback_query'],
         },
         signal,
         28000,
@@ -2023,17 +2092,21 @@ async function runTelegramPollingLoop(runId: number, token: string, signal: Abor
             void handleCallbackQuery(token, u.callback_query).catch((err) => {
               console.error('Telegram callback error:', err);
             });
-          } else if (u.message) {
-            const rawMsgText = String(u.message?.text || '').trim();
+          } else if (u.message || u.edited_message) {
+            const isEdited = Boolean(!u.message && u.edited_message);
+            const msgObj = u.message || u.edited_message;
+            const rawMsgText = String(msgObj?.text || '').trim();
             const firstCmd = rawMsgText.split(/\s+/)[0]?.split('@')[0]?.toLowerCase() || '';
-            if (fastCommands.has(firstCmd)) {
+            if (!isEdited && fastCommands.has(firstCmd)) {
               // Run monitoring & status commands immediately without waiting behind AI receipt parsing
-              void handleIncomingMessage(token, u.message).catch((err) => {
+              void handleIncomingMessage(token, msgObj, false).catch((err) => {
                 console.error('Telegram fast command error:', err);
               });
             } else {
-              const msgChatId = String(u.message?.chat?.id ?? 'default');
-              enqueueChatWork(msgChatId, () => handleIncomingMessage(token, u.message));
+              // Queue per chatId:threadId so Pengeluaran AI never blocks Pemasukan AI!
+              const msgChatId = String(msgObj?.chat?.id ?? 'default');
+              const msgThreadId = String(Number(msgObj?.message_thread_id || 0) || 'root');
+              enqueueChatWork(`${msgChatId}:${msgThreadId}`, () => handleIncomingMessage(token, msgObj, isEdited));
             }
           }
         }

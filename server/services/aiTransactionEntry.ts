@@ -122,6 +122,26 @@ function inferManualPaymentMethodId(
 
 export type AiTopicMode = 'AUTO' | 'INCOME_ONLY' | 'EXPENSE_ONLY';
 
+const AI_PRIMARY_TIMEOUT_MS = 18_000;
+const AI_FALLBACK_TIMEOUT_MS = 22_000;
+const AI_OPENAI_TIMEOUT_MS = 25_000;
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timeout setelah ${Math.round(ms / 1000)} detik.`));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function parseTransactionsWithAi(params: {
   text: string;
   imageBase64?: string;
@@ -156,87 +176,177 @@ export async function parseTransactionsWithAi(params: {
     )
     .all() as Array<{ id: number; code: string; name: string }>;
 
-  const revenueCoas = db
-    .prepare(
-      `SELECT id, code, name, category
-       FROM coa_accounts
-       WHERE is_active = 1 AND (category = 'PENDAPATAN' OR code IN ('3101', '3102'))
-       ORDER BY code ASC`,
-    )
-    .all() as Array<{ id: number; code: string; name: string; category: string }>;
+  const needRevenueData = topicMode !== 'EXPENSE_ONLY';
+  const needExpenseData = topicMode !== 'INCOME_ONLY';
 
-  const expenseCategories = db
-    .prepare(
-      `SELECT ec.id, ec.name, ec.default_coa_id, ec.is_fixed_asset, c.code as coa_code, c.name as coa_name
-       FROM expense_categories ec
-       JOIN coa_accounts c ON c.id = ec.default_coa_id
-       WHERE ec.is_active = 1
-       ORDER BY ec.name ASC`,
-    )
-    .all() as Array<{
-    id: number;
-    name: string;
-    default_coa_id: number;
-    is_fixed_asset: number;
-    coa_code: string;
-    coa_name: string;
-  }>;
+  const revenueCoas = needRevenueData
+    ? (db
+        .prepare(
+          `SELECT id, code, name, category
+           FROM coa_accounts
+           WHERE is_active = 1 AND (category = 'PENDAPATAN' OR code IN ('3101', '3102'))
+           ORDER BY code ASC`,
+        )
+        .all() as Array<{ id: number; code: string; name: string; category: string }>)
+    : [];
 
-  const manualMethods = db
-    .prepare(
-      `SELECT id, code, name, default_coa_id
-       FROM payment_methods
-       WHERE channel_type = 'MANUAL' AND is_active = 1
-       ORDER BY id ASC`,
-    )
-    .all() as Array<{ id: number; code: string; name: string; default_coa_id: number | null }>;
+  const expenseCategories = needExpenseData
+    ? (db
+        .prepare(
+          `SELECT ec.id, ec.name, ec.default_coa_id, ec.is_fixed_asset, c.code as coa_code, c.name as coa_name
+           FROM expense_categories ec
+           JOIN coa_accounts c ON c.id = ec.default_coa_id
+           WHERE ec.is_active = 1
+           ORDER BY ec.name ASC`,
+        )
+        .all() as Array<{
+        id: number;
+        name: string;
+        default_coa_id: number;
+        is_fixed_asset: number;
+        coa_code: string;
+        coa_name: string;
+      }>)
+    : [];
 
-  // Fetch active/unpaid customers for accurate matching (limit to keep prompt compact)
-  const customers = db
-    .prepare(
-      `SELECT c.id, c.customer_code, c.name, c.package_price,
-              COALESCE(SUM(CASE WHEN i.status NOT IN ('Lunas', 'Dibatalkan') THEN i.remaining_amount ELSE 0 END), 0) as unpaid_total
-       FROM customers c
-       LEFT JOIN invoices i ON i.customer_id = c.id
-       GROUP BY c.id
-       ORDER BY unpaid_total DESC, c.name ASC
-       LIMIT 250`,
-    )
-    .all() as Array<{
+  const manualMethods = needRevenueData
+    ? (db
+        .prepare(
+          `SELECT id, code, name, default_coa_id
+           FROM payment_methods
+           WHERE channel_type = 'MANUAL' AND is_active = 1
+           ORDER BY id ASC`,
+        )
+        .all() as Array<{ id: number; code: string; name: string; default_coa_id: number | null }>)
+    : [];
+
+  // Only load customers when parsing income/auto, and prioritize text matches so prompts stay compact & fast
+  let customers: Array<{
     id: number;
     customer_code: string;
     name: string;
     package_price: number;
     unpaid_total: number;
-  }>;
+  }> = [];
+
+  if (needRevenueData) {
+    const allCustomers = db
+      .prepare(
+        `SELECT c.id, c.customer_code, c.name, c.package_price,
+                COALESCE(SUM(CASE WHEN i.status NOT IN ('Lunas', 'Dibatalkan') THEN i.remaining_amount ELSE 0 END), 0) as unpaid_total
+         FROM customers c
+         LEFT JOIN invoices i ON i.customer_id = c.id
+         GROUP BY c.id
+         ORDER BY unpaid_total DESC, c.name ASC`,
+      )
+      .all() as Array<{
+      id: number;
+      customer_code: string;
+      name: string;
+      package_price: number;
+      unpaid_total: number;
+    }>;
+
+    const maxCustomers = topicMode === 'INCOME_ONLY' ? 140 : 120;
+    if (allCustomers.length <= maxCustomers) {
+      customers = allCustomers;
+    } else {
+      const hintTokens = cleanText
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter(
+          (w) =>
+            w.length >= 3 &&
+            ![
+              'bayar',
+              'pembayaran',
+              'tagihan',
+              'wifi',
+              'internet',
+              'bulan',
+              'via',
+              'bca',
+              'bri',
+              'mandiri',
+              'transfer',
+              'tunai',
+              'cash',
+              'desember',
+              'november',
+              'oktober',
+              'september',
+              'agustus',
+              'juli',
+              'juni',
+              'mei',
+              'april',
+              'maret',
+              'februari',
+              'januari',
+              'lunas',
+              'untuk',
+              'dari',
+            ].includes(w),
+        );
+
+      const scored = allCustomers.map((c) => {
+        const lowerName = c.name.toLowerCase();
+        let score = 0;
+        for (const t of hintTokens) {
+          if (lowerName.includes(t)) score += 10;
+        }
+        if (c.unpaid_total > 0) score += 2;
+        return { c, score };
+      });
+      scored.sort((a, b) => b.score - a.score || b.c.unpaid_total - a.c.unpaid_total);
+      customers = scored.slice(0, maxCustomers).map((s) => s.c);
+    }
+  }
+
+  const refLines: string[] = [
+    `  * Akun Kas/Bank (cash_coa_id): ${JSON.stringify(cashCoas)}`,
+  ];
+  if (needExpenseData) {
+    refLines.push(
+      `  * Kategori Pengeluaran (category_id, untuk PENGELUARAN): ${JSON.stringify(expenseCategories.map((c) => ({ id: c.id, name: c.name, coa: `${c.coa_code} ${c.coa_name}` })))}`,
+    );
+  }
+  if (needRevenueData) {
+    refLines.push(
+      `  * Akun Pendapatan/Modal (target_coa_id, untuk PEMASUKAN_UMUM): ${JSON.stringify(revenueCoas.map((r) => ({ id: r.id, code: r.code, name: r.name })))}`,
+    );
+    refLines.push(
+      `  * Metode Bayar Manual (payment_method_id, untuk PEMBAYARAN_PELANGGAN): ${JSON.stringify(manualMethods.map((m) => ({ id: m.id, code: m.code, name: m.name })))}`,
+    );
+    refLines.push(
+      `  * Daftar Pelanggan (customer_id, untuk PEMBAYARAN_PELANGGAN): ${JSON.stringify(customers.map((c) => ({ id: c.id, n: c.name, u: c.unpaid_total })))}`,
+    );
+  }
 
   const systemInstruction = `Anda adalah asisten akuntansi ISP Perwira Media.
-Tugas Anda mengekstrak 1 atau beberapa transaksi keuangan dari pesan teks Bahasa Indonesia dan/atau foto nota/struk/bukti transfer menjadi JSON terstruktur.
+Ekstrak 1 atau beberapa transaksi keuangan dari teks Bahasa Indonesia dan/atau foto nota/struk/bukti transfer menjadi JSON terstruktur.
 
 TANGGAL HARI INI (Asia/Jakarta): ${todayYmd}
 
 KLASIFIKASI TIPE TRANSAKSI (entry_type):
-1. "PENGELUARAN": Pembelian, pembayaran tagihan vendor, biaya operasional (listrik, bensin, bandwidth, gaji, konsumsi, servis, beli perangkat/kabel, fee, pajak, dll), atau hutang vendor ("belum dibayar" / "tempo").
-2. "PEMBAYARAN_PELANGGAN": Pelanggan internet membayar tagihan bulanan/langganan WiFi mereka (nama pelanggan cocok dengan daftar pelanggan, atau jelas menyebut bayar tagihan/internet/langganan).
-3. "PEMASUKAN_UMUM": Pemasukan kas/bank di luar pembayaran tagihan rutin pelanggan (misal biaya pasang baru/instalasi, jual router/perangkat, pendapatan jasa setting, pendapatan lain-lain, atau tambahan modal).
+1. "PENGELUARAN": Pembelian, pembayaran tagihan vendor, biaya operasional, atau hutang vendor.
+2. "PEMBAYARAN_PELANGGAN": Pelanggan internet membayar tagihan bulanan/langganan WiFi mereka.
+3. "PEMASUKAN_UMUM": Pemasukan di luar tagihan rutin (pasang baru, jual router, jasa setting, lain-lain, modal).
 
 ATURAN PARSING:
-- Angka Indonesia: "50rb" = 50000, "1.5jt" / "1,5 juta" = 1500000, "250k" = 250000, "Rp 185.000" = 185000. Selalu isi angka positif bersih (tanpa titik/Rp).
-- Tanggal: jika tidak disebut, pakai ${todayYmd}. Jika "kemarin", kurangi 1 hari dari ${todayYmd}. Format wajib YYYY-MM-DD.
-- Jika satu kalimat/foto berisi lebih dari 1 transaksi, pisahkan menjadi beberapa item dalam array "items".
-- Pilih ID dari daftar referensi berikut (jangan mengarang ID):
-  * Akun Kas/Bank (cash_coa_id): ${JSON.stringify(cashCoas)}
-  * Kategori Pengeluaran (category_id, untuk PENGELUARAN): ${JSON.stringify(expenseCategories.map((c) => ({ id: c.id, name: c.name, coa: `${c.coa_code} ${c.coa_name}` })))}
-  * Akun Pendapatan/Modal (target_coa_id, untuk PEMASUKAN_UMUM): ${JSON.stringify(revenueCoas)}
-  * Metode Bayar Manual (payment_method_id, untuk PEMBAYARAN_PELANGGAN): ${JSON.stringify(manualMethods.map((m) => ({ id: m.id, code: m.code, name: m.name })))}
-  * Daftar Pelanggan (customer_id, untuk PEMBAYARAN_PELANGGAN): ${JSON.stringify(customers.map((c) => ({ id: c.id, name: c.name, tagihan_belum_bayar: c.unpaid_total })))}
-- Untuk PENGELUARAN: default payment_status = "LUNAS" kecuali eksplisit disebut hutang / tempo / belum dibayar ("BELUM_DIBAYAR").
-- Untuk PEMASUKAN_UMUM: isi target_coa_id dari daftar Akun Pendapatan/Modal (mis. pasang baru -> 4102, jual perangkat -> 4103, lain-lain -> 4109).
+- Angka Indonesia: "50rb"=50000, "1.5jt"=1500000, "250k"=250000, "IDR 150,000.00"=150000, "Rp 185.000"=185000. Isi angka positif bersih.
+- Jika foto bukti transfer (BCA/BRI/Mandiri/QRIS/e-banking) disertai caption nama pelanggan, gabungkan info nominal/tanggal/bank/no.ref dari foto dengan nama pelanggan dari caption.
+- Tanggal: default ${todayYmd}. "kemarin" = -1 hari. Format YYYY-MM-DD.
+- Pilih ID dari referensi berikut (jangan mengarang ID):
+${refLines.join('\n')}
+- Untuk PENGELUARAN: default payment_status="LUNAS" kecuali eksplisit hutang/tempo/belum dibayar ("BELUM_DIBAYAR").
+- Untuk PEMASUKAN_UMUM: isi target_coa_id (pasang baru->4102, jual perangkat->4103, lain-lain->4109).
 - Jika bank tidak disebut, pilih 1101 Kas Tunai untuk tunai/cash atau tebak paling sesuai dan jelaskan singkat di confidence_note.${
     topicMode === 'INCOME_ONLY'
-      ? '\n\nATURAN KHUSUS TOPIC PEMASUKAN (bot_pemasukan): Pesan ini dikirim di kanal khusus PEMASUKAN. Semua item WAJIB bertipe "PEMBAYARAN_PELANGGAN" (jika cocok dengan pelanggan yang membayar tagihan) atau "PEMASUKAN_UMUM". DILARANG memilih "PENGELUARAN".'
+      ? '\n\nATURAN TOPIC PEMASUKAN: Semua item WAJIB "PEMBAYARAN_PELANGGAN" (jika cocok pelanggan/bayar tagihan/wifi) atau "PEMASUKAN_UMUM". DILARANG "PENGELUARAN".'
       : topicMode === 'EXPENSE_ONLY'
-      ? '\n\nATURAN KHUSUS TOPIC PENGELUARAN (bot_pengeluaran): Pesan ini dikirim di kanal khusus PENGELUARAN. Semua item WAJIB bertipe "PENGELUARAN". DILARANG memilih "PEMASUKAN_UMUM" atau "PEMBAYARAN_PELANGGAN".'
+      ? '\n\nATURAN TOPIC PENGELUARAN: Semua item WAJIB "PENGELUARAN". DILARANG "PEMASUKAN_UMUM" atau "PEMBAYARAN_PELANGGAN".'
       : ''
   }`;
 
@@ -268,9 +378,11 @@ ATURAN PARSING:
     }
     parts.push({ text: userPrompt });
 
-    const requestConfig = {
+    const buildRequestConfig = (modelName: string) => ({
       systemInstruction,
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      thinkingConfig: {
+        thinkingLevel: modelName.includes('flash-lite') ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW,
+      },
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -305,15 +417,19 @@ ATURAN PARSING:
         },
         required: ['items'],
       },
-    };
+    });
 
     let response;
     try {
-      response = await ai.models.generateContent({
-        model: usedModel,
-        contents: { parts },
-        config: requestConfig,
-      });
+      response = await withTimeout(
+        ai.models.generateContent({
+          model: usedModel,
+          contents: { parts },
+          config: buildRequestConfig(usedModel),
+        }),
+        AI_PRIMARY_TIMEOUT_MS,
+        `Gemini (${usedModel})`,
+      );
     } catch (gemErr: any) {
       const msg = String(gemErr?.message || '');
       const status = Number(gemErr?.status || 0);
@@ -322,14 +438,20 @@ ATURAN PARSING:
         (status === 503 ||
           status === 429 ||
           status === 404 ||
-          /UNAVAILABLE|high demand|overloaded|NOT_FOUND/i.test(msg));
+          status === 500 ||
+          status === 504 ||
+          /UNAVAILABLE|high demand|overloaded|NOT_FOUND|timeout|DEADLINE_EXCEEDED|fetch failed/i.test(msg));
       if (!shouldFallback) throw gemErr;
       usedModel = 'gemini-3.5-flash-lite';
-      response = await ai.models.generateContent({
-        model: usedModel,
-        contents: { parts },
-        config: requestConfig,
-      });
+      response = await withTimeout(
+        ai.models.generateContent({
+          model: usedModel,
+          contents: { parts },
+          config: buildRequestConfig(usedModel),
+        }),
+        AI_FALLBACK_TIMEOUT_MS,
+        `Gemini fallback (${usedModel})`,
+      );
     }
     rawJsonText = (response.text ?? '{"items":[]}').trim();
   } else {
@@ -352,31 +474,43 @@ ATURAN PARSING:
       });
     }
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${openaiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: usedModel,
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'system',
-            content:
-              systemInstruction +
-              '\nBalas HANYA JSON object berbentuk {"items":[{entry_type,description,amount,transaction_date,payment_status,due_date,party_name,cash_coa_id,category_id,target_coa_id,customer_id,payment_method_id,reference_number,notes,confidence_note}]}.',
-          },
-          { role: 'user', content: contentParts },
-        ],
-      }),
-    });
-    const json = (await response.json()) as any;
-    if (!response.ok) {
-      throw new Error(json?.error?.message || `OpenAI API error (${response.status})`);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), AI_OPENAI_TIMEOUT_MS);
+    try {
+      const response = await fetch('https://api.openai.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${openaiKey}`,
+          'Content-Type': 'application/json',
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: usedModel,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'system',
+              content:
+                systemInstruction +
+                '\nBalas HANYA JSON object berbentuk {"items":[{entry_type,description,amount,transaction_date,payment_status,due_date,party_name,cash_coa_id,category_id,target_coa_id,customer_id,payment_method_id,reference_number,notes,confidence_note}]}.',
+            },
+            { role: 'user', content: contentParts },
+          ],
+        }),
+      });
+      const json = (await response.json()) as any;
+      if (!response.ok) {
+        throw new Error(json?.error?.message || `OpenAI API error (${response.status})`);
+      }
+      rawJsonText = String(json?.choices?.[0]?.message?.content || '{"items":[]}').trim();
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        throw new Error(`OpenAI (${usedModel}) timeout setelah ${Math.round(AI_OPENAI_TIMEOUT_MS / 1000)} detik.`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
     }
-    rawJsonText = String(json?.choices?.[0]?.message?.content || '{"items":[]}').trim();
   }
 
   let parsedPayload: any = { items: [] };

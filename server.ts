@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import type { Server } from 'http';
 import express from 'express';
 import path from 'path';
 import { getDb } from './server/db.ts';
@@ -6,10 +7,51 @@ import { coreRouter } from './server/routes/coreRoutes.ts';
 import { financeRouter } from './server/routes/financeRoutes.ts';
 import { networkRouter } from './server/routes/networkRoutes.ts';
 import { rescheduleAutomationSchedulers } from './server/services/automationAndSettingsBackup.ts';
-import { startNetworkMonitorScheduler } from './server/services/networkMonitor.ts';
-import { restartTelegramBotPolling } from './server/services/telegramBot.ts';
+import { startNetworkMonitorScheduler, stopNetworkMonitorScheduler } from './server/services/networkMonitor.ts';
+import { restartTelegramBotPolling, stopTelegramBotPolling } from './server/services/telegramBot.ts';
 import { rescheduleTripayPolling } from './server/services/tripay.ts';
 import { startVendorReminderScheduler } from './server/services/vendorReminders.ts';
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled Promise Rejection:', reason instanceof Error ? reason.message : reason);
+});
+
+let httpServer: Server | null = null;
+let shuttingDown = false;
+
+function gracefulShutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`Received ${signal}, shutting down Joyonet Ledger gracefully...`);
+  try {
+    stopTelegramBotPolling();
+  } catch {}
+  try {
+    stopNetworkMonitorScheduler();
+  } catch {}
+  if (httpServer) {
+    httpServer.close(() => {
+      try {
+        getDb().close();
+      } catch {}
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 5000).unref();
+  } else {
+    try {
+      getDb().close();
+    } catch {}
+    process.exit(0);
+  }
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught Exception:', err?.message || err);
+  // Exit cleanly so PM2 restarts fresh instead of leaving inconsistent state
+  gracefulShutdown('uncaughtException');
+});
 
 async function startServer() {
   const app = express();
@@ -75,7 +117,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Joyonet Ledger server listening on http://0.0.0.0:${PORT}`);
     rescheduleTripayPolling();
     restartTelegramBotPolling();

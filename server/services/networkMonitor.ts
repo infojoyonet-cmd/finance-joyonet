@@ -246,14 +246,24 @@ type AlertSenderFn = (params: {
 
 let alertSender: AlertSenderFn | null = null;
 let pollTimer: NodeJS.Timeout | null = null;
+let startupPollTimer: NodeJS.Timeout | null = null;
 let isPolling = false;
+let pollStartedAtMs = 0;
 let lastSnapshot: LiveNetworkSnapshot | null = null;
 let lastSamplePersistMs = 0;
+let lastPruneMs = 0;
 let lastDigestDateKey = '';
 
 // Sub-probe caches so fast polling (2-3s) stays light on RB4011, CCR2004, and OLTs
 let lastPingPollMs = 0;
-let cachedPing = { isp1Loss: 0, isp1Lat: 0, isp2Loss: 0, isp2Lat: 0 };
+let cachedPing = {
+  isp1Loss: 0,
+  isp1Lat: 0,
+  isp1AtMs: 0,
+  isp2Loss: 0,
+  isp2Lat: 0,
+  isp2AtMs: 0,
+};
 let lastPppoePollMs = 0;
 let cachedSessions: LivePppoeSession[] = [];
 let lastOltPollMs = 0;
@@ -274,9 +284,10 @@ export interface LiveSeriesPoint {
 }
 const liveTrafficRing: LiveSeriesPoint[] = [];
 
-// Runtime alert state machine (loss timing, reminder, offline tracking, cooldown)
+// Runtime alert state machine (loss timing, consecutive streak, reminder, offline tracking, cooldown)
 const alertState = {
   ispDownSince: new Map<string, number>(),
+  ispBadStreak: new Map<string, number>(),
   ispAlertedAt: new Map<string, number>(),
   ispReminderAt: new Map<string, number>(),
   routerDownSince: new Map<string, number>(),
@@ -679,6 +690,10 @@ export function saveNetworkConfig(input: {
 
   // Reset sub-probe caches so new hosts/interfaces/OLT settings apply immediately
   lastPingPollMs = 0;
+  cachedPing.isp1AtMs = 0;
+  cachedPing.isp2AtMs = 0;
+  alertState.ispBadStreak.clear();
+  alertState.ispDownSince.clear();
   lastPppoePollMs = 0;
   lastOltPollMs = 0;
 
@@ -794,16 +809,28 @@ function rosRestRequest(opts: {
 }): Promise<{ data: any; latencyMs: number }> {
   return new Promise((resolve, reject) => {
     const start = Date.now();
+    const timeoutMs = opts.timeoutMs || 5000;
     const payload = opts.body ? JSON.stringify(opts.body) : undefined;
     const auth = Buffer.from(`${opts.username}:${opts.password}`).toString('base64');
     const mod = opts.useHttps ? https : http;
+    let finished = false;
+    let wallTimer: NodeJS.Timeout | null = null;
+    const done = (fn: () => void) => {
+      if (finished) return;
+      finished = true;
+      if (wallTimer) {
+        clearTimeout(wallTimer);
+        wallTimer = null;
+      }
+      fn();
+    };
     const req = mod.request(
       {
         hostname: opts.host,
         port: opts.port,
         path: `/rest${opts.path}`,
         method: opts.method || 'GET',
-        timeout: opts.timeoutMs || 5000,
+        timeout: timeoutMs,
         rejectUnauthorized: opts.useHttps ? !opts.allowSelfSigned : true,
         headers: {
           Authorization: `Basic ${auth}`,
@@ -823,31 +850,42 @@ function rosRestRequest(opts: {
           const latencyMs = Date.now() - start;
           const text = Buffer.concat(chunks).toString('utf8');
           if ((res.statusCode || 500) >= 400) {
-            reject(new Error(`RouterOS HTTP ${res.statusCode}: ${text.slice(0, 120)}`));
+            done(() => reject(new Error(`RouterOS HTTP ${res.statusCode}: ${text.slice(0, 120)}`)));
             return;
           }
           try {
-            resolve({ data: text ? JSON.parse(text) : null, latencyMs });
+            const parsed = text ? JSON.parse(text) : null;
+            done(() => resolve({ data: parsed, latencyMs }));
           } catch {
-            reject(new Error('Respons RouterOS bukan JSON valid'));
+            done(() => reject(new Error('Respons RouterOS bukan JSON valid')));
           }
+        });
+        res.on('error', (err) => {
+          done(() => reject(err));
         });
       },
     );
+    // Hard wall-clock timeout in addition to idle socket timeout so hung connects always abort
+    wallTimer = setTimeout(() => {
+      req.destroy(new Error('Timeout menghubungi RouterOS'));
+      done(() => reject(new Error('Timeout menghubungi RouterOS')));
+    }, timeoutMs + 1500);
     req.on('timeout', () => {
       req.destroy(new Error('Timeout menghubungi RouterOS'));
     });
     req.on('error', (err: any) => {
       const msg = String(err?.message || err || '');
       if (/wrong version number/i.test(msg)) {
-        reject(
-          new Error(
-            `Port ${opts.port} memakai HTTP biasa (bukan HTTPS). Matikan centang "Pakai HTTPS (rest-ssl)" atau ubah port ke 443 (www-ssl).`,
+        done(() =>
+          reject(
+            new Error(
+              `Port ${opts.port} memakai HTTP biasa (bukan HTTPS). Matikan centang "Pakai HTTPS (rest-ssl)" atau ubah port ke 443 (www-ssl).`,
+            ),
           ),
         );
         return;
       }
-      reject(err);
+      done(() => reject(err));
     });
     if (payload) req.write(payload);
     req.end();
@@ -860,15 +898,84 @@ function bpsToMbps(val: unknown): number {
   return Number((n / 1_000_000).toFixed(1));
 }
 
-function parseRosPingLoss(rows: any[]): { lossPct: number; latencyMs: number } {
-  if (!Array.isArray(rows) || rows.length === 0) return { lossPct: 100, latencyMs: 0 };
+function parseRosPingLoss(rows: any[]): { lossPct: number; latencyMs: number; valid: boolean } {
+  // Never treat empty/non-array RouterOS responses as 100% ISP loss (that's usually a transient REST hiccup)
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return { lossPct: 0, latencyMs: 0, valid: false };
+  }
   const last = rows[rows.length - 1] || {};
-  const lossRaw = String(last['packet-loss'] ?? '').replace('%', '');
-  const lossPct = Number.isFinite(Number(lossRaw)) ? Number(lossRaw) : rows.some((r) => r.time) ? 0 : 100;
+  const lossRaw = String(last['packet-loss'] ?? '').replace('%', '').trim();
+  const hasLossNum = lossRaw !== '' && Number.isFinite(Number(lossRaw));
+  const lossPct = hasLossNum ? Number(lossRaw) : rows.some((r) => r?.time) ? 0 : 100;
   const rttRaw = String(last['avg-rtt'] || last['time'] || '');
   const msMatch = rttRaw.match(/(\d+(?:\.\d+)?)ms/);
   const latencyMs = msMatch ? Math.round(Number(msMatch[1])) : 0;
-  return { lossPct: Math.max(0, Math.min(100, lossPct)), latencyMs };
+  return { lossPct: Math.max(0, Math.min(100, lossPct)), latencyMs, valid: true };
+}
+
+function pickSecondaryCheckHost(primary: string): string {
+  const clean = String(primary || '').trim();
+  if (clean === '8.8.8.8') return '1.1.1.1';
+  if (clean === '1.1.1.1') return '8.8.8.8';
+  return '9.9.9.9';
+}
+
+async function probeIspPingWithCrossCheck(
+  rbBase: RosBaseOpts,
+  primaryHost: string,
+  iface: string,
+  lossThreshold: number,
+): Promise<{ lossPct: number; latencyMs: number; valid: boolean; usedHost: string }> {
+  const runPing = async (host: string): Promise<{ lossPct: number; latencyMs: number; valid: boolean }> => {
+    const res = await rosRestRequest({
+      ...rbBase,
+      method: 'POST',
+      path: '/tool/ping',
+      body: { address: host, interface: iface, count: '5' },
+      timeoutMs: 8000,
+    })
+      .catch(() =>
+        rosRestRequest({
+          ...rbBase,
+          method: 'POST',
+          path: '/tool/ping',
+          body: { address: host, count: '5' },
+          timeoutMs: 8000,
+        }),
+      )
+      .catch(() => null);
+    if (!res) return { lossPct: 0, latencyMs: 0, valid: false };
+    return parseRosPingLoss(res.data);
+  };
+
+  const p1 = await runPing(primaryHost);
+  if (!p1.valid) {
+    return { ...p1, usedHost: primaryHost };
+  }
+  // If primary reports packet loss above threshold, verify with a secondary public DNS host
+  // so ICMP rate-limiting on 8.8.8.8 / 1.1.1.1 doesn't trigger fake ISP outage alerts!
+  if (p1.lossPct >= lossThreshold) {
+    const secondaryHost = pickSecondaryCheckHost(primaryHost);
+    const p2 = await runPing(secondaryHost);
+    if (p2.valid && p2.lossPct < p1.lossPct) {
+      return { ...p2, usedHost: `${secondaryHost} (verifikasi)` };
+    }
+  }
+  return { ...p1, usedHost: primaryHost };
+}
+
+async function fetchSystemResourceWithRetry(base: RosBaseOpts): Promise<{ data: any; latencyMs: number }> {
+  try {
+    return await rosRestRequest({ ...base, path: '/system/resource', timeoutMs: 6000 });
+  } catch (firstErr) {
+    // One fast retry to absorb momentary WireGuard jitter before marking router unreachable
+    await new Promise((r) => setTimeout(r, 600));
+    try {
+      return await rosRestRequest({ ...base, path: '/system/resource', timeoutMs: 6000 });
+    } catch {
+      throw firstErr;
+    }
+  }
 }
 
 type RosBaseOpts = {
@@ -1141,48 +1248,58 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
     }
   }
 
-  // 2) ISP packet loss / failover & reminder alerts
+  // 2) ISP packet loss / failover & reminder alerts (require sustained consecutive bad checks to eliminate false positives)
   if (cfg.alerts.notifyIspLoss && snap.routers.rb4011.reachable) {
+    const minAlertDelaySec = Math.max(45, Number(cfg.alerts.ispLossDelaySeconds || 30));
+    const minBadStreak = 2;
     for (const isp of snap.ispUplinks) {
       const key = `isp:${isp.id}`;
       const isBad = isp.packetLossPct >= cfg.alerts.ispLossPercentThreshold || isp.status !== 'normal';
+      const isHardDown = isp.packetLossPct >= 100 || isp.rxMbps < 2;
       const otherHealthy = snap.ispUplinks.find((u) => u.id !== isp.id && u.status === 'normal');
 
       if (isBad) {
         if (!alertState.ispDownSince.has(key)) alertState.ispDownSince.set(key, nowMs);
+        const nextStreak = (alertState.ispBadStreak.get(key) || 0) + 1;
+        alertState.ispBadStreak.set(key, nextStreak);
         const downSec = (nowMs - (alertState.ispDownSince.get(key) || nowMs)) / 1000;
         const lastAlert = alertState.ispAlertedAt.get(key) || 0;
         const lastRem = alertState.ispReminderAt.get(key) || 0;
 
-        if (!lastAlert && downSec >= cfg.alerts.ispLossDelaySeconds) {
+        if (!lastAlert && downSec >= minAlertDelaySec && nextStreak >= minBadStreak) {
           alertState.ispAlertedAt.set(key, nowMs);
           alertState.ispReminderAt.set(key, nowMs);
           await emitAlert({
             alertKey: key,
-            severity: 'critical',
+            severity: isHardDown ? 'critical' : 'warning',
             category: 'isp',
-            title: `🔴 Packet Loss ISP — ${isp.name}`,
+            title: isHardDown ? `🔴 ISP Terputus — ${isp.name}` : `🟡 Packet Loss ISP — ${isp.name}`,
             lines: [
               `Interface: ${isp.iface} · Loss: ${isp.packetLossPct}% (ambang ${cfg.alerts.ispLossPercentThreshold}%)`,
-              `Host cek: ${isp.checkHosts}`,
-              otherHealthy
-                ? `🟡 Failover: trafik aktif di ${otherHealthy.name} (${otherHealthy.rxMbps.toFixed(1).replace('.', ',')} Mbps)`
-                : '🔴 KRITIS: kedua ISP sedang bermasalah!',
+              `Host cek: ${isp.checkHosts} · Latensi: ${isp.latencyMs} ms`,
+              isHardDown
+                ? otherHealthy
+                  ? `🟡 Failover: trafik aktif di ${otherHealthy.name} (${otherHealthy.rxMbps.toFixed(1).replace('.', ',')} Mbps)`
+                  : '🔴 KRITIS: kedua ISP sedang bermasalah!'
+                : `ℹ️ Trafik ISP ini masih berjalan (${isp.rxMbps.toFixed(1).replace('.', ',')} Mbps) — terdeteksi loss beruntun.`,
             ],
             targetTab: 'overview',
-            bypassQuietHours: true,
+            bypassQuietHours: isHardDown,
           });
         } else if (lastAlert && nowMs - lastRem >= cfg.alerts.ispReminderMinutes * 60_000) {
           alertState.ispReminderAt.set(key, nowMs);
           const downMin = (nowMs - (alertState.ispDownSince.get(key) || nowMs)) / 60000;
           await emitAlert({
             alertKey: `${key}:rem`,
-            severity: 'critical',
+            severity: isHardDown ? 'critical' : 'warning',
             category: 'isp',
             title: `🔴 Pengingat ISP Masih Gangguan — ${isp.name}`,
-            lines: [`Sudah berlangsung: ${formatDurationMinutes(downMin)}`, `Packet loss saat ini: ${isp.packetLossPct}%`],
+            lines: [
+              `Sudah berlangsung: ${formatDurationMinutes(downMin)}`,
+              `Packet loss saat ini: ${isp.packetLossPct}% · Trafik: ${isp.rxMbps.toFixed(1).replace('.', ',')} Mbps`,
+            ],
             targetTab: 'overview',
-            bypassQuietHours: true,
+            bypassQuietHours: isHardDown,
           });
         }
       } else if (alertState.ispAlertedAt.has(key)) {
@@ -1190,6 +1307,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
         alertState.ispAlertedAt.delete(key);
         alertState.ispReminderAt.delete(key);
         alertState.ispDownSince.delete(key);
+        alertState.ispBadStreak.delete(key);
         resolveAlertByKey(key);
         if (cfg.alerts.notifyRecovery) {
           await emitAlert({
@@ -1208,6 +1326,7 @@ async function evaluateAlerts(cfg: NetworkMonitorConfig, snap: LiveNetworkSnapsh
         }
       } else {
         alertState.ispDownSince.delete(key);
+        alertState.ispBadStreak.delete(key);
       }
     }
   }
@@ -1412,51 +1531,29 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
         username: cfg.rb4011.username,
         password: rbPass,
       };
-      const shouldPing = forceSaveSample || nowPollMs - lastPingPollMs >= 10_000 || lastPingPollMs === 0;
+      const shouldPing = forceSaveSample || nowPollMs - lastPingPollMs >= 20_000 || lastPingPollMs === 0;
       const [resInfo, trafficMap, ping1Res, ping2Res] = await Promise.all([
-        rosRestRequest({ ...rbBase, path: '/system/resource' }),
+        fetchSystemResourceWithRetry(rbBase),
         fetchRouterTrafficMap(rbBase, 'rb4011', [
           cfg.rb4011.isp1Iface,
           cfg.rb4011.isp2Iface,
           cfg.rb4011.toCcrIface,
         ]),
         shouldPing
-          ? rosRestRequest({
-              ...rbBase,
-              method: 'POST',
-              path: '/tool/ping',
-              body: { address: cfg.rb4011.isp1CheckHost, interface: cfg.rb4011.isp1Iface, count: '3' },
-              timeoutMs: 6000,
-            })
-              .catch(() =>
-                rosRestRequest({
-                  ...rbBase,
-                  method: 'POST',
-                  path: '/tool/ping',
-                  body: { address: cfg.rb4011.isp1CheckHost, count: '3' },
-                  timeoutMs: 6000,
-                }),
-              )
-              .catch(() => null)
+          ? probeIspPingWithCrossCheck(
+              rbBase,
+              cfg.rb4011.isp1CheckHost,
+              cfg.rb4011.isp1Iface,
+              cfg.alerts.ispLossPercentThreshold,
+            )
           : Promise.resolve(null),
         shouldPing
-          ? rosRestRequest({
-              ...rbBase,
-              method: 'POST',
-              path: '/tool/ping',
-              body: { address: cfg.rb4011.isp2CheckHost, interface: cfg.rb4011.isp2Iface, count: '3' },
-              timeoutMs: 6000,
-            })
-              .catch(() =>
-                rosRestRequest({
-                  ...rbBase,
-                  method: 'POST',
-                  path: '/tool/ping',
-                  body: { address: cfg.rb4011.isp2CheckHost, count: '3' },
-                  timeoutMs: 6000,
-                }),
-              )
-              .catch(() => null)
+          ? probeIspPingWithCrossCheck(
+              rbBase,
+              cfg.rb4011.isp2CheckHost,
+              cfg.rb4011.isp2Iface,
+              cfg.alerts.ispLossPercentThreshold,
+            )
           : Promise.resolve(null),
       ]);
 
@@ -1479,22 +1576,27 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
       rbToCcrUp = tCcr.rxMbps;
 
       if (shouldPing) {
-        if (ping1Res) {
-          const p1 = parseRosPingLoss(ping1Res.data);
-          cachedPing.isp1Loss = p1.lossPct;
-          cachedPing.isp1Lat = p1.latencyMs;
+        if (ping1Res && ping1Res.valid) {
+          cachedPing.isp1Loss = ping1Res.lossPct;
+          cachedPing.isp1Lat = ping1Res.latencyMs;
+          cachedPing.isp1AtMs = nowPollMs;
         }
-        if (ping2Res) {
-          const p2 = parseRosPingLoss(ping2Res.data);
-          cachedPing.isp2Loss = p2.lossPct;
-          cachedPing.isp2Lat = p2.latencyMs;
+        if (ping2Res && ping2Res.valid) {
+          cachedPing.isp2Loss = ping2Res.lossPct;
+          cachedPing.isp2Lat = ping2Res.latencyMs;
+          cachedPing.isp2AtMs = nowPollMs;
         }
         lastPingPollMs = nowPollMs;
       }
-      isp1Loss = cachedPing.isp1Loss;
-      isp1Lat = cachedPing.isp1Lat;
-      isp2Loss = cachedPing.isp2Loss;
-      isp2Lat = cachedPing.isp2Lat;
+      // Expire stale ping cache after 90s so an old spike never lingers forever if REST ping failed
+      if (cachedPing.isp1AtMs > 0 && nowPollMs - cachedPing.isp1AtMs <= 90_000) {
+        isp1Loss = cachedPing.isp1Loss;
+        isp1Lat = cachedPing.isp1Lat;
+      }
+      if (cachedPing.isp2AtMs > 0 && nowPollMs - cachedPing.isp2AtMs <= 90_000) {
+        isp2Loss = cachedPing.isp2Loss;
+        isp2Lat = cachedPing.isp2Lat;
+      }
     } catch (err: any) {
       rbStatus.error = err?.message || 'Gagal terhubung ke RB4011';
     }
@@ -1515,7 +1617,7 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
       };
       const shouldPollPppoe = forceSaveSample || nowPollMs - lastPppoePollMs >= 5_000 || lastPppoePollMs === 0;
       const [resInfo, trafficMap, activeRes, secretRes] = await Promise.all([
-        rosRestRequest({ ...ccrBase, path: '/system/resource' }),
+        fetchSystemResourceWithRetry(ccrBase),
         fetchRouterTrafficMap(ccrBase, 'ccr2004', [
           cfg.ccr2004.uplinkIface,
           cfg.ccr2004.cdataIface,
@@ -1783,7 +1885,10 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
         isolirCount,
         wgTunnel.handshakeSecondsAgo,
       );
-      db.prepare(`DELETE FROM network_traffic_samples WHERE recorded_at < datetime('now', '-7 days')`).run();
+      if (nowMs - lastPruneMs >= 60 * 60_000) {
+        lastPruneMs = nowMs;
+        db.prepare(`DELETE FROM network_traffic_samples WHERE recorded_at < datetime('now', '-7 days')`).run();
+      }
     } catch {
       // ignore persistence error
     }
@@ -2182,25 +2287,49 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
   return null;
 }
 
-export function startNetworkMonitorScheduler() {
+export function stopNetworkMonitorScheduler() {
+  if (startupPollTimer) {
+    clearTimeout(startupPollTimer);
+    startupPollTimer = null;
+  }
   if (pollTimer) {
     clearInterval(pollTimer);
     pollTimer = null;
   }
+  isPolling = false;
+  pollStartedAtMs = 0;
+}
+
+export function startNetworkMonitorScheduler() {
+  stopNetworkMonitorScheduler();
   const cfg = getNetworkConfig();
   if (!cfg.enabled) return;
 
   const run = () => {
-    if (isPolling) return;
+    const now = Date.now();
+    if (isPolling) {
+      // Safety watchdog: never let a single hung socket freeze network monitoring permanently
+      if (pollStartedAtMs > 0 && now - pollStartedAtMs > 90_000) {
+        console.error('Network monitor poll stuck > 90s — releasing lock for next cycle');
+        isPolling = false;
+        pollStartedAtMs = 0;
+      } else {
+        return;
+      }
+    }
     isPolling = true;
+    pollStartedAtMs = now;
     pollNetworkNow(false)
-      .catch(() => {})
+      .catch((err) => {
+        console.error('Network monitor poll error:', err?.message || err);
+      })
       .finally(() => {
         isPolling = false;
+        pollStartedAtMs = 0;
       });
   };
 
-  // Run first check after short delay, then on configured interval (minimum 2s)
-  setTimeout(run, 1500);
-  pollTimer = setInterval(run, Math.max(2, cfg.pollIntervalSeconds) * 1000);
+  // Run first check after short delay, then on configured interval (minimum 5s for stability)
+  startupPollTimer = setTimeout(run, 1500);
+  pollTimer = setInterval(run, Math.max(5, cfg.pollIntervalSeconds) * 1000);
 }
