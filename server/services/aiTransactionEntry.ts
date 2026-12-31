@@ -142,6 +142,288 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): P
   }
 }
 
+function normalizeText(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function bigramDiceSimilarity(a: string, b: string): number {
+  const s1 = normalizeText(a).replace(/\s+/g, '');
+  const s2 = normalizeText(b).replace(/\s+/g, '');
+  if (!s1 || !s2) return 0;
+  if (s1 === s2) return 1;
+  if (s1.length < 2 || s2.length < 2) return 0;
+  const bigrams = new Map<string, number>();
+  for (let i = 0; i < s1.length - 1; i++) {
+    const bg = s1.slice(i, i + 2);
+    bigrams.set(bg, (bigrams.get(bg) || 0) + 1);
+  }
+  let hits = 0;
+  for (let i = 0; i < s2.length - 1; i++) {
+    const bg = s2.slice(i, i + 2);
+    const cnt = bigrams.get(bg) || 0;
+    if (cnt > 0) {
+      bigrams.set(bg, cnt - 1);
+      hits++;
+    }
+  }
+  return (2 * hits) / (s1.length - 1 + s2.length - 1);
+}
+
+const MATCH_STOPWORDS = new Set([
+  'bayar',
+  'pembayaran',
+  'tagihan',
+  'wifi',
+  'internet',
+  'langganan',
+  'bulanan',
+  'bulan',
+  'via',
+  'bca',
+  'bri',
+  'mandiri',
+  'bni',
+  'qris',
+  'transfer',
+  'tf',
+  'tunai',
+  'cash',
+  'desember',
+  'november',
+  'oktober',
+  'september',
+  'agustus',
+  'juli',
+  'juni',
+  'mei',
+  'april',
+  'maret',
+  'februari',
+  'januari',
+  'lunas',
+  'untuk',
+  'dari',
+  'an',
+  'atas',
+  'nama',
+  'bpk',
+  'pak',
+  'ibu',
+  'bu',
+  'mas',
+  'mba',
+  'mbak',
+  'kak',
+  'kakak',
+  'sdh',
+  'sudah',
+  'ke',
+  'di',
+  'yg',
+  'yang',
+  'tgl',
+  'tanggal',
+  'rp',
+  'idr',
+  'trf',
+  'bank',
+  'rekening',
+  'berita',
+  'ref',
+  'referensi',
+  'no',
+  'trx',
+  'transaksi',
+]);
+
+function extractMeaningfulTokens(raw: string): string[] {
+  return normalizeText(raw)
+    .split(' ')
+    .filter((t) => t.length >= 3 && !MATCH_STOPWORDS.has(t));
+}
+
+function findBestMatchingCustomer<T extends { id: number; name: string; unpaid_total: number }>(
+  hintText: string,
+  allCustomers: T[],
+): T | undefined {
+  const normHint = normalizeText(hintText);
+  if (!normHint || allCustomers.length === 0) return undefined;
+
+  // 1) Exact normalized match
+  const exact = allCustomers.find((c) => normalizeText(c.name) === normHint);
+  if (exact) return exact;
+
+  // 2) Full containment match (prefer longest customer name to avoid short false matches)
+  const contained = allCustomers
+    .filter((c) => {
+      const nc = normalizeText(c.name);
+      return nc.length >= 4 && (nc.includes(normHint) || (normHint.length >= 4 && normHint.includes(nc)));
+    })
+    .sort((a, b) => normalizeText(b.name).length - normalizeText(a.name).length || b.unpaid_total - a.unpaid_total);
+  if (contained.length === 1) return contained[0];
+  if (contained.length > 1) {
+    const topNorm = normalizeText(contained[0].name);
+    if (topNorm.length >= 6) return contained[0];
+  }
+
+  // 3) Token + fuzzy similarity match (handles typos like "Umaya Kusumawati (Oki)" vs "Umaya Kusumastuti (oki)")
+  const hintTokens = extractMeaningfulTokens(hintText);
+  if (hintTokens.length === 0) return undefined;
+
+  let best: { cust: T; score: number } | null = null;
+  let secondScore = 0;
+
+  for (const cust of allCustomers) {
+    const custTokens = extractMeaningfulTokens(cust.name);
+    if (custTokens.length === 0) continue;
+
+    let tokenHits = 0;
+    let fuzzySum = 0;
+    for (const ct of custTokens) {
+      let bestTok = 0;
+      for (const ht of hintTokens) {
+        if (ct === ht) {
+          bestTok = 1;
+          break;
+        }
+        const sim = bigramDiceSimilarity(ct, ht);
+        if (sim > bestTok) bestTok = sim;
+      }
+      if (bestTok >= 0.6) {
+        tokenHits++;
+        fuzzySum += bestTok;
+      }
+    }
+
+    const wholeSim = bigramDiceSimilarity(hintTokens.join(' '), custTokens.join(' '));
+    const coverage = tokenHits / custTokens.length;
+    const avgTok = tokenHits > 0 ? fuzzySum / tokenHits : 0;
+    let score = 0;
+
+    if (tokenHits >= 2 && coverage >= 0.6) {
+      score = wholeSim * 0.55 + avgTok * 0.35 + coverage * 0.1;
+    } else if (wholeSim >= 0.74) {
+      score = wholeSim;
+    } else if (custTokens.length === 1 && tokenHits === 1 && avgTok >= 0.9 && custTokens[0].length >= 5) {
+      score = avgTok * 0.85;
+    }
+
+    if (score > 0 && cust.unpaid_total > 0) score += 0.03;
+
+    if (score > (best?.score || 0)) {
+      secondScore = best?.score || 0;
+      best = { cust, score };
+    } else if (score > secondScore) {
+      secondScore = score;
+    }
+  }
+
+  if (best && best.score >= 0.72 && best.score - secondScore >= 0.06) {
+    return best.cust;
+  }
+
+  // 4) Unique exact single-name token fallback (e.g., "Dony" -> "Dony Khristanto" only if unique in DB)
+  for (const ht of hintTokens) {
+    if (ht.length < 4) continue;
+    const exactTokMatches = allCustomers.filter((c) => extractMeaningfulTokens(c.name).includes(ht));
+    if (exactTokMatches.length === 1) {
+      return exactTokMatches[0];
+    }
+  }
+
+  return undefined;
+}
+
+function itemsShareIdentity(a: ParsedTransactionDraft, b: ParsedTransactionDraft): boolean {
+  if (Math.abs(Number(a.amount || 0) - Number(b.amount || 0)) > 0.01) return false;
+  if (a.reference_number && b.reference_number && a.reference_number.trim() === b.reference_number.trim()) {
+    return true;
+  }
+  if (a.transaction_date !== b.transaction_date) return false;
+  // Exact same customer & amount & date
+  if (a.customer_id && b.customer_id && a.customer_id === b.customer_id) return true;
+  // Classic photo+caption duplicate: one matched PEMBAYARAN_PELANGGAN and one fallback PEMASUKAN_UMUM
+  const isCustVsOther =
+    (a.entry_type === 'PEMBAYARAN_PELANGGAN' && b.entry_type === 'PEMASUKAN_UMUM') ||
+    (a.entry_type === 'PEMASUKAN_UMUM' && b.entry_type === 'PEMBAYARAN_PELANGGAN');
+  if (isCustVsOther) {
+    const sim = bigramDiceSimilarity(
+      `${a.party_name} ${a.description}`,
+      `${b.party_name} ${b.description}`,
+    );
+    const toksA = new Set(extractMeaningfulTokens(`${a.party_name} ${a.description}`));
+    const toksB = extractMeaningfulTokens(`${b.party_name} ${b.description}`);
+    const overlap = toksB.filter((t) => toksA.has(t)).length;
+    if (sim >= 0.45 || overlap >= 1) return true;
+  }
+  // Same type + same amount + same date + high text overlap
+  if (a.entry_type === b.entry_type) {
+    const sim = bigramDiceSimilarity(
+      `${a.party_name} ${a.description}`,
+      `${b.party_name} ${b.description}`,
+    );
+    if (sim >= 0.72) return true;
+  }
+  return false;
+}
+
+function rankDraftQuality(item: ParsedTransactionDraft): number {
+  let score = 0;
+  if (item.entry_type === 'PEMBAYARAN_PELANGGAN') score += 100;
+  if (item.customer_id) score += 50;
+  if (item.invoice_ids.length > 0) score += 25;
+  if (item.payment_method_id) score += 15;
+  if (item.reference_number) score += 10;
+  if (item.description && !item.description.toLowerCase().includes('via ai')) score += 5;
+  return score;
+}
+
+function dedupeParsedItems(items: ParsedTransactionDraft[], hasImage: boolean, cleanText: string): ParsedTransactionDraft[] {
+  if (items.length <= 1) return items;
+
+  const result: ParsedTransactionDraft[] = [];
+  for (const cand of items) {
+    const dupIdx = result.findIndex((existing) => itemsShareIdentity(existing, cand));
+    if (dupIdx === -1) {
+      result.push(cand);
+      continue;
+    }
+    const existing = result[dupIdx];
+    const keepCand = rankDraftQuality(cand) > rankDraftQuality(existing);
+    const winner = keepCand ? { ...cand } : { ...existing };
+    const loser = keepCand ? existing : cand;
+    // Merge missing helpful metadata (reference number, notes, bank) from the discarded duplicate
+    if (!winner.reference_number && loser.reference_number) {
+      winner.reference_number = loser.reference_number;
+    }
+    if (!winner.notes && loser.notes) {
+      winner.notes = loser.notes;
+    }
+    result[dupIdx] = winner;
+  }
+
+  // Final safeguard: 1 single receipt photo with same amount & date and no explicit multi-person hint
+  if (hasImage && result.length > 1) {
+    const hasMultiHint = /(\bdan\b|&|\+|2\s*orang|dua\s*orang|\btotal\b.*\+)/i.test(cleanText);
+    const allSameAmountAndDate = result.every(
+      (it) =>
+        Math.abs(Number(it.amount) - Number(result[0].amount)) <= 0.01 &&
+        it.transaction_date === result[0].transaction_date,
+    );
+    const hasMatchedCust = result.some((it) => it.entry_type === 'PEMBAYARAN_PELANGGAN' && it.customer_id);
+    if (!hasMultiHint && allSameAmountAndDate && hasMatchedCust) {
+      const sorted = [...result].sort((a, b) => rankDraftQuality(b) - rankDraftQuality(a));
+      return [sorted[0]];
+    }
+  }
+
+  return result;
+}
+
 export async function parseTransactionsWithAi(params: {
   text: string;
   imageBase64?: string;
@@ -220,17 +502,18 @@ export async function parseTransactionsWithAi(params: {
         .all() as Array<{ id: number; code: string; name: string; default_coa_id: number | null }>)
     : [];
 
-  // Only load customers when parsing income/auto, and prioritize text matches so prompts stay compact & fast
-  let customers: Array<{
+  // Keep full list in memory for accurate local fuzzy matching, but send only compact ranked slice to AI
+  let allCustomers: Array<{
     id: number;
     customer_code: string;
     name: string;
     package_price: number;
     unpaid_total: number;
   }> = [];
+  let customers: typeof allCustomers = [];
 
   if (needRevenueData) {
-    const allCustomers = db
+    allCustomers = db
       .prepare(
         `SELECT c.id, c.customer_code, c.name, c.package_price,
                 COALESCE(SUM(CASE WHEN i.status NOT IN ('Lunas', 'Dibatalkan') THEN i.remaining_amount ELSE 0 END), 0) as unpaid_total
@@ -239,62 +522,20 @@ export async function parseTransactionsWithAi(params: {
          GROUP BY c.id
          ORDER BY unpaid_total DESC, c.name ASC`,
       )
-      .all() as Array<{
-      id: number;
-      customer_code: string;
-      name: string;
-      package_price: number;
-      unpaid_total: number;
-    }>;
+      .all() as typeof allCustomers;
 
     const maxCustomers = topicMode === 'INCOME_ONLY' ? 140 : 120;
     if (allCustomers.length <= maxCustomers) {
       customers = allCustomers;
     } else {
-      const hintTokens = cleanText
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
-        .split(/\s+/)
-        .filter(
-          (w) =>
-            w.length >= 3 &&
-            ![
-              'bayar',
-              'pembayaran',
-              'tagihan',
-              'wifi',
-              'internet',
-              'bulan',
-              'via',
-              'bca',
-              'bri',
-              'mandiri',
-              'transfer',
-              'tunai',
-              'cash',
-              'desember',
-              'november',
-              'oktober',
-              'september',
-              'agustus',
-              'juli',
-              'juni',
-              'mei',
-              'april',
-              'maret',
-              'februari',
-              'januari',
-              'lunas',
-              'untuk',
-              'dari',
-            ].includes(w),
-        );
-
+      const hintTokens = extractMeaningfulTokens(cleanText);
       const scored = allCustomers.map((c) => {
         const lowerName = c.name.toLowerCase();
+        const custTokens = extractMeaningfulTokens(c.name);
         let score = 0;
         for (const t of hintTokens) {
           if (lowerName.includes(t)) score += 10;
+          else if (custTokens.some((ct) => bigramDiceSimilarity(ct, t) >= 0.7)) score += 7;
         }
         if (c.unpaid_total > 0) score += 2;
         return { c, score };
@@ -336,7 +577,9 @@ KLASIFIKASI TIPE TRANSAKSI (entry_type):
 
 ATURAN PARSING:
 - Angka Indonesia: "50rb"=50000, "1.5jt"=1500000, "250k"=250000, "IDR 150,000.00"=150000, "Rp 185.000"=185000. Isi angka positif bersih.
-- Jika foto bukti transfer (BCA/BRI/Mandiri/QRIS/e-banking) disertai caption nama pelanggan, gabungkan info nominal/tanggal/bank/no.ref dari foto dengan nama pelanggan dari caption.
+- SANGAT PENTING: 1 foto bukti transfer + caption = TEPAT 1 transaksi saja dalam array "items"! JANGAN PERNAH memisahkan foto dan caption menjadi 2 item terpisah.
+- Gabungkan nominal/tanggal/bank/no.ref dari foto bukti transfer (BCA/BRI/Mandiri/QRIS/e-banking) dengan nama pelanggan dari caption.
+- Cocokkan nama pelanggan secara fleksibel meski ada sedikit salah ketik/panggilan (contoh: "Umaya Kusumawati (Oki)" cocok dengan "Umaya Kusumastuti (oki)").
 - Tanggal: default ${todayYmd}. "kemarin" = -1 hari. Format YYYY-MM-DD.
 - Pilih ID dari referensi berikut (jangan mengarang ID):
 ${refLines.join('\n')}
@@ -535,7 +778,7 @@ ${refLines.join('\n')}
   const revCoaSet = new Set(revenueCoas.map((c) => c.id));
   const catMap = new Map(expenseCategories.map((c) => [c.id, c]));
   const methodSet = new Set(manualMethods.map((m) => m.id));
-  const customerMap = new Map(customers.map((c) => [c.id, c]));
+  const customerMap = new Map(allCustomers.map((c) => [c.id, c]));
 
   const defaultExpenseCat =
     expenseCategories.find((c) => c.name.toLowerCase().includes('operasional lainnya')) || expenseCategories[0];
@@ -557,9 +800,7 @@ ${refLines.join('\n')}
     } else if (topicMode === 'INCOME_ONLY' && entryType === 'PENGELUARAN') {
       const hasCustHint =
         Boolean(raw.customer_id && customerMap.has(Number(raw.customer_id))) ||
-        (typeof raw.party_name === 'string' &&
-          raw.party_name.trim() !== '' &&
-          customers.some((c) => c.name.toLowerCase().includes(raw.party_name.trim().toLowerCase())));
+        Boolean(findBestMatchingCustomer(`${raw.party_name || ''} ${raw.description || ''} ${cleanText}`, allCustomers));
       entryType = hasCustHint ? 'PEMBAYARAN_PELANGGAN' : 'PEMASUKAN_UMUM';
     }
 
@@ -571,6 +812,20 @@ ${refLines.join('\n')}
     const desc = String(raw.description || '').trim() || 'Transaksi via AI';
     const partyName = String(raw.party_name || '').trim();
     const combinedHint = `${cleanText} ${desc} ${partyName} ${raw.notes || ''}`;
+    const looksLikeBillPayment =
+      /(tagihan|bayar\s+wifi|bayar\s+internet|langganan|bulanan|iuran|wifi)/i.test(combinedHint);
+
+    // Local fuzzy customer promotion: fixes typos like "Umaya Kusumawati (Oki)" -> "Umaya Kusumastuti (oki)"
+    let preMatchedCust = raw.customer_id ? customerMap.get(Number(raw.customer_id)) : undefined;
+    if (!preMatchedCust && needRevenueData && (entryType === 'PEMBAYARAN_PELANGGAN' || looksLikeBillPayment)) {
+      preMatchedCust =
+        findBestMatchingCustomer(partyName, allCustomers) ||
+        findBestMatchingCustomer(`${partyName} ${desc}`, allCustomers) ||
+        findBestMatchingCustomer(cleanText, allCustomers);
+      if (preMatchedCust && entryType === 'PEMASUKAN_UMUM') {
+        entryType = 'PEMBAYARAN_PELANGGAN';
+      }
+    }
 
     const resolvedCashCoaId =
       raw.cash_coa_id && cashCoaSet.has(Number(raw.cash_coa_id))
@@ -600,13 +855,7 @@ ${refLines.join('\n')}
         confidence_note: String(raw.confidence_note || '').trim(),
       });
     } else if (entryType === 'PEMBAYARAN_PELANGGAN') {
-      let matchedCust = raw.customer_id ? customerMap.get(Number(raw.customer_id)) : undefined;
-      if (!matchedCust && partyName) {
-        const needle = partyName.toLowerCase();
-        matchedCust =
-          customers.find((c) => c.name.toLowerCase() === needle) ||
-          customers.find((c) => c.name.toLowerCase().includes(needle) || needle.includes(c.name.toLowerCase()));
-      }
+      const matchedCust = preMatchedCust;
 
       if (!matchedCust) {
         // Fallback smoothly to PEMASUKAN_UMUM if customer cannot be resolved
@@ -708,12 +957,14 @@ ${refLines.join('\n')}
     }
   }
 
-  if (items.length === 0) {
+  const dedupedItems = dedupeParsedItems(items, hasImage, cleanText);
+
+  if (dedupedItems.length === 0) {
     throw new Error('Nominal transaksi harus lebih dari 0.');
   }
 
   return {
-    items,
+    items: dedupedItems,
     provider: cfg.provider,
     model: usedModel,
   };
