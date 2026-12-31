@@ -3481,14 +3481,17 @@ coreRouter.post('/manual-payments', requireAuth, (req: AuthenticatedRequest, res
       return;
     }
 
-    // Prevent duplicate reference number on manual bank transfers
+    // Prevent duplicate reference number for the same customer (allow shared ref across distinct customers for combined transfers)
     const refNo = String(b.reference_number || '').trim();
     if (refNo) {
       const dup = db
-        .prepare(`SELECT id FROM manual_payments WHERE reference_number = ? AND verification_status != 'DITOLAK'`)
-        .get(refNo);
+        .prepare(
+          `SELECT id FROM manual_payments
+           WHERE reference_number = ? AND customer_id = ? AND verification_status != 'DITOLAK'`,
+        )
+        .get(refNo, customerId);
       if (dup) {
-        res.status(400).json({ error: `Nomor referensi transfer "${refNo}" sudah tercatat sebelumnya.` });
+        res.status(400).json({ error: `Nomor referensi transfer "${refNo}" untuk pelanggan ini sudah tercatat sebelumnya.` });
         return;
       }
     }
@@ -3765,10 +3768,13 @@ coreRouter.patch('/manual-payments/:id', requireAuth, (req: AuthenticatedRequest
       const refNo = String(b.reference_number ?? mp.reference_number ?? '').trim();
       if (refNo) {
         const dup = db
-          .prepare(`SELECT id FROM manual_payments WHERE reference_number = ? AND verification_status != 'DITOLAK' AND id != ?`)
-          .get(refNo, id);
+          .prepare(
+            `SELECT id FROM manual_payments
+             WHERE reference_number = ? AND customer_id = ? AND verification_status != 'DITOLAK' AND id != ?`,
+          )
+          .get(refNo, customerId, id);
         if (dup) {
-          throw new Error(`Nomor referensi transfer "${refNo}" sudah tercatat pada transaksi lain.`);
+          throw new Error(`Nomor referensi transfer "${refNo}" untuk pelanggan ${customerRow.name} sudah tercatat pada transaksi lain.`);
         }
       }
 

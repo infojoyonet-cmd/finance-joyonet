@@ -338,14 +338,73 @@ function findBestMatchingCustomer<T extends { id: number; name: string; unpaid_t
   return undefined;
 }
 
-function itemsShareIdentity(a: ParsedTransactionDraft, b: ParsedTransactionDraft): boolean {
-  if (Math.abs(Number(a.amount || 0) - Number(b.amount || 0)) > 0.01) return false;
-  if (a.reference_number && b.reference_number && a.reference_number.trim() === b.reference_number.trim()) {
-    return true;
+function findAllMatchingCustomers<T extends { id: number; name: string; package_price: number; unpaid_total: number }>(
+  text: string,
+  allCustomers: T[],
+): T[] {
+  const raw = String(text || '').trim();
+  if (!raw || allCustomers.length === 0) return [];
+  // Split explicitly on multi-person separators ("dan", "&", "+", "/", ",")
+  const segments = raw
+    .split(/\s*(?:\bdan\b|&|\+|,|\/|\n|;)\s*/i)
+    .map((s) => s.trim())
+    .filter((s) => extractMeaningfulTokens(s).length > 0);
+
+  const matched: T[] = [];
+  const seenIds = new Set<number>();
+
+  if (segments.length >= 2) {
+    for (const seg of segments) {
+      const m = findBestMatchingCustomer(seg, allCustomers);
+      if (m && !seenIds.has(m.id)) {
+        seenIds.add(m.id);
+        matched.push(m);
+      }
+    }
   }
+
+  // Fallback substring scan for full customer names inside the combined text
+  if (matched.length < 2) {
+    const normWhole = normalizeText(raw);
+    const byLen = [...allCustomers].sort((a, b) => normalizeText(b.name).length - normalizeText(a.name).length);
+    for (const c of byLen) {
+      if (seenIds.has(c.id)) continue;
+      const nc = normalizeText(c.name);
+      if (nc.length >= 5 && normWhole.includes(nc)) {
+        seenIds.add(c.id);
+        matched.push(c);
+      }
+    }
+  }
+
+  return matched;
+}
+
+function itemsShareIdentity(a: ParsedTransactionDraft, b: ParsedTransactionDraft): boolean {
+  // Two DIFFERENT resolved customers are NEVER duplicates (supports combined 1-transfer for 2+ customers!)
+  if (a.customer_id && b.customer_id && a.customer_id !== b.customer_id) {
+    return false;
+  }
+  if (Math.abs(Number(a.amount || 0) - Number(b.amount || 0)) > 0.01) return false;
   if (a.transaction_date !== b.transaction_date) return false;
   // Exact same customer & amount & date
   if (a.customer_id && b.customer_id && a.customer_id === b.customer_id) return true;
+  // Same reference number ONLY when not two distinct customers
+  if (a.reference_number && b.reference_number && a.reference_number.trim() === b.reference_number.trim()) {
+    const isOneMatchedOneOther =
+      (a.customer_id && !b.customer_id) || (!a.customer_id && b.customer_id);
+    if (isOneMatchedOneOther) {
+      const sim = bigramDiceSimilarity(
+        `${a.party_name} ${a.description}`,
+        `${b.party_name} ${b.description}`,
+      );
+      const toksA = new Set(extractMeaningfulTokens(`${a.party_name} ${a.description}`));
+      const toksB = extractMeaningfulTokens(`${b.party_name} ${b.description}`);
+      if (sim >= 0.4 || toksB.some((t) => toksA.has(t))) return true;
+      return false;
+    }
+    return true;
+  }
   // Classic photo+caption duplicate: one matched PEMBAYARAN_PELANGGAN and one fallback PEMASUKAN_UMUM
   const isCustVsOther =
     (a.entry_type === 'PEMBAYARAN_PELANGGAN' && b.entry_type === 'PEMASUKAN_UMUM') ||
@@ -406,8 +465,12 @@ function dedupeParsedItems(items: ParsedTransactionDraft[], hasImage: boolean, c
     result[dupIdx] = winner;
   }
 
-  // Final safeguard: 1 single receipt photo with same amount & date and no explicit multi-person hint
+  // Final safeguard: 1 single receipt photo with same amount & date and NO distinct customers & NO multi-person hint
   if (hasImage && result.length > 1) {
+    const distinctCustIds = new Set(result.map((it) => it.customer_id).filter((id): id is number => Boolean(id)));
+    if (distinctCustIds.size >= 2) {
+      return result;
+    }
     const hasMultiHint = /(\bdan\b|&|\+|2\s*orang|dua\s*orang|\btotal\b.*\+)/i.test(cleanText);
     const allSameAmountAndDate = result.every(
       (it) =>
@@ -577,7 +640,9 @@ KLASIFIKASI TIPE TRANSAKSI (entry_type):
 
 ATURAN PARSING:
 - Angka Indonesia: "50rb"=50000, "1.5jt"=1500000, "250k"=250000, "IDR 150,000.00"=150000, "Rp 185.000"=185000. Isi angka positif bersih.
-- SANGAT PENTING: 1 foto bukti transfer + caption = TEPAT 1 transaksi saja dalam array "items"! JANGAN PERNAH memisahkan foto dan caption menjadi 2 item terpisah.
+- SANGAT PENTING (TUNGGAL vs GABUNGAN):
+  * Jika 1 foto bukti transfer + caption hanya untuk 1 pelanggan = TEPAT 1 item dalam array "items" (JANGAN pisahkan foto dan caption jadi 2 item!).
+  * Jika 1 foto bukti transfer gabungan untuk 2 atau lebih pelanggan BERBEDA (misal Rp300.000 dengan berita/caption "Udin Susanto & Gunawan Prasetyo") = PECAH menjadi 1 item "PEMBAYARAN_PELANGGAN" per pelanggan, nominal sesuai tagihan masing-masing (atau dibagi rata bila tidak disebut), dengan reference_number yang sama dari struk!
 - Gabungkan nominal/tanggal/bank/no.ref dari foto bukti transfer (BCA/BRI/Mandiri/QRIS/e-banking) dengan nama pelanggan dari caption.
 - Cocokkan nama pelanggan secara fleksibel meski ada sedikit salah ketik/panggilan (contoh: "Umaya Kusumawati (Oki)" cocok dengan "Umaya Kusumastuti (oki)").
 - Tanggal: default ${todayYmd}. "kemarin" = -1 hari. Format YYYY-MM-DD.
@@ -662,39 +727,56 @@ ${refLines.join('\n')}
       },
     });
 
-    let response;
-    try {
-      response = await withTimeout(
-        ai.models.generateContent({
-          model: usedModel,
-          contents: { parts },
-          config: buildRequestConfig(usedModel),
-        }),
-        AI_PRIMARY_TIMEOUT_MS,
-        `Gemini (${usedModel})`,
-      );
-    } catch (gemErr: any) {
-      const msg = String(gemErr?.message || '');
-      const status = Number(gemErr?.status || 0);
-      const shouldFallback =
-        usedModel !== 'gemini-3.5-flash-lite' &&
-        (status === 503 ||
+    const altModel = usedModel === 'gemini-3.5-flash-lite' ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
+    const attempts: Array<{ model: string; timeoutMs: number; delayBeforeMs: number }> = [
+      { model: usedModel, timeoutMs: AI_PRIMARY_TIMEOUT_MS, delayBeforeMs: 0 },
+      { model: altModel, timeoutMs: AI_FALLBACK_TIMEOUT_MS, delayBeforeMs: 300 },
+      { model: usedModel, timeoutMs: AI_FALLBACK_TIMEOUT_MS, delayBeforeMs: 1200 },
+    ];
+
+    let response: any = null;
+    let lastGemErr: any = null;
+    for (let i = 0; i < attempts.length; i++) {
+      const step = attempts[i];
+      if (step.delayBeforeMs > 0) {
+        await new Promise((r) => setTimeout(r, step.delayBeforeMs));
+      }
+      try {
+        response = await withTimeout(
+          ai.models.generateContent({
+            model: step.model,
+            contents: { parts },
+            config: buildRequestConfig(step.model),
+          }),
+          step.timeoutMs,
+          `Gemini (${step.model})`,
+        );
+        usedModel = step.model;
+        break;
+      } catch (gemErr: any) {
+        lastGemErr = gemErr;
+        const msg = String(gemErr?.message || '');
+        const status = Number(gemErr?.status || 0);
+        const retryable =
+          status === 503 ||
           status === 429 ||
           status === 404 ||
           status === 500 ||
           status === 504 ||
-          /UNAVAILABLE|high demand|overloaded|NOT_FOUND|timeout|DEADLINE_EXCEEDED|fetch failed/i.test(msg));
-      if (!shouldFallback) throw gemErr;
-      usedModel = 'gemini-3.5-flash-lite';
-      response = await withTimeout(
-        ai.models.generateContent({
-          model: usedModel,
-          contents: { parts },
-          config: buildRequestConfig(usedModel),
-        }),
-        AI_FALLBACK_TIMEOUT_MS,
-        `Gemini fallback (${usedModel})`,
-      );
+          /UNAVAILABLE|high demand|overloaded|NOT_FOUND|timeout|DEADLINE_EXCEEDED|fetch failed/i.test(msg);
+        if (!retryable) throw gemErr;
+      }
+    }
+
+    if (!response) {
+      const rawErr = String(lastGemErr?.message || '');
+      if (/503|UNAVAILABLE|high demand|overloaded/i.test(rawErr)) {
+        throw new Error('Server AI Gemini sedang penuh sementara (503). Silakan kirim ulang 10–30 detik lagi.');
+      }
+      if (/429|RESOURCE_EXHAUSTED|quota/i.test(rawErr)) {
+        throw new Error('Batas permintaan AI sementara penuh (429). Tunggu sebentar lalu kirim ulang.');
+      }
+      throw lastGemErr || new Error('Gagal menghubungi server AI Gemini.');
     }
     rawJsonText = (response.text ?? '{"items":[]}').trim();
   } else {
@@ -815,6 +897,80 @@ ${refLines.join('\n')}
     const looksLikeBillPayment =
       /(tagihan|bayar\s+wifi|bayar\s+internet|langganan|bulanan|iuran|wifi)/i.test(combinedHint);
 
+    const resolvedCashCoaId =
+      raw.cash_coa_id && cashCoaSet.has(Number(raw.cash_coa_id))
+        ? Number(raw.cash_coa_id)
+        : inferBankCoaId(combinedHint, cashCoas);
+
+    // Local safety net: if AI returned 1 combined bill payment item mentioning 2+ distinct customers (e.g. "Udin Susanto & Gunawan Prasetyo" Rp300.000), split it cleanly!
+    const multiCustCandidates =
+      needRevenueData &&
+      rawItems.length === 1 &&
+      (entryType === 'PEMBAYARAN_PELANGGAN' || looksLikeBillPayment || /(\bdan\b|&|\+)/i.test(combinedHint))
+        ? findAllMatchingCustomers(`${partyName} ${desc} ${cleanText}`, allCustomers)
+        : [];
+    if (multiCustCandidates.length >= 2) {
+      const refNo = String(raw.reference_number || '').trim();
+      const methodId =
+        raw.payment_method_id && methodSet.has(Number(raw.payment_method_id))
+          ? Number(raw.payment_method_id)
+          : inferManualPaymentMethodId(combinedHint, manualMethods);
+      const custAllocations = multiCustCandidates.map((cust) => {
+        const unpaidInvoices = db
+          .prepare(
+            `SELECT id, remaining_amount
+             FROM invoices
+             WHERE customer_id = ? AND status NOT IN ('Lunas', 'Dibatalkan') AND remaining_amount > 0
+             ORDER BY billing_period ASC, id ASC`,
+          )
+          .all(cust.id) as Array<{ id: number; remaining_amount: number }>;
+        const unpaidSum = roundMoney(unpaidInvoices.reduce((s, r) => s + Number(r.remaining_amount || 0), 0));
+        return { cust, unpaidInvoices, unpaidSum };
+      });
+
+      const sumUnpaid = roundMoney(custAllocations.reduce((s, x) => s + x.unpaidSum, 0));
+      const sumPkg = roundMoney(custAllocations.reduce((s, x) => s + Number(x.cust.package_price || 0), 0));
+      const equalShare = roundMoney(amount / custAllocations.length);
+
+      custAllocations.forEach(({ cust, unpaidInvoices, unpaidSum }, idx) => {
+        let allocAmount = equalShare;
+        if (Math.abs(sumUnpaid - amount) <= 1 && unpaidSum > 0) {
+          allocAmount = unpaidSum;
+        } else if (Math.abs(sumPkg - amount) <= 1 && Number(cust.package_price || 0) > 0) {
+          allocAmount = roundMoney(Number(cust.package_price));
+        } else if (idx === custAllocations.length - 1) {
+          const prevSum = roundMoney(equalShare * (custAllocations.length - 1));
+          allocAmount = roundMoney(amount - prevSum);
+        }
+        const selectedInvIds: number[] = [];
+        let accum = 0;
+        for (const inv of unpaidInvoices) {
+          if (accum >= allocAmount - 0.01) break;
+          selectedInvIds.push(inv.id);
+          accum = roundMoney(accum + Number(inv.remaining_amount || 0));
+        }
+        items.push({
+          entry_type: 'PEMBAYARAN_PELANGGAN',
+          description: `Pembayaran tagihan ${cust.name} (Transfer gabungan ${idx + 1}/${custAllocations.length})`,
+          amount: allocAmount,
+          transaction_date: txDate,
+          payment_status: 'LUNAS',
+          due_date: '',
+          party_name: cust.name,
+          cash_coa_id: resolvedCashCoaId,
+          category_id: null,
+          target_coa_id: null,
+          customer_id: cust.id,
+          invoice_ids: selectedInvIds,
+          payment_method_id: methodId,
+          reference_number: refNo,
+          notes: `Transfer gabungan ${idx + 1}/${custAllocations.length} (total Rp${amount.toLocaleString('id-ID')})${refNo ? ` · Ref ${refNo}` : ''}`,
+          confidence_note: `Otomatis dipecah dari 1 bukti transfer gabungan untuk ${custAllocations.length} pelanggan.`,
+        });
+      });
+      continue;
+    }
+
     // Local fuzzy customer promotion: fixes typos like "Umaya Kusumawati (Oki)" -> "Umaya Kusumastuti (oki)"
     let preMatchedCust = raw.customer_id ? customerMap.get(Number(raw.customer_id)) : undefined;
     if (!preMatchedCust && needRevenueData && (entryType === 'PEMBAYARAN_PELANGGAN' || looksLikeBillPayment)) {
@@ -826,11 +982,6 @@ ${refLines.join('\n')}
         entryType = 'PEMBAYARAN_PELANGGAN';
       }
     }
-
-    const resolvedCashCoaId =
-      raw.cash_coa_id && cashCoaSet.has(Number(raw.cash_coa_id))
-        ? Number(raw.cash_coa_id)
-        : inferBankCoaId(combinedHint, cashCoas);
 
     if (entryType === 'PENGELUARAN') {
       const cat =
@@ -1396,11 +1547,16 @@ export function commitParsedTransactions(params: {
 
         const refNo = String(item.reference_number || '').trim();
         if (refNo) {
+          // Allow 2+ DISTINCT customers to share 1 combined bank transfer reference,
+          // while still blocking duplicate input for the SAME customer.
           const dup = db
-            .prepare(`SELECT id FROM manual_payments WHERE reference_number = ? AND verification_status != 'DITOLAK'`)
-            .get(refNo);
+            .prepare(
+              `SELECT id FROM manual_payments
+               WHERE reference_number = ? AND customer_id = ? AND verification_status != 'DITOLAK'`,
+            )
+            .get(refNo, customerId);
           if (dup) {
-            throw new Error(`Nomor referensi transfer "${refNo}" sudah tercatat sebelumnya.`);
+            throw new Error(`Nomor referensi transfer "${refNo}" untuk pelanggan ${cust.name} sudah tercatat sebelumnya.`);
           }
         }
 
