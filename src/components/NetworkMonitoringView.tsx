@@ -68,6 +68,72 @@ type PppoeFilter = 'all' | PppoeStatus | 'weak' | 'issue';
 type SortKey = 'name' | 'rx' | 'offline' | 'bandwidth';
 type SortDir = 'asc' | 'desc';
 
+interface OltColorTheme {
+  key: 'cdata' | 'hioso' | 'vsol' | 'other';
+  label: string;
+  dot: string;
+  card: string;
+  accentLeft: string;
+  ringSelected: string;
+  text: string;
+  rowHover: string;
+  badgeBorder: string;
+}
+
+function getOltColorTheme(ref: string | undefined | null): OltColorTheme {
+  const s = (ref || '').toLowerCase();
+  if (s.includes('hioso')) {
+    return {
+      key: 'hioso',
+      label: 'HiOSO',
+      dot: 'bg-violet-600 dark:bg-violet-400',
+      card: 'bg-violet-50/85 dark:bg-violet-950/30 border-violet-300 dark:border-violet-800 border-l-4 border-l-violet-600 dark:border-l-violet-400',
+      accentLeft: 'border-l-4 border-l-violet-600 dark:border-l-violet-400',
+      ringSelected: 'ring-2 ring-violet-600/45 dark:ring-violet-400/55',
+      text: 'text-violet-800 dark:text-violet-300',
+      rowHover: 'hover:bg-violet-50/70 dark:hover:bg-violet-950/25',
+      badgeBorder: 'border-violet-300 dark:border-violet-700 bg-violet-50/80 dark:bg-violet-950/35 text-violet-900 dark:text-violet-200',
+    };
+  }
+  if (s.includes('vsol')) {
+    return {
+      key: 'vsol',
+      label: 'VSOL',
+      dot: 'bg-teal-600 dark:bg-teal-400',
+      card: 'bg-teal-50/85 dark:bg-teal-950/30 border-teal-300 dark:border-teal-800 border-l-4 border-l-teal-600 dark:border-l-teal-400',
+      accentLeft: 'border-l-4 border-l-teal-600 dark:border-l-teal-400',
+      ringSelected: 'ring-2 ring-teal-600/45 dark:ring-teal-400/55',
+      text: 'text-teal-800 dark:text-teal-300',
+      rowHover: 'hover:bg-teal-50/70 dark:hover:bg-teal-950/25',
+      badgeBorder: 'border-teal-300 dark:border-teal-700 bg-teal-50/80 dark:bg-teal-950/35 text-teal-900 dark:text-teal-200',
+    };
+  }
+  if (s.includes('cdata') || s.includes('c-data')) {
+    return {
+      key: 'cdata',
+      label: 'C-Data',
+      dot: 'bg-sky-600 dark:bg-sky-400',
+      card: 'bg-sky-50/85 dark:bg-sky-950/30 border-sky-300 dark:border-sky-800 border-l-4 border-l-sky-600 dark:border-l-sky-400',
+      accentLeft: 'border-l-4 border-l-sky-600 dark:border-l-sky-400',
+      ringSelected: 'ring-2 ring-sky-600/45 dark:ring-sky-400/55',
+      text: 'text-sky-800 dark:text-sky-300',
+      rowHover: 'hover:bg-sky-50/70 dark:hover:bg-sky-950/25',
+      badgeBorder: 'border-sky-300 dark:border-sky-700 bg-sky-50/80 dark:bg-sky-950/35 text-sky-900 dark:text-sky-200',
+    };
+  }
+  return {
+    key: 'other',
+    label: 'OLT',
+    dot: 'bg-slate-500 dark:bg-slate-400',
+    card: 'bg-slate-50/85 dark:bg-slate-900 border-slate-300 dark:border-slate-700 border-l-4 border-l-slate-500',
+    accentLeft: 'border-l-4 border-l-slate-500',
+    ringSelected: 'ring-2 ring-slate-900/25 dark:ring-slate-400/50',
+    text: 'text-slate-800 dark:text-slate-200',
+    rowHover: 'hover:bg-slate-100/70 dark:hover:bg-slate-800/40',
+    badgeBorder: 'border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-200',
+  };
+}
+
 interface NetworkMonitoringViewProps {
   onNavigate?: (tab: string, ctx?: Record<string, any>) => void;
   isDarkMode?: boolean;
@@ -2324,14 +2390,20 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     </div>
 
                     <div className="px-3.5 sm:px-4 py-2.5 border-t border-slate-200/80 dark:border-slate-700/80 bg-slate-200/40 dark:bg-slate-900/40 space-y-1">
-                      {displayCcrBw.ccrByLink.map((lnk) => (
-                        <div key={lnk.label} className="flex items-center justify-between gap-2 text-[11px]">
-                          <span className="text-slate-700 dark:text-slate-300 truncate">{lnk.label}</span>
-                          <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
-                            {lnk.downMbps.toFixed(1).replace('.', ',')} ↓ · {lnk.upMbps.toFixed(1).replace('.', ',')} ↑
-                          </span>
-                        </div>
-                      ))}
+                      {displayCcrBw.ccrByLink.map((lnk) => {
+                        const theme = getOltColorTheme(lnk.label);
+                        return (
+                          <div key={lnk.label} className="flex items-center justify-between gap-2 text-[11px]">
+                            <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${theme.dot}`} />
+                              <span className={`font-medium truncate ${theme.text}`}>{lnk.label}</span>
+                            </span>
+                            <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
+                              {lnk.downMbps.toFixed(1).replace('.', ',')} ↓ · {lnk.upMbps.toFixed(1).replace('.', ',')} ↑
+                            </span>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -3336,17 +3408,21 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              {INITIAL_OLTS.map((olt) => (
-                <button
-                  key={olt.id}
-                  type="button"
-                  onClick={() => openOltWebPreview(olt.name, olt.subnet)}
-                  className="px-2.5 py-1.5 text-[11px] font-medium border border-slate-300 dark:border-slate-600 rounded-md text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 whitespace-nowrap"
-                >
-                  <ExternalLink className="w-3 h-3" />
-                  Web {olt.vendor}
-                </button>
-              ))}
+              {INITIAL_OLTS.map((olt) => {
+                const theme = getOltColorTheme(`${olt.id} ${olt.vendor}`);
+                return (
+                  <button
+                    key={olt.id}
+                    type="button"
+                    onClick={() => openOltWebPreview(olt.name, olt.subnet)}
+                    className={`px-2.5 py-1.5 text-[11px] font-medium border rounded-md hover:opacity-90 inline-flex items-center gap-1.5 whitespace-nowrap ${theme.badgeBorder}`}
+                  >
+                    <span className={`w-2 h-2 rounded-full shrink-0 ${theme.dot}`} />
+                    <ExternalLink className="w-3 h-3" />
+                    Web {olt.vendor}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -3506,34 +3582,32 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-stretch">
-            {INITIAL_OLTS.map((olt, idx) => {
+            {INITIAL_OLTS.map((olt) => {
               const isSelected = selectedOltId === olt.id;
               const liveOlt = liveSnap?.olts?.find((o) => o.id === olt.id && o.enabled) || null;
               const bw = displayCcrBw.ccrByLink.find((l) => l.oltId === olt.id);
               const isDown = Boolean(liveOlt && !liveOlt.reachable);
               const isWarn = !liveOlt && olt.condition === 'warning';
-              const normalTone =
-                idx === 0
-                  ? 'bg-sky-50/85 dark:bg-sky-950/30 border-sky-300 dark:border-sky-800'
-                  : idx === 1
-                  ? 'bg-teal-50/85 dark:bg-teal-950/30 border-teal-300 dark:border-teal-800'
-                  : 'bg-indigo-50/85 dark:bg-indigo-950/30 border-indigo-300 dark:border-indigo-800';
+              const theme = getOltColorTheme(`${olt.id} ${olt.vendor} ${olt.name}`);
               const cardTone = isDown
-                ? 'bg-rose-50/90 dark:bg-rose-950/35 border-rose-300 dark:border-rose-700'
+                ? `bg-rose-50/90 dark:bg-rose-950/35 border-rose-300 dark:border-rose-700 ${theme.accentLeft}`
                 : isWarn
-                ? 'bg-amber-50/90 dark:bg-amber-950/35 border-amber-300 dark:border-amber-700'
-                : normalTone;
+                ? `bg-amber-50/90 dark:bg-amber-950/35 border-amber-300 dark:border-amber-700 ${theme.accentLeft}`
+                : theme.card;
               return (
                 <div
                   key={olt.id}
                   className={`border rounded-xl p-4 flex flex-col justify-between gap-4 transition-colors ${cardTone} ${
-                    isSelected ? 'ring-2 ring-slate-900/25 dark:ring-sky-400/50' : ''
+                    isSelected ? theme.ringSelected : ''
                   }`}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{olt.name}</h3>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${theme.dot}`} />
+                          <h3 className={`text-sm font-semibold truncate ${theme.text}`}>{olt.name}</h3>
+                        </div>
                         <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-300 truncate">
                           {olt.tech} ·{' '}
                           <span className="font-mono">{liveOlt ? `${liveOlt.host}:${liveOlt.webPort}` : olt.subnet}</span>
@@ -3687,22 +3761,27 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                       </td>
                     </tr>
                   ) : (
-                    filteredPorts.map((p) => (
-                    <tr
-                      key={p.id}
-                      onClick={() => {
-                        setPortModalFilter('ALL');
-                        setPortModalSearch('');
-                        setSelectedPort(p);
-                      }}
-                      className="cursor-pointer transition-colors"
-                    >
-                      <td className="px-4 py-2.5 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                        {p.oltName}
-                      </td>
-                      <td className="px-4 py-2.5 font-mono whitespace-nowrap text-slate-700 dark:text-slate-300">
-                        {p.portLabel} · {p.tech}
-                      </td>
+                    filteredPorts.map((p) => {
+                      const theme = getOltColorTheme(`${p.oltId} ${p.oltName}`);
+                      return (
+                        <tr
+                          key={p.id}
+                          onClick={() => {
+                            setPortModalFilter('ALL');
+                            setPortModalSearch('');
+                            setSelectedPort(p);
+                          }}
+                          className={`cursor-pointer transition-colors ${theme.rowHover}`}
+                        >
+                          <td className={`px-4 py-2.5 font-semibold whitespace-nowrap ${theme.accentLeft} ${theme.text}`}>
+                            <span className="inline-flex items-center gap-2">
+                              <span className={`w-2 h-2 rounded-full shrink-0 ${theme.dot}`} />
+                              {p.oltName}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2.5 font-mono whitespace-nowrap text-slate-700 dark:text-slate-300">
+                            {p.portLabel} · {p.tech}
+                          </td>
                       <td className="px-4 py-2.5 font-mono tabular-nums text-right whitespace-nowrap text-slate-800 dark:text-slate-200">
                         {p.onuOnline} / {p.onuTotal}
                       </td>
@@ -3732,8 +3811,9 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                         </span>
                       </td>
                       <td className="px-4 py-2.5 text-slate-600 dark:text-slate-300">{p.note}</td>
-                    </tr>
-                  ))
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -4399,30 +4479,33 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                     </span>
                   </div>
                   <div className="p-3.5 space-y-2.5">
-                    {(liveCfgForm.olts || []).map((olt, idx) => (
-                      <div
-                        key={olt.id}
-                        className="p-3 rounded-lg border border-slate-300 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
-                      >
-                        <div className="sm:col-span-3 flex items-center gap-2 pb-1">
-                          <input
-                            type="checkbox"
-                            disabled={!canEditServer}
-                            checked={olt.enabled}
-                            onChange={(e) => {
-                              const nextOlts = [...liveCfgForm.olts];
-                              nextOlts[idx] = { ...olt, enabled: e.target.checked };
-                              setLiveCfgForm({ ...liveCfgForm, olts: nextOlts });
-                            }}
-                            className="w-4 h-4 rounded accent-emerald-600 disabled:opacity-50"
-                          />
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                              {olt.name}
+                    {(liveCfgForm.olts || []).map((olt, idx) => {
+                      const theme = getOltColorTheme(`${olt.id} ${olt.vendor} ${olt.name}`);
+                      return (
+                        <div
+                          key={olt.id}
+                          className={`p-3 rounded-lg border border-slate-300 dark:border-slate-700 ${theme.accentLeft} grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end`}
+                        >
+                          <div className="sm:col-span-3 flex items-center gap-2 pb-1">
+                            <input
+                              type="checkbox"
+                              disabled={!canEditServer}
+                              checked={olt.enabled}
+                              onChange={(e) => {
+                                const nextOlts = [...liveCfgForm.olts];
+                                nextOlts[idx] = { ...olt, enabled: e.target.checked };
+                                setLiveCfgForm({ ...liveCfgForm, olts: nextOlts });
+                              }}
+                              className="w-4 h-4 rounded accent-emerald-600 disabled:opacity-50"
+                            />
+                            <div className="min-w-0">
+                              <div className={`text-xs font-semibold truncate inline-flex items-center gap-1.5 ${theme.text}`}>
+                                <span className={`w-2 h-2 rounded-full shrink-0 ${theme.dot}`} />
+                                <span className="truncate">{olt.name}</span>
+                              </div>
+                              <div className="text-[10px] text-slate-600 dark:text-slate-300">{olt.vendor}</div>
                             </div>
-                            <div className="text-[10px] text-slate-600 dark:text-slate-300">{olt.vendor}</div>
                           </div>
-                        </div>
                         <div className="sm:col-span-3">
                           <label className="block text-[10px] text-slate-600 dark:text-slate-300 mb-1">IP / Host OLT</label>
                           <input
@@ -4484,8 +4567,9 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
                             className="w-full px-2.5 py-1.5 font-mono border border-slate-300 dark:border-slate-600 rounded-md bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 disabled:opacity-60"
                           />
                         </div>
-                      </div>
-                    ))}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -5524,7 +5608,8 @@ export default function NetworkMonitoringView({ onNavigate, userRole }: NetworkM
             >
               <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-700 flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <h3 className={`text-sm font-semibold inline-flex items-center gap-2 ${getOltColorTheme(`${selectedPort.oltId} ${selectedPort.oltName}`).text}`}>
+                    <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${getOltColorTheme(`${selectedPort.oltId} ${selectedPort.oltName}`).dot}`} />
                     {selectedPort.oltName} · {selectedPort.portLabel}
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-300">
