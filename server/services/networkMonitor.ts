@@ -4,6 +4,7 @@ import https from 'https';
 import { getDb } from '../db.ts';
 import { decryptSecret, encryptSecret } from '../security.ts';
 import {
+  probeHiosoEponOnus,
   probeOltDevice,
   probeVsolEponOnus,
   type LiveOltOnu,
@@ -188,7 +189,7 @@ const DEFAULT_CONFIG: NetworkMonitorConfig = {
       id: 'olt-hioso',
       name: 'OLT HiOSO EPON',
       vendor: 'HiOSO',
-      host: process.env.OLT_HIOSO_HOST || '192.168.0.2',
+      host: process.env.OLT_HIOSO_HOST || '192.168.0.88',
       webPort: 80,
       snmpPort: 161,
       enabled: false,
@@ -1703,16 +1704,21 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
   let oltStatuses = cachedOltStatuses;
   if (shouldPollOlts) {
     const shouldWalkOnus = forceSaveSample || nowPollMs - lastOltOnuWalkMs >= 60_000 || lastOltOnuWalkMs === 0;
-    let anyVsolWalkSucceeded = false;
-    let anyVsolEnabled = false;
+    let anyOnuWalkSucceeded = false;
+    let anyOnuWalkEnabled = false;
     oltStatuses = await Promise.all(
       (cfg.olts || []).map(async (olt) => {
         const comm = getOltCommunity(olt.id);
         const base = await probeOltDevice(olt, comm);
-        if (base.enabled && base.snmpOk && olt.vendor.toLowerCase() === 'vsol' && shouldWalkOnus) {
-          anyVsolEnabled = true;
+        const vendorLow = olt.vendor.toLowerCase();
+        const isOnuWalkSupported = vendorLow === 'vsol' || vendorLow === 'hioso';
+        if (base.enabled && base.snmpOk && isOnuWalkSupported && shouldWalkOnus) {
+          anyOnuWalkEnabled = true;
           const prev = cachedOltOnuMap.get(olt.id);
-          const walk = await probeVsolEponOnus(olt, comm).catch(() => null);
+          const walk =
+            vendorLow === 'hioso'
+              ? await probeHiosoEponOnus(olt, comm).catch(() => null)
+              : await probeVsolEponOnus(olt, comm).catch(() => null);
           if (walk && walk.onus.length > 0) {
             // If walk was significantly smaller than previous cache (< 50%), keep previous cache to avoid flickering
             if (prev && prev.onus.length > 0 && walk.onus.length < prev.onus.length * 0.5) {
@@ -1743,7 +1749,7 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
                   onuNote: walk.onuNote,
                 });
               }
-              anyVsolWalkSucceeded = true;
+              anyOnuWalkSucceeded = true;
             }
           } else if (walk && (!prev || prev.onus.length === 0)) {
             cachedOltOnuMap.set(olt.id, {
@@ -1762,7 +1768,7 @@ export async function pollNetworkNow(forceSaveSample = false): Promise<LiveNetwo
         };
       }),
     );
-    if (shouldWalkOnus && (!anyVsolEnabled || anyVsolWalkSucceeded)) {
+    if (shouldWalkOnus && (!anyOnuWalkEnabled || anyOnuWalkSucceeded)) {
       lastOltOnuWalkMs = nowPollMs;
     }
     cachedOltStatuses = oltStatuses;
@@ -2025,10 +2031,14 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
 
   if (command === '/redaman') {
     const enabledOlts = (snap.olts || []).filter((o) => o.enabled);
-    const allOnus: Array<{ oltName: string; ponPort: number; portLabel: string; name: string; macAddress: string; status: 'online' | 'offline'; rxDbm: number | null }> = [];
+    const oltsWithOnus = enabledOlts.filter((o) => (o.onus || []).length > 0);
+    const multiOlt = oltsWithOnus.length > 1;
+    const shortOlt = (name: string) => name.replace(/^OLT\s+/i, '').replace(/\s+(EPON|GPON)$/i, '');
+    const allOnus: Array<{ oltId: string; oltName: string; ponPort: number; portLabel: string; name: string; macAddress: string; status: 'online' | 'offline'; rxDbm: number | null }> = [];
     for (const o of enabledOlts) {
       for (const u of o.onus || []) {
         allOnus.push({
+          oltId: o.id,
           oltName: o.name,
           ponPort: u.ponPort,
           portLabel: u.portLabel,
@@ -2048,6 +2058,9 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
         ],
       };
     }
+
+    const fmtLoc = (u: { oltName: string; portLabel: string }) =>
+      multiOlt ? `${shortOlt(u.oltName)} ${u.portLabel}` : u.portLabel;
 
     const rawArg = arg.trim();
     const lowArg = rawArg.toLowerCase();
@@ -2071,13 +2084,13 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
         lines.push('— Sinyal Lemah/Kritis —');
         for (const u of weakList.slice(0, 15)) {
           const dot = (u.rxDbm ?? 0) <= -30 ? '🔴' : '🟡';
-          lines.push(`${dot} ${u.name}: ${fmtDbm(u.rxDbm)} (${u.portLabel})`);
+          lines.push(`${dot} ${u.name}: ${fmtDbm(u.rxDbm)} (${fmtLoc(u)})`);
         }
       }
       if (offList.length > 0) {
         lines.push(`— Offline (${offList.length}) —`);
         for (const u of offList.slice(0, 10)) {
-          lines.push(`🔴 ${u.name} (${u.macAddress || u.portLabel})`);
+          lines.push(`🔴 ${u.name} (${fmtLoc(u)}${u.macAddress ? ` · ${u.macAddress}` : ''})`);
         }
       }
       if (weakList.length === 0 && offList.length === 0) {
@@ -2088,7 +2101,10 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
 
     if (rawArg) {
       const matches = allOnus.filter(
-        (u) => u.name.toLowerCase().includes(lowArg) || u.macAddress.toLowerCase().includes(lowArg),
+        (u) =>
+          u.name.toLowerCase().includes(lowArg) ||
+          u.macAddress.toLowerCase().includes(lowArg) ||
+          u.oltName.toLowerCase().includes(lowArg),
       );
       if (matches.length === 0) {
         return {
@@ -2101,7 +2117,7 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
         lines: matches.slice(0, 20).map((u) => {
           const dot = u.status === 'offline' ? '🔴' : u.rxDbm !== null && u.rxDbm <= -30 ? '🔴' : u.rxDbm !== null && u.rxDbm <= -25 ? '🟡' : '🟢';
           const lbl = u.status === 'offline' ? 'OFFLINE' : fmtDbm(u.rxDbm);
-          return `${dot} ${u.name} (${u.portLabel}): ${lbl}${u.macAddress ? ` · ${u.macAddress}` : ''}`;
+          return `${dot} ${u.name} (${fmtLoc(u)}): ${lbl}${u.macAddress ? ` · ${u.macAddress}` : ''}`;
         }),
       };
     }
@@ -2116,16 +2132,17 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
     ];
     for (const o of enabledOlts) {
       for (const p of o.ponPorts || []) {
-        const pWeak = allOnus.filter((u) => u.portLabel === p.portLabel && u.status === 'online' && u.rxDbm !== null && u.rxDbm <= -25).length;
+        const pWeak = allOnus.filter((u) => u.oltId === o.id && u.portLabel === p.portLabel && u.status === 'online' && u.rxDbm !== null && u.rxDbm <= -25).length;
         const pDot = p.condition === 'los' ? '🔴' : p.condition === 'warning' ? '🟡' : '🟢';
-        lines.push(`${pDot} ${p.portLabel}: ${p.onuOnline}/${p.onuTotal} · lemah ${pWeak} · terlemah ${fmtDbm(p.worstRxDbm)}`);
+        const pLabel = multiOlt ? `${shortOlt(o.name)} ${p.portLabel}` : p.portLabel;
+        lines.push(`${pDot} ${pLabel}: ${p.onuOnline}/${p.onuTotal} · lemah ${pWeak} · terlemah ${fmtDbm(p.worstRxDbm)}`);
       }
     }
     if (weakOnus.length > 0) {
       lines.push('— 12 Sinyal Terlemah —');
       for (const u of weakOnus.slice(0, 12)) {
         const dot = (u.rxDbm ?? 0) <= -30 ? '🔴' : '🟡';
-        lines.push(`${dot} ${u.name} (${u.portLabel}): ${fmtDbm(u.rxDbm)}`);
+        lines.push(`${dot} ${u.name} (${fmtLoc(u)}): ${fmtDbm(u.rxDbm)}`);
       }
     } else {
       lines.push('🟢 Tidak ada ONU online dengan redaman ≤ -25 dBm.');
@@ -2244,7 +2261,7 @@ export function formatNetworkBotReply(command: string, arg = ''): { title: strin
         const oDot =
           u.status === 'offline' ? '🔴' : u.rxDbm !== null && u.rxDbm <= -30 ? '🔴' : u.rxDbm !== null && u.rxDbm <= -25 ? '🟡' : '🟢';
         lines.push(
-          `${oDot} OLT ${u.portLabel}: ${u.name} · ${u.status === 'offline' ? 'OFFLINE' : fmtDbm(u.rxDbm)}${u.macAddress ? ` (${u.macAddress})` : ''}`,
+          `${oDot} ${u.oltName} ${u.portLabel}: ${u.name} · ${u.status === 'offline' ? 'OFFLINE' : fmtDbm(u.rxDbm)}${u.macAddress ? ` (${u.macAddress})` : ''}`,
         );
       }
     }

@@ -440,6 +440,9 @@ function formatMacBytes(buf: Buffer): string {
     const hex = txt.replace(/\./g, '').toUpperCase();
     return hex.match(/.{2}/g)?.join(':') || txt;
   }
+  if (/^[0-9a-f]{12}$/i.test(txt)) {
+    return txt.toUpperCase().match(/.{2}/g)?.join(':') || txt.toUpperCase();
+  }
   return '';
 }
 
@@ -728,3 +731,160 @@ export async function probeVsolEponOnus(
 
   return { ponPorts, onus, onuNote: '', stats };
 }
+
+function buildPonPortSummaries(target: OltProbeTarget, onus: LiveOltOnu[]): LivePonPortSummary[] {
+  const byPon = new Map<number, LiveOltOnu[]>();
+  for (const o of onus) {
+    const list = byPon.get(o.ponPort) || [];
+    list.push(o);
+    byPon.set(o.ponPort, list);
+  }
+
+  return Array.from(byPon.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([ponPort, list]) => {
+      const online = list.filter((o) => o.status === 'online').length;
+      const rxVals = list.map((o) => o.rxDbm).filter((v): v is number => v !== null);
+      const avgRxDbm = rxVals.length > 0 ? Number((rxVals.reduce((a, b) => a + b, 0) / rxVals.length).toFixed(1)) : null;
+      const worstRxDbm = rxVals.length > 0 ? Number(Math.min(...rxVals).toFixed(1)) : null;
+      const condition: LivePonPortSummary['condition'] =
+        online === 0 && list.length > 0
+          ? 'los'
+          : (worstRxDbm !== null && worstRxDbm <= -26) || online < list.length
+            ? 'warning'
+            : 'normal';
+      const offline = list.length - online;
+      return {
+        id: `${target.id}-pon-${ponPort}`,
+        oltId: target.id,
+        oltName: target.name,
+        tech: 'EPON',
+        ponPort,
+        portLabel: `PON ${ponPort}`,
+        onuOnline: online,
+        onuTotal: list.length,
+        avgRxDbm,
+        worstRxDbm,
+        condition,
+        note: offline > 0 ? `${offline} ONU offline` : rxVals.length > 0 ? 'Stabil (SNMP Live)' : 'ONU terbaca (cek OID dBm)',
+      };
+    });
+}
+
+export async function probeHiosoEponOnus(
+  target: OltProbeTarget,
+  snmpCommunity: string,
+): Promise<{
+  ponPorts: LivePonPortSummary[];
+  onus: LiveOltOnu[];
+  onuNote: string;
+  stats: { macCount: number; statusCount: number; nameCount: number; rxCount: number };
+}> {
+  if (!target.enabled || !snmpCommunity || target.vendor.toLowerCase() !== 'hioso') {
+    return { ponPorts: [], onus: [], onuNote: '', stats: { macCount: 0, statusCount: 0, nameCount: 0, rxCount: 0 } };
+  }
+
+  // Verified on HiOSO HA7302CSM (enterprise OID 1.3.6.1.4.1.25355):
+  // MAC:    1.3.6.1.4.1.25355.3.2.6.3.2.1.11.1.<pon>.<onu> (12-char hex string)
+  // Name:   1.3.6.1.4.1.25355.3.2.6.3.2.1.37.1.<pon>.<onu>
+  // Status: 1.3.6.1.4.1.25355.3.2.6.3.2.1.39.1.<pon>.<onu> (1 = online, 2 = offline)
+  // RX dBm: 1.3.6.1.4.1.25355.3.2.6.14.2.1.8.1.<pon>.<onu> (string dBm e.g. "-20.32" or "na")
+  const macRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.25355.3.2.6.3.2.1.11.1', 3000, 320);
+  const statusRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.25355.3.2.6.3.2.1.39.1', 3000, 320);
+  const nameRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.25355.3.2.6.3.2.1.37.1', 3000, 320);
+  const rxRows = await snmpV2cWalk(target.host, target.snmpPort, snmpCommunity, '1.3.6.1.4.1.25355.3.2.6.14.2.1.8.1', 3000, 320);
+
+  const onuMap = new Map<string, LiveOltOnu>();
+  const ensureOnu = (ponPort: number, onuId: number) => {
+    const key = `${ponPort}.${onuId}`;
+    let row = onuMap.get(key);
+    if (!row) {
+      row = {
+        ponPort,
+        portLabel: `PON ${ponPort}`,
+        onuId,
+        name: `ONU ${ponPort}/${onuId}`,
+        macAddress: '',
+        status: 'offline',
+        rxDbm: null,
+      };
+      onuMap.set(key, row);
+    }
+    return row;
+  };
+
+  const extractIndex = (oid: string): { ponPort: number; onuId: number } | null => {
+    const parts = oid.split('.').map(Number);
+    if (parts.length < 2) return null;
+    const onuId = parts[parts.length - 1];
+    const ponPort = parts[parts.length - 2];
+    if (!Number.isInteger(ponPort) || !Number.isInteger(onuId) || ponPort <= 0 || ponPort > 32 || onuId <= 0 || onuId > 256) {
+      return null;
+    }
+    return { ponPort, onuId };
+  };
+
+  for (const r of macRows) {
+    const idx = extractIndex(r.oid);
+    if (!idx) continue;
+    const mac = formatMacBytes(r.value);
+    if (mac) ensureOnu(idx.ponPort, idx.onuId).macAddress = mac;
+  }
+
+  let matchedStatusCount = 0;
+  for (const r of statusRows) {
+    const idx = extractIndex(r.oid);
+    if (!idx) continue;
+    const onu = ensureOnu(idx.ponPort, idx.onuId);
+    if (r.tag === 0x02) {
+      const code = decodeSignedInt(r.value);
+      onu.status = code === 1 ? 'online' : 'offline';
+    } else {
+      const raw = r.value.toString('utf8').trim().toLowerCase();
+      onu.status = raw === '1' || raw === 'online' || raw === 'up' || raw === 'registered' ? 'online' : 'offline';
+    }
+    matchedStatusCount++;
+  }
+
+  for (const r of nameRows) {
+    const idx = extractIndex(r.oid);
+    if (!idx) continue;
+    const txt = sanitizeText(r.value.toString('utf8'), 60);
+    if (txt && !/^0+$/.test(txt)) ensureOnu(idx.ponPort, idx.onuId).name = txt;
+  }
+
+  let parsedRxCount = 0;
+  for (const r of rxRows) {
+    const idx = extractIndex(r.oid);
+    if (!idx) continue;
+    const dbm = parseOpticalDbm(r.tag, r.value);
+    if (dbm !== null) {
+      const onu = ensureOnu(idx.ponPort, idx.onuId);
+      onu.rxDbm = dbm;
+      parsedRxCount++;
+      if (matchedStatusCount === 0 && dbm < 0 && dbm >= -50) {
+        onu.status = 'online';
+      }
+    }
+  }
+
+  const stats = {
+    macCount: macRows.length,
+    statusCount: statusRows.length,
+    nameCount: nameRows.length,
+    rxCount: parsedRxCount,
+  };
+  const onus = Array.from(onuMap.values()).sort((a, b) => a.ponPort - b.ponPort || a.onuId - b.onuId);
+  if (onus.length === 0) {
+    return {
+      ponPorts: [],
+      onus: [],
+      onuNote:
+        'SNMP sistem OK, tetapi tabel ONU/dBm firmware HiOSO ini belum merespon OID 25355.3.2.6.3.2.1. Jalankan snmpwalk di VPS untuk mencocokkan OID firmware Anda.',
+      stats,
+    };
+  }
+
+  return { ponPorts: buildPonPortSummaries(target, onus), onus, onuNote: '', stats };
+}
+
